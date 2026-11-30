@@ -227,7 +227,7 @@ def deliver():
     from .models import Business
     now = timezone.now()
     sent = 0
-    for business in Business.objects.filter(notifications__status__in=['queued', 'digest']).distinct():
+    for business in Business.objects.filter(notifications__status__in=['queued', 'digest']).defer('logo_data').distinct():
         s = prefs(business)
         queued = list(business.notifications.filter(status='queued').order_by('created_at')[:50])
         if queued:
@@ -266,7 +266,8 @@ def daily_jobs():
     from .models import Business
     now = timezone.localtime()
     n = 0
-    for business in Business.objects.all():
+    # Every minute, every business: without the logo column (a data: URL of up to 400 KB per business).
+    for business in Business.objects.defer('logo_data'):
         s = prefs(business)
         if s.last_summary_on == now.date() or now.hour < s.summary_hour:
             continue

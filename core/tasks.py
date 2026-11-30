@@ -360,3 +360,10 @@ def router_twin_mirror_task(twin_id, user_id=None):
     twin = RouterTwin.objects.select_related('primary', 'standby', 'business').filter(pk=twin_id).first()
     if twin is not None:
         mirror_now(twin, user=User.objects.filter(pk=user_id).first() if user_id else None)
+
+
+@shared_task(ignore_result=True)
+def server_monitor_alerts():
+    """Every minute: email platform staff about server alerts from the host monitor (core/server_monitor.py)."""
+    from .server_monitor import check_alerts
+    return check_alerts()

@@ -41,6 +41,12 @@ services:
       context: .
       dockerfile: Dockerfile.tunnel
     restart: unless-stopped
+    mem_limit: ${TUNNEL_MEM_LIMIT:-384m}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file: .env
     environment:
       TAPTAP_TUNNEL_ENABLED: "1"

@@ -1,7 +1,25 @@
+# Memory and stability (Nov 2026): every service has a memory limit, restarts by itself, and keeps at most 30 MB of
+# logs. A container that reaches its limit is slowed (it may use swap up to the same amount) and, at worst, only that
+# container's process is killed — the server itself no longer freezes. Every limit can be raised in .env
+# (e.g. WEB_MEM_LIMIT=1200m) if the server gets more RAM.
+#
+# oom_score_adj: if the whole server ever runs out of memory, the kernel (and earlyoom) pick the process with the
+# highest score first. Celery children (restarted in a second, their task retried) score high; Postgres and Redis
+# score low, so the database is the last thing to be killed.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${DB_MEM_LIMIT:-768m}
+    oom_score_adj: -800
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-taptap}
       POSTGRES_USER: ${POSTGRES_USER:-taptap}
@@ -17,10 +35,16 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${REDIS_MEM_LIMIT:-512m}
+    oom_score_adj: -600
     # Data stays durable through the append-only file. The extra RDB snapshots (Redis default: every minute
     # under load) fork the whole process and could freeze Redis for over a second on a busy server, which
     # surfaced as random "Server Error (500)" pages that went away on refresh.
-    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    # maxmemory + volatile-lru: past REDIS_MAXMEMORY, Redis drops the oldest *cache* entries (they all expire
+    # anyway) instead of growing until its limit kills it. Celery's queues never expire, so they are never dropped.
+    command: ["redis-server", "--appendonly", "yes", "--save", "",
+              "--maxmemory", "${REDIS_MAXMEMORY:-256mb}", "--maxmemory-policy", "volatile-lru"]
     volumes:
       - redis_data:/data
     healthcheck:
@@ -32,6 +56,9 @@ services:
   web:
     build: .
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${WEB_MEM_LIMIT:-900m}
+    oom_score_adj: 100
     env_file: .env
     ports:
       # WEB_BIND examples: 8000 (all interfaces) | 127.0.0.1:8001 (behind host nginx)
@@ -47,8 +74,13 @@ services:
   worker:
     build: .
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${WORKER_MEM_LIMIT:-768m}
+    oom_score_adj: 300
     env_file: .env
-    entrypoint: ["sh", "-c", "celery -A config worker --loglevel=INFO --concurrency=${WORKER_CONCURRENCY:-2}"]
+    # A child that grows past ~300 MB (or has run 200 tasks) is replaced cleanly after its task, instead of growing
+    # until the kernel kills it in the middle of one.
+    entrypoint: ["sh", "-c", "exec celery -A config worker --loglevel=INFO --concurrency=${WORKER_CONCURRENCY:-2} --max-tasks-per-child=200 --max-memory-per-child=300000"]
     depends_on:
       db:
         condition: service_healthy
@@ -64,8 +96,11 @@ services:
     # one slow or unreachable router (up to MIKROTIK_TIMEOUT) must not hold back the vouchers of the others.
     build: .
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${VOUCHERS_MEM_LIMIT:-768m}
+    oom_score_adj: 300
     env_file: .env
-    entrypoint: ["sh", "-c", "until python manage.py migrate --check >/dev/null 2>&1; do echo 'vouchers: waiting for database migrations...'; sleep 5; done; exec celery -A config worker -Q vouchers -n vouchers@%h --concurrency=${VOUCHER_WORKER_CONCURRENCY:-4} --loglevel=INFO"]
+    entrypoint: ["sh", "-c", "until python manage.py migrate --check >/dev/null 2>&1; do echo 'vouchers: waiting for database migrations...'; sleep 5; done; exec celery -A config worker -Q vouchers -n vouchers@%h --concurrency=${VOUCHER_WORKER_CONCURRENCY:-4} --max-tasks-per-child=1000 --max-memory-per-child=250000 --loglevel=INFO"]
     depends_on:
       db:
         condition: service_healthy
@@ -75,17 +110,56 @@ services:
   live:
     # Scheduler + live-sync worker: a quick connection check of every router every ROUTER_PULSE_SECONDS (10), the full live
     # check every LIVE_WATCH_SECONDS (15), housekeeping every 30 s. Only the live queue: voucher pushes have their own
-    # worker (below), so they can never hold up a router check.
+    # worker (above), so they can never hold up a router check.
+    # One child (the live pass checks routers in parallel threads inside it), replaced after 50 tasks or once it
+    # passes ~250 MB: 3 children of ~280 MB each plus the scheduler were ~830 MB, the cause of the OOM kills.
     build: .
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${LIVE_MEM_LIMIT:-700m}
+    oom_score_adj: 300
     env_file: .env
     # Waits until the database is fully migrated so it never runs new code against an old schema.
-    entrypoint: ["sh", "-c", "until python manage.py migrate --check >/dev/null 2>&1; do echo 'live: waiting for database migrations...'; sleep 5; done; exec celery -A config worker -Q live -B --concurrency=${LIVE_WORKER_CONCURRENCY:-3} --loglevel=INFO --schedule=/tmp/celerybeat-schedule"]
+    entrypoint: ["sh", "-c", "until python manage.py migrate --check >/dev/null 2>&1; do echo 'live: waiting for database migrations...'; sleep 5; done; exec celery -A config worker -Q live -B --concurrency=${LIVE_WORKER_CONCURRENCY:-1} --max-tasks-per-child=50 --max-memory-per-child=250000 --loglevel=INFO --schedule=/tmp/celerybeat-schedule"]
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  monitor:
+    # Server monitor agent (Platform › Server): reads the host's CPU, memory, disks, network and system journal and
+    # the Docker containers, keeps 14 days of history (MONITOR_KEEP_DAYS), and answers the web app on the internal network only
+    # (no port is published). Read-only everywhere: it never starts, stops or changes anything, and the web app
+    # itself never touches the Docker socket. See tools/hostmon/README.md.
+    build: ./tools/hostmon
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: ${MONITOR_MEM_LIMIT:-160m}
+    oom_score_adj: -200
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    environment:
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-}
+      # HTTP checks shown as response-time charts: name=url,name=url. A static file answers without touching
+      # ALLOWED_HOSTS, so the check never fills the web log with "Invalid HTTP_HOST" errors.
+      MONITOR_PROBES: ${MONITOR_PROBES:-web=http://web:8000/static/brand/mark.svg}
+      # Alert thresholds (Platform › Server banner and emails)
+      MONITOR_MEM_WARN: ${MONITOR_MEM_WARN:-85}
+      MONITOR_MEM_CRIT: ${MONITOR_MEM_CRIT:-95}
+      MONITOR_SWAP_ALERT_MB: ${MONITOR_SWAP_ALERT_MB:-100}
+      MONITOR_DISK_WARN: ${MONITOR_DISK_WARN:-85}
+      MONITOR_DISK_CRIT: ${MONITOR_DISK_CRIT:-95}
+      MONITOR_KEEP_DAYS: ${MONITOR_KEEP_DAYS:-14}
+    volumes:
+      - monitor_data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    tmpfs:
+      - /tmp:size=16m
 
   turn:
     # TURN relay for chat calls and screen sharing (coturn). Optional — start it with:
@@ -99,10 +173,21 @@ services:
     #   TURN_REALM=taptapnetwork.com                 (optional)
     # The TURN hostname must point straight at this server (DNS only, NOT through a Cloudflare proxy).
     # Open in the firewall: 3478/udp, 3478/tcp and the relay range ${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49359}/udp.
+    #
+    # Restart loop fix: without CHAT_TURN_SECRET it used to wait 60 s and exit with an error, and "unless-stopped"
+    # started it again — for ever (a restart every minute, each one in the logs and the restart count). Now it says
+    # why once and stops (exit 0), and a real crash is retried at most 5 times instead of looping. Its pid file goes
+    # to /tmp (coturn runs as "nobody", which cannot write /var/run) and its open-files limit is a sane 65536.
     image: coturn/coturn:4.6.2
     profiles: ["turn"]
-    restart: unless-stopped
+    restart: on-failure:5
+    logging: *logging
+    mem_limit: ${TURN_MEM_LIMIT:-256m}
     network_mode: host
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     environment:
       CHAT_TURN_SECRET: ${CHAT_TURN_SECRET:-}
       TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
@@ -113,8 +198,8 @@ services:
       - sh
       - -c
       - >-
-        if [ -z "$$CHAT_TURN_SECRET" ]; then echo 'turn: set CHAT_TURN_SECRET in .env'; sleep 60; exit 1; fi;
-        exec turnserver -n --log-file=stdout --no-cli --fingerprint
+        if [ -z "$$CHAT_TURN_SECRET" ]; then echo 'turn: CHAT_TURN_SECRET is not set in .env, so the TURN relay is not started. Set it, then: docker compose --profile turn up -d turn'; exit 0; fi;
+        exec turnserver -n --log-file=stdout --no-cli --fingerprint --pidfile=/tmp/turnserver.pid
         --listening-port=3478
         --use-auth-secret --static-auth-secret="$$CHAT_TURN_SECRET" --realm="$$TURN_REALM"
         $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP}
@@ -130,3 +215,4 @@ volumes:
   postgres_data:
   redis_data:
   static_volume:
+  monitor_data:

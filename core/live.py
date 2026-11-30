@@ -37,6 +37,10 @@ from .utils import log
 logger = logging.getLogger('taptap.live')
 SKIP_USERS = {'default-trial'}
 EVENTS_MAX = 40
+# A business's logo is stored in its row as a data: URL (up to 400 KB). The live loop loads routers with their
+# business several times a minute and never shows the logo, so it leaves that column in the database
+# (Django reads it on first use if something ever needs it).
+LIGHT_ROUTER = ('business__logo_data',)
 
 
 def interval():
@@ -214,7 +218,11 @@ def watch_router(router, force=False):
         baseline = router.sales_baseline_at
 
         # ---------------- hotspot users → vouchers ----------------
-        mirror = {u.username: u for u in RouterHotspotUser.objects.filter(router=router)}
+        # TapTap's copy of the user table is only compared on a full read (a light pass has no table rows), and never
+        # with raw_data: every router row as JSON, for every user, four times a minute, was most of what the live
+        # worker pulled from Postgres. Nothing below reads raw_data from the copy, and saves name their fields.
+        mirror = ({u.username: u for u in RouterHotspotUser.objects.filter(router=router).defer('raw_data')}
+                  if full else {})
         names = [str(r.get('name', '')).strip() for r in users if r.get('name')] if full else list(on_now)
         vouchers = {v.code.upper(): v for v in Voucher.objects.filter(business=business, code__in=names)}
         missing = [n for n in names if n.upper() not in vouchers]
@@ -446,7 +454,7 @@ def watch_router(router, force=False):
             logger.info('port control %s: %s', router, exc)
 
         # ---------------- IP bindings ----------------
-        bmirror = {b.mikrotik_id: b for b in SyncedIPBinding.objects.filter(router=router) if b.mikrotik_id}
+        bmirror = {b.mikrotik_id: b for b in SyncedIPBinding.objects.filter(router=router).defer('raw_data') if b.mikrotik_id}
         bseen = set()
         for row in bindings:
             mid = str(row.get('id', ''))
@@ -523,7 +531,7 @@ def watch_router(router, force=False):
 def _watch_in_thread(router_id, force):
     close_old_connections()
     try:
-        router = Router.objects.select_related('business').get(pk=router_id)
+        router = Router.objects.select_related('business').defer(*LIGHT_ROUTER).get(pk=router_id)
         return watch_router(router, force)
     finally:
         connection.close()
@@ -561,7 +569,7 @@ def _watch_parallel(ids, deadline):
     slowly keeps being checked in the background (its own lock stops a second copy) instead of holding up the
     next check of every other router — which aged their "last checked" past a minute ("Live · 1m ago")."""
     if len(ids) <= 1 or connection.vendor == 'sqlite':
-        return [watch_router(Router.objects.select_related('business').get(pk=i)) for i in ids]
+        return [watch_router(Router.objects.select_related('business').defer(*LIGHT_ROUTER).get(pk=i)) for i in ids]
     pool = ThreadPoolExecutor(max_workers=min(int(getattr(settings, 'LIVE_PARALLEL', 8)), len(ids)), thread_name_prefix='tt-live')
     futs = [pool.submit(_watch_in_thread, i, False) for i in ids]
     done, late = wait(futs, timeout=deadline)
@@ -584,7 +592,7 @@ def watch_business(business, force=False):
     if not ids:
         return []
     if len(ids) == 1 or connection.vendor == 'sqlite':
-        return [watch_router(Router.objects.select_related('business').get(pk=i), force) for i in ids]
+        return [watch_router(Router.objects.select_related('business').defer(*LIGHT_ROUTER).get(pk=i), force) for i in ids]
     with ThreadPoolExecutor(max_workers=min(6, len(ids))) as pool:
         return list(pool.map(lambda i: _watch_in_thread(i, force), ids))
 
@@ -620,7 +628,7 @@ def watch_all():
             except Exception as exc:
                 logger.info('settle stuck syncs: %s', exc)
         ids = []
-        for business in Business.objects.filter(live_sync=True, routers__isnull=False).distinct():
+        for business in Business.objects.filter(live_sync=True, routers__isnull=False).defer('logo_data').distinct():
             if business.has_access:
                 ids += _watch_ids(business)
         results = _watch_parallel(ids, deadline=max(5, interval() - 3))
@@ -686,7 +694,7 @@ def housekeeping():
         try:
             from .blacklist import enforce as _blk_enforce
             from .models import Router as _BR
-            for r in _BR.objects.filter(business__device_signatures__blacklisted_at__isnull=False).distinct().select_related('business'):
+            for r in _BR.objects.filter(business__device_signatures__blacklisted_at__isnull=False).distinct().select_related('business').defer(*LIGHT_ROUTER):
                 _blk_enforce(r)
         except Exception:
             logger.exception('blacklist enforce')
@@ -694,7 +702,7 @@ def housekeeping():
         try:
             from .sharing import run as _share_run
             from .models import Router as _SR
-            for r in _SR.objects.filter(business__sharing_policy__enabled=True).select_related('business'):
+            for r in _SR.objects.filter(business__sharing_policy__enabled=True).select_related('business').defer(*LIGHT_ROUTER):
                 if uses(r.business, 'security'):
                     _share_run(r)
         except Exception:
@@ -718,7 +726,7 @@ def housekeeping():
         # App & site control: resend a router's rules when they changed (temporary rules starting / ending).
         try:
             from .app_control import push_all
-            for business in Business.objects.filter(app_rules__isnull=False).distinct():
+            for business in Business.objects.filter(app_rules__isnull=False).defer('logo_data').distinct():
                 if uses(business, 'app_control'):
                     push_all(business)
         except Exception:
@@ -726,7 +734,7 @@ def housekeeping():
         # Business alerts (stock low, restocked, no sales, routers offline…) for every business that has rules.
         try:
             from .business_alerts import evaluate
-            for business in Business.objects.filter(event_rules__enabled=True).distinct():
+            for business in Business.objects.filter(event_rules__enabled=True).defer('logo_data').distinct():
                 if uses(business, 'alerts'):
                     evaluate(business)
         except Exception:
@@ -741,7 +749,7 @@ def housekeeping():
         try:
             from .linkops import uses_link
             from .plan_limits import auto as plan_auto
-            for r in Router.objects.filter(business__auto_plan_limits=True, connection_mode='agent').select_related('business'):
+            for r in Router.objects.filter(business__auto_plan_limits=True, connection_mode='agent').select_related('business').defer(*LIGHT_ROUTER):
                 if uses_link(r):
                     plan_auto(r)
         except Exception:

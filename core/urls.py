@@ -6,6 +6,7 @@ from . import views_wan_doctor as vdoc
 from . import views_help as vhelp
 from . import views_ads, views_ports, views_live, views_traffic, views_missing, views_link
 from . import views_router_move as vmove
+from . import views_server as vserver
 from . import views_team as vteam, views_platform as vp, views_detail as vdetail, views_bin as vbin, views_plan_lock as vplock, views_freeze as vfz
 from . import views_rollback as vrb
 from . import views_payroll as vpay
@@ -164,6 +165,10 @@ urlpatterns = [
     path('platform/pricing/',vp.pricing_page,name='platform_pricing'),
     path('platform/subscriptions/<int:pk>/action/',vp.sub_action,name='platform_sub_action'),
     path('platform/audit/',vp.audit_log,name='platform_audit'), path('platform/traffic/',vp.traffic,name='platform_traffic'), path('platform/view-as/stop/',vp.view_as_stop,name='platform_view_as_stop'),
+    # Platform › Server: the Debian host and its Docker containers (core/views_server.py, tools/hostmon)
+    path('platform/server/',vserver.server,name='platform_server'),
+    path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),
+    path('platform/server/api/<slug:kind>/',vserver.server_api,name='platform_server_api'),
     # Batch and plan details (summary + scrollable voucher lists)
     path('batches/<int:pk>/',vdetail.batch_detail,name='batch_detail'), path('plans/<int:pk>/',vdetail.plan_detail,name='plan_detail'),
     # Fair usage (data speed steps), managed from the Security Center

@@ -269,3 +269,18 @@ LIVE_HOUSEKEEPING_SECONDS = int(os.getenv('LIVE_HOUSEKEEPING_SECONDS', '30'))
 CELERY_BEAT_SCHEDULE['taptap-live-housekeeping'] = {'task': 'core.tasks.live_housekeeping_task', 'schedule': float(LIVE_HOUSEKEEPING_SECONDS),
                                                     'options': {'expires': LIVE_HOUSEKEEPING_SECONDS}}
 CELERY_TASK_ROUTES['core.tasks.live_housekeeping_task'] = {'queue': 'live'}
+
+# Platform › Server (core/views_server.py): the host monitor agent — the "monitor" service in docker-compose.yml,
+# reached on the internal Docker network only. MONITOR_TOKEN (same value for web and monitor) is recommended.
+MONITOR_URL = os.getenv('MONITOR_URL', 'http://monitor:9100')
+MONITOR_TOKEN = os.getenv('MONITOR_TOKEN', '')
+# Server alerts by email (memory, swap, disk, unhealthy or restarting containers, OOM kills, TapTap not answering):
+# to MONITOR_ALERT_EMAILS, or every superuser with an email address when empty.
+MONITOR_ALERT_EMAIL = env_bool('MONITOR_ALERT_EMAIL', True)
+MONITOR_ALERT_EMAILS = env_list('MONITOR_ALERT_EMAILS')
+MONITOR_ALERT_AFTER_SECONDS = int(os.getenv('MONITOR_ALERT_AFTER_SECONDS', '120'))
+MONITOR_ALERT_REPEAT_MINUTES = int(os.getenv('MONITOR_ALERT_REPEAT_MINUTES', '360'))
+CELERY_BEAT_SCHEDULE['taptap-server-alerts'] = {'task': 'core.tasks.server_monitor_alerts', 'schedule': 60.0, 'options': {'expires': 55}}
+CELERY_TASK_ROUTES['core.tasks.server_monitor_alerts'] = {'queue': 'live'}
+# Expired-voucher archiving (core/voucher_archive.py) runs from the live loop at most this often (retention is in days).
+ARCHIVE_SWEEP_SECONDS = int(os.getenv('ARCHIVE_SWEEP_SECONDS', '300'))

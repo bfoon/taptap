@@ -224,16 +224,19 @@ def enforce_on_router(router, svc, users, active, now, fresh=True):
     # Router uptime reached limit. Only router-made vouchers end because of the router's counter:
     # a TapTap voucher with time left was just given a correct limit instead (core/router_time.py).
     from .router_time import platform_owned, remaining_s
-    owned_with_time = {
-        v.code.upper()
-        for v in base.filter(router=router, status='active')
-        if platform_owned(v) and (remaining_s(v, None, now) is None or remaining_s(v, None, now) > 0)
-    }
-    used_up = [
-        name
-        for name, row in rows.items()
-        if fresh and uptime_used_up(row) and name.upper() not in owned_with_time
-    ]
+    # Only a fresh read has the router's real counters, and only rows at their limit need the "does TapTap still
+    # give it time?" check — so the router's active vouchers are read just then, and only the columns it needs
+    # (it used to read every active voucher of the router, whole, on every light pass too).
+    at_limit = [name for name, row in rows.items() if fresh and uptime_used_up(row)]
+    owned_with_time = set()
+    if at_limit:
+        owned_with_time = {
+            v.code.upper()
+            for v in base.filter(router=router, status='active').only(
+                'pk', 'code', 'source', 'login_type', 'expires_at', 'duration_minutes', 'used_at')
+            if platform_owned(v) and (remaining_s(v, None, now) is None or remaining_s(v, None, now) > 0)
+        }
+    used_up = [name for name in at_limit if name.upper() not in owned_with_time]
 
     if used_up:
         codes = {
@@ -267,14 +270,26 @@ def enforce_on_router(router, svc, users, active, now, fresh=True):
     # Keep expired vouchers disabled until archive cleanup removes them.
     switched = set()
 
-    for voucher in base.filter(
+    expired_rows = list(base.filter(
         router=router,
         status='expired',
         frozen_at__isnull=True,
     ).only(
         'pk',
         'code',
-    ):
+        'business_id',
+    ))
+    # Vouchers already off whose phones were freed in the last 3 days: one Redis round trip per 500 instead of one
+    # per expired voucher on every pass (thousands of SETNX calls a minute on a busy router).
+    freed_before = set()
+    idle_keys = [f'tt:exp:freed:{router.pk}:{v.code.upper()}' for v in expired_rows]
+    for i in range(0, len(idle_keys), 500):
+        try:
+            freed_before.update(cache.get_many(idle_keys[i:i + 500]))
+        except Exception:
+            pass
+
+    for voucher in expired_rows:
         key = voucher.code.upper()
         row = rows.get(key)
 
@@ -287,7 +302,8 @@ def enforce_on_router(router, svc, users, active, now, fresh=True):
 
         if not enabled and key not in online:
             # already off on the router — free its phones once more if that never happened with a MAC
-            if cache.add(f'tt:exp:freed:{router.pk}:{key}', 1, 86400 * 3):
+            freed_key = f'tt:exp:freed:{router.pk}:{key}'
+            if freed_key not in freed_before and cache.add(freed_key, 1, 86400 * 3):
                 try:
                     _free_devices(svc, voucher, [])
                     switched.add(key)
@@ -449,6 +465,8 @@ def sweep(
         ).select_related(
             'router',
             'business',
+        ).defer(
+            'business__logo_data',     # the logo (a data: URL, up to 400 KB) is not needed to expire a voucher
         )[:5000]
     )
 
@@ -515,6 +533,9 @@ def sweep(
             username__in=pending.values(
                 'code'
             ),
+        ).only(
+            # _needs_router_action reads these two flags; the rest (raw_data above all) stays in the database
+            'pk', 'router_id', 'username', 'is_present', 'disabled',
         )
     }
 
@@ -552,6 +573,15 @@ def sweep(
 
     # 3. Retention cleanup:
     #    Expired -> remove from MikroTik -> Archived in TapTap.
+    #    Retention is counted in days, so this runs every ARCHIVE_SWEEP_SECONDS (5 min), not on every 15 s pass:
+    #    it reads every business's expired and archived vouchers and was the heaviest part of the live worker.
+    archive_gate = f'tt:archive:sweep:{business.pk if business else "all"}'
+    if not recheck and not cache.add(
+        archive_gate,
+        1,
+        int(getattr(settings, 'ARCHIVE_SWEEP_SECONDS', 300)),
+    ):
+        return summary
     try:
         from .voucher_archive import cleanup
 

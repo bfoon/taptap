@@ -420,11 +420,17 @@ def email_missed(now=None):
     from django.template.loader import render_to_string
     now = now or timezone.now()
     window = now - timedelta(hours=24)
+    # Every minute: the last day's messages. Without the business logo (a data: URL of up to 400 KB, copied onto
+    # every message row by the join) and with each conversation's people looked up once, not once per message.
     recent = (ChatMessage.objects.filter(created_at__gte=window, system=False)
-              .select_related('thread', 'thread__business', 'thread__user_a', 'thread__user_b', 'thread__assigned_to', 'sender'))
+              .select_related('thread', 'thread__business', 'thread__user_a', 'thread__user_b', 'thread__assigned_to', 'sender')
+              .defer('thread__business__logo_data'))
     per_user = {}
-    for m in recent:
-        for u in participants(m.thread):
+    people = {}
+    for m in recent.iterator(chunk_size=500):
+        if m.thread_id not in people:
+            people[m.thread_id] = participants(m.thread)
+        for u in people[m.thread_id]:
             if not u.email or (m.sender_id == u.pk):
                 continue
             per_user.setdefault(u.pk, (u, []))[1].append(m)

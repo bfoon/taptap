@@ -106,7 +106,31 @@ def _remove_group(router, vouchers):
         return False
 
 
+# Columns the archive paths never read: a business's logo is a data: URL of up to 400 KB in its own row, and
+# select_related('business') copied it onto every voucher read here — thousands of vouchers every few seconds.
+LIGHT = ('business__logo_data',)
+# Vouchers read per router per cleanup pass.
+BATCH = 5000
+
+
+def _policy(business_id):
+    policy, _ = VoucherArchivePolicy.objects.get_or_create(
+        business_id=business_id,
+        defaults={
+            'enabled': True,
+            'retention_days': 7,
+        },
+    )
+    return policy
+
+
 def cleanup(qs=None, now=None):
+    """Archive expired vouchers whose retention ended, after removing them from their router.
+
+    Built to be cheap when there is nothing to do, because it runs from the live loop: per business it counts,
+    then reads only the vouchers it will act on, router by router, and only once that router's retry window
+    (RETRY_SECONDS) is open. Vouchers waiting for an unreachable router are no longer re-read in full (with
+    their router and business) on every pass just to be skipped."""
     from .models import Router, RouterHotspotUser, Voucher
 
     now = now or timezone.now()
@@ -119,20 +143,20 @@ def cleanup(qs=None, now=None):
         'healed': 0,
     }
 
-    # Group by business because each business controls its own retention policy.
+    # Only businesses that have expired or archived vouchers have anything to do here.
     business_ids = list(
-        base.values_list('business_id', flat=True).distinct()
+        base.filter(status__in=['expired', 'archived'])
+        .order_by()
+        .values_list('business_id', flat=True)
+        .distinct()
     )
 
     for business_id in business_ids:
         business_rows = base.filter(
             business_id=business_id,
         )
-        sample = business_rows.select_related('business').first()
-        if not sample:
-            continue
 
-        policy = policy_for(sample.business)
+        policy = _policy(business_id)
         if not policy.enabled:
             continue
 
@@ -144,120 +168,106 @@ def cleanup(qs=None, now=None):
             expires_at__isnull=False,
             expires_at__lte=cutoff,
             frozen_at__isnull=True,
-        ).select_related(
-            'router',
-            'business',
         )
 
-        summary['eligible'] += eligible.count()
+        waiting = eligible.count()
+        summary['eligible'] += waiting
+        if waiting:
+            full = eligible.select_related('router', 'business').defer(*LIGHT)
 
-        # No router means there is nothing to remove first.
-        no_router = list(
-            eligible.filter(router__isnull=True)[:5000]
-        )
-        if no_router:
-            summary['archived'] += _mark_archived(
-                no_router,
-                now,
-                via='TapTap only',
-            )
-
-        # Direct API/Tunnel or a previous Link ACK confirmed removal.
-        confirmed = list(
-            eligible.filter(
-                router__isnull=False,
-                router_removal='removed',
-            )[:5000]
-        )
-        if confirmed:
-            summary['archived'] += _mark_archived(
-                confirmed,
-                now,
-            )
-
-        pending = (
-            eligible
-            .filter(router__isnull=False)
-            .exclude(router_removal__in=['removed', 'queued'])
-        )
-
-        grouped = {}
-        for voucher in pending[:10000]:
-            grouped.setdefault(
-                voucher.router_id,
-                [],
-            ).append(voucher)
-
-        for router in Router.objects.filter(pk__in=grouped):
-            key = f'tt:archive:remove:{router.pk}'
-            if not cache.add(key, 1, RETRY_SECONDS):
-                continue
-
-            vouchers = grouped[router.pk]
-
-            if _remove_group(router, vouchers):
-                summary['queued_or_removed'] += len(vouchers)
-
-            # Direct API/Tunnel removal may have completed in this call.
-            ids = [voucher.pk for voucher in vouchers]
-            ready = list(
-                Voucher.objects.filter(
-                    pk__in=ids,
-                    status='expired',
-                    router_removal='removed',
-                ).select_related(
-                    'router',
-                    'business',
-                )
-            )
-            if ready:
+            # No router means there is nothing to remove first.
+            no_router = list(full.filter(router__isnull=True)[:BATCH])
+            if no_router:
                 summary['archived'] += _mark_archived(
-                    ready,
+                    no_router,
+                    now,
+                    via='TapTap only',
+                )
+
+            # Direct API/Tunnel or a previous Link ACK confirmed removal.
+            confirmed = list(
+                full.filter(
+                    router__isnull=False,
+                    router_removal='removed',
+                )[:BATCH]
+            )
+            if confirmed:
+                summary['archived'] += _mark_archived(
+                    confirmed,
                     now,
                 )
+
+            pending = (
+                eligible
+                .filter(router__isnull=False)
+                .exclude(router_removal__in=['removed', 'queued'])
+            )
+            router_ids = list(pending.order_by().values_list('router_id', flat=True).distinct())
+
+            for router in Router.objects.filter(pk__in=router_ids):
+                key = f'tt:archive:remove:{router.pk}'
+                if not cache.add(key, 1, RETRY_SECONDS):
+                    continue
+
+                # Removal needs the code and id only.
+                vouchers = list(pending.filter(router_id=router.pk).only('pk', 'code', 'router_id', 'status')[:BATCH])
+                if not vouchers:
+                    continue
+
+                if _remove_group(router, vouchers):
+                    summary['queued_or_removed'] += len(vouchers)
+
+                # Direct API/Tunnel removal may have completed in this call.
+                ids = [voucher.pk for voucher in vouchers]
+                ready = list(
+                    Voucher.objects.filter(
+                        pk__in=ids,
+                        status='expired',
+                        router_removal='removed',
+                    ).select_related(
+                        'router',
+                        'business',
+                    ).defer(*LIGHT)
+                )
+                if ready:
+                    summary['archived'] += _mark_archived(
+                        ready,
+                        now,
+                    )
 
         # Self-heal archived codes that somebody manually recreates in WinBox.
         archived = business_rows.filter(
             status='archived',
             router__isnull=False,
         )
+        archived_routers = list(archived.order_by().values_list('router_id', flat=True).distinct())
+        if not archived_routers:
+            continue
 
-        mirrors = RouterHotspotUser.objects.filter(
-            router_id__in=archived.values('router_id'),
-            is_present=True,
-        ).values_list(
-            'router_id',
-            'username',
-        )
-
-        present = {
-            (router_id, str(username).upper())
-            for router_id, username in mirrors
-        }
-
-        heal_groups = {}
-        for voucher in archived.only(
-            'pk',
-            'code',
-            'router_id',
-        )[:10000]:
-            if (
-                voucher.router_id,
-                voucher.code.upper(),
-            ) not in present:
+        for router in Router.objects.filter(pk__in=archived_routers):
+            # Names the router has right now (TapTap's copy), as upper case — two columns, no raw_data.
+            present = {
+                str(username).upper()
+                for username in RouterHotspotUser.objects.filter(
+                    router_id=router.pk,
+                    is_present=True,
+                ).values_list('username', flat=True)
+            }
+            if not present:
                 continue
 
-            heal_groups.setdefault(
-                voucher.router_id,
-                [],
-            ).append(voucher)
+            vouchers = []
+            for voucher in archived.filter(router_id=router.pk).only('pk', 'code', 'router_id').iterator(chunk_size=2000):
+                if voucher.code.upper() in present:
+                    vouchers.append(voucher)
+                    if len(vouchers) >= BATCH:
+                        break
+            if not vouchers:
+                continue
 
-        for router in Router.objects.filter(pk__in=heal_groups):
             key = f'tt:archive:heal:{router.pk}'
             if not cache.add(key, 1, RETRY_SECONDS):
                 continue
-
-            vouchers = heal_groups[router.pk]
 
             Voucher.objects.filter(
                 pk__in=[v.pk for v in vouchers]

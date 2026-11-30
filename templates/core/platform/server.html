@@ -1,0 +1,158 @@
+{% extends 'core/platform/base.html' %}{% load static %}
+{% block title %}Server — Platform{% endblock %}{% block heading %}Server{% endblock %}
+{% block content %}
+<div id="srv" class="srv-root" data-api="{% url 'platform_server_api' 'KIND' %}" data-reset="{% url 'platform_server_tasks_reset' %}" data-csrf="{{ csrf_token }}">
+
+  <section id="srvDown" class="panel srv-down mb-3" hidden>
+    <div class="srv-h"><div><h3><i class="bi bi-plug text-danger"></i> The server monitor is not answering</h3>
+      <p id="srvDownWhy">—</p></div></div>
+    <p class="small mb-1">The monitor is a small read-only container next to TapTap (<code>monitor</code> in docker-compose.yml). Start or update it on the server:</p>
+    <pre>cd /opt/taptap
+docker compose up -d --build monitor
+docker compose logs --tail 30 monitor</pre>
+    <p class="small srv-muted mt-2 mb-0">TapTap looks for it at <code>{{ monitor_url }}</code> (MONITOR_URL). If you set MONITOR_TOKEN in .env, web and monitor must both be recreated so they share it.</p>
+  </section>
+
+  <section class="srv-hero" aria-label="Server summary">
+    <div>
+      <span class="srv-state" id="srvState"><i class="bi bi-circle-fill" aria-hidden="true"></i><span>Connecting…</span></span>
+      <span class="srv-live stale" id="srvLive"><b></b><span>waiting for data</span></span>
+      <h2 id="srvHost">—</h2>
+      <p id="srvSpecs">&nbsp;</p>
+      <div class="srv-facts" id="srvFacts"></div>
+    </div>
+    <div class="srv-side">
+      <h6>Last 14 days</h6>
+      <div class="srv-ribbon" id="srvRibbon" aria-label="Incidents per day, last 14 days"></div>
+      <div class="srv-ribbon-axis"><span id="srvRibbonFrom"></span><span>today</span></div>
+      <div class="srv-key"><span><i style="background:#1e7a45"></i>Quiet</span><span><i style="background:#b98512"></i>Warnings</span><span><i style="background:#c23535"></i>OOM kill or crash</span></div>
+      <div id="srvProbes" class="d-flex flex-column gap-2"></div>
+    </div>
+  </section>
+
+  <div id="srvAlerts" class="srv-alerts" aria-live="polite"></div>
+
+  <nav class="srv-tabs" role="tablist" aria-label="Server monitor sections">
+    <button role="tab" data-tab="overview" aria-selected="true"><i class="bi bi-speedometer2"></i> Overview</button>
+    <button role="tab" data-tab="history" aria-selected="false"><i class="bi bi-graph-up"></i> History</button>
+    <button role="tab" data-tab="docker" aria-selected="false"><i class="bi bi-box-seam"></i> Docker <span class="count" id="srvCountDocker">–</span></button>
+    <button role="tab" data-tab="incidents" aria-selected="false"><i class="bi bi-lightning-charge"></i> Incidents <span class="count" id="srvCountInc">–</span></button>
+    <button role="tab" data-tab="security" aria-selected="false"><i class="bi bi-shield-lock"></i> Security</button>
+    <button role="tab" data-tab="tasks" aria-selected="false"><i class="bi bi-cpu"></i> Background tasks</button>
+  </nav>
+
+  <!-- ───────── Overview ───────── -->
+  <div data-pane="overview" role="tabpanel">
+    <div class="srv-grid g5 mb-3" id="srvGauges"></div>
+    <div class="srv-grid g2 mb-3">
+      <section class="panel">
+        <div class="srv-h"><div><h3>Where the memory goes</h3><p id="srvMemSub">Each container, the rest of the server, reclaimable cache and free memory.</p></div></div>
+        <div class="srv-stack" id="srvMemStack" role="img"></div>
+        <div class="srv-legend" id="srvMemLegend"></div>
+        <div class="mt-3"><div class="d-flex justify-content-between srv-tiny mb-1"><span>Swap</span><span id="srvSwapText"></span></div><div class="srv-stack sm" id="srvSwapStack"></div></div>
+      </section>
+      <section class="panel">
+        <div class="srv-h"><div><h3>Right now</h3><p>Last 10 minutes, every 5 seconds.</p></div></div>
+        <div class="srv-grid g3" id="srvNow"></div>
+      </section>
+    </div>
+    <div class="srv-grid g2 mb-3">
+      <section class="panel">
+        <div class="srv-h"><div><h3>Containers</h3><p>Memory against each container's limit.</p></div><button class="srv-btn" data-goto="docker">All details <i class="bi bi-arrow-right"></i></button></div>
+        <div class="table-responsive"><table class="srv-table" id="srvCtrTable"><thead><tr><th>Container</th><th>State</th><th class="r">CPU</th><th>Memory</th><th class="r">Restarts</th></tr></thead><tbody></tbody></table></div>
+      </section>
+      <section class="panel">
+        <div class="srv-h"><div><h3>Biggest processes</h3><p>By resident memory, with the container each one runs in.</p></div></div>
+        <div class="table-responsive"><table class="srv-table" id="srvTop"><thead><tr><th>Process</th><th>Container</th><th>Memory</th><th class="r">CPU</th></tr></thead><tbody></tbody></table></div>
+      </section>
+    </div>
+    <section class="panel mb-3">
+      <div class="srv-h"><div><h3>Server checklist</h3><p>What keeps a small server from freezing or being broken into. Each open item has the command that fixes it.</p></div><span id="srvCheckScore" class="srv-badge mute"></span></div>
+      <div class="srv-checks" id="srvChecks"><div class="srv-empty">Checking…</div></div>
+    </section>
+  </div>
+
+  <!-- ───────── History ───────── -->
+  <div data-pane="history" role="tabpanel" hidden>
+    <div class="srv-filter">
+      <div class="srv-seg" id="srvRange" role="group" aria-label="Time range">
+        <button data-range="1h" aria-pressed="false">1 hour</button><button data-range="6h" aria-pressed="false">6 hours</button>
+        <button data-range="24h" aria-pressed="true">24 hours</button><button data-range="7d" aria-pressed="false">7 days</button><button data-range="14d" aria-pressed="false">14 days</button>
+      </div>
+      <a class="srv-btn" id="srvCsv" href="#"><i class="bi bi-download"></i> CSV</a>
+      <span class="srv-mark-key ms-auto"><i></i> OOM kill, crash or TapTap down &nbsp; <i style="background:#d69400"></i> restart or stall &nbsp; <span style="display:inline-block;width:14px;height:10px;background:repeating-linear-gradient(135deg,#dfe6ee 0 3px,#f4f6f9 3px 6px)"></span> no data</span>
+    </div>
+    <div class="srv-grid g2" id="srvCharts">
+      <section class="panel"><div class="srv-h"><div><h3>CPU</h3><p>Share of all cores in use, and time spent waiting for the disk.</p></div></div><div class="srv-chart"><canvas id="chCpu"></canvas></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Memory</h3><p>Used by programs (not cache) and swap in use, against the installed RAM.</p></div></div><div class="srv-chart"><canvas id="chMem"></canvas></div></section>
+      <section class="panel" style="grid-column:1/-1"><div class="srv-h"><div><h3>Memory by container</h3><p>Stacked: the top of the stack is everything Docker runs. A band that keeps growing is a leak or a heavy task.</p></div></div><div class="srv-chart tall"><canvas id="chCtrMem"></canvas></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Network</h3><p>Traffic on the server's own interfaces.</p></div></div><div class="srv-chart"><canvas id="chNet"></canvas></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Load</h3><p>Processes ready to run (1-minute average) against the number of cores.</p></div></div><div class="srv-chart"><canvas id="chLoad"></canvas></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Disk activity</h3><p>Read and written per second. Heavy writes with swap in use mean the server is short of memory.</p></div></div><div class="srv-chart"><canvas id="chDisk"></canvas></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>TapTap response time</h3><p>How long the web app takes to answer the monitor's check every 30 seconds.</p></div></div><div class="srv-chart"><canvas id="chProbe"></canvas></div></section>
+    </div>
+  </div>
+
+  <!-- ───────── Docker ───────── -->
+  <div data-pane="docker" role="tabpanel" hidden>
+    <div class="srv-grid g4 mb-3" id="srvDockerTiles"></div>
+    <div class="srv-ctrs" id="srvCtrs"></div>
+  </div>
+
+  <!-- ───────── Incidents ───────── -->
+  <div data-pane="incidents" role="tabpanel" hidden>
+    <div class="srv-filter">
+      <div class="srv-seg" id="srvIncDays" role="group" aria-label="Period"><button data-days="1" aria-pressed="false">24 hours</button><button data-days="7" aria-pressed="true">7 days</button><button data-days="30" aria-pressed="false">30 days</button></div>
+      <div class="srv-chips" id="srvIncKinds" role="group" aria-label="Kind"></div>
+    </div>
+    <section class="panel mb-3"><div class="srv-h"><div><h3>By day</h3><p>Each square is one day; the darker, the more of that kind of incident.</p></div></div><div id="srvHeat" class="srv-heat"></div></section>
+    <section class="panel"><div class="srv-h"><div><h3>Timeline</h3><p id="srvIncSub">From the kernel log, Docker, earlyoom, sshd and fail2ban.</p></div></div><div id="srvTimeline" class="srv-tl"></div></section>
+  </div>
+
+  <!-- ───────── Security ───────── -->
+  <div data-pane="security" role="tabpanel" hidden>
+    <div class="srv-filter"><div class="srv-seg" id="srvSecHours" role="group" aria-label="Period"><button data-hours="24" aria-pressed="true">24 hours</button><button data-hours="168" aria-pressed="false">7 days</button></div></div>
+    <div class="srv-grid g5 mb-3" id="srvSecTiles"></div>
+    <div id="srvRhythm"></div>
+    <section class="panel mb-3"><div class="srv-h"><div><h3>Failed SSH logins per hour</h3><p>Wrong passwords for real accounts, and attempts on accounts that do not exist.</p></div></div><div class="srv-chart"><canvas id="chSsh"></canvas></div></section>
+    <div class="srv-grid g3 mb-3">
+      <section class="panel"><div class="srv-h"><div><h3>Top attacking addresses</h3><p>Block one at once with the copy button.</p></div></div><div class="srv-rank" id="srvIps"></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Usernames tried</h3><p>What the bots guess.</p></div></div><div class="srv-rank" id="srvUsers"></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>SSH settings</h3><p>From /etc/ssh/sshd_config.</p></div></div><div id="srvSshCfg"></div></section>
+    </div>
+    <section class="panel"><div class="srv-h"><div><h3>Successful logins</h3><p>Last 14 days. A password login means password authentication is still on.</p></div></div>
+      <table class="srv-table" id="srvLogins"><thead><tr><th>When</th><th>User</th><th>From</th><th>Method</th></tr></thead><tbody></tbody></table></section>
+  </div>
+
+  <!-- ───────── Background tasks ───────── -->
+  <div data-pane="tasks" role="tabpanel" hidden>
+    <div class="srv-callout mb-3"><i class="bi bi-info-circle"></i><div>Measured inside every Celery worker: how often each task runs, how long it takes, and how much it grows the worker's memory (RSS after − before). Python seldom gives memory back, so <b>a task with a large total growth is the one that ends in OOM kills</b> — fix it first. Counts since the last reset, kept 7 days.</div></div>
+    <div class="srv-grid g2 mb-3">
+      <section class="panel"><div class="srv-h"><div><h3>Memory growth by task</h3><p>Total MB added to worker processes.</p></div></div><div class="srv-rank" id="srvTaskGrow"></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Time by task</h3><p>Total worker time used.</p></div></div><div class="srv-rank" id="srvTaskTime"></div></section>
+    </div>
+    <section class="panel mb-3"><div class="srv-h"><div><h3>Every task</h3><p id="srvTaskSub"></p></div><button class="srv-btn" id="srvTaskReset"><i class="bi bi-arrow-counterclockwise"></i> Reset counters</button></div>
+      <div class="table-responsive"><table class="srv-table" id="srvTasks"><thead><tr><th>Task</th><th class="r">Runs</th><th class="r">Failed</th><th class="r">Average</th><th class="r">Longest</th><th class="r">Memory growth</th><th class="r">Biggest jump</th><th class="r">Peak worker</th><th class="r">Last run</th></tr></thead><tbody></tbody></table></div></section>
+    <section class="panel"><div class="srv-h"><div><h3>Latest runs</h3><p>The last runs across all workers; jumps over 20 MB are highlighted.</p></div></div>
+      <div class="table-responsive"><table class="srv-table" id="srvRuns"><thead><tr><th>When</th><th>Task</th><th>Worker</th><th class="r">Took</th><th class="r">Grew</th><th class="r">Worker size</th></tr></thead><tbody></tbody></table></div></section>
+  </div>
+</div>
+
+<div class="offcanvas offcanvas-end srv-logs" tabindex="-1" id="srvLogs" aria-labelledby="srvLogsTitle" style="--bs-offcanvas-width:min(980px,96vw)">
+  <div class="offcanvas-header pb-2"><div><h5 class="offcanvas-title fw-bold" id="srvLogsTitle">Logs</h5><small class="srv-muted" id="srvLogsSub"></small></div><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div>
+  <div class="offcanvas-body">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <select class="form-select form-select-sm" id="srvLogCtr" style="width:auto" aria-label="Container"></select>
+      <select class="form-select form-select-sm" id="srvLogTail" style="width:auto" aria-label="Lines"><option value="200">Last 200</option><option value="500" selected>Last 500</option><option value="1000">Last 1000</option><option value="2000">Last 2000</option></select>
+      <input class="form-control form-control-sm" id="srvLogFind" placeholder="Filter, e.g. error or Task core.tasks" style="max-width:280px" aria-label="Filter">
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="srvLogErr"><label class="form-check-label small" for="srvLogErr">Errors only</label></div>
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="srvLogFollow"><label class="form-check-label small" for="srvLogFollow">Follow</label></div>
+      <button class="srv-btn ms-auto" id="srvLogCopy"><i class="bi bi-clipboard"></i> Copy</button>
+      <button class="srv-btn" id="srvLogDl"><i class="bi bi-download"></i> Download</button>
+    </div>
+    <div class="srv-console" id="srvConsole" role="log" aria-live="off"></div>
+    <small class="srv-tiny">Opening a container's logs is written to the support log. Times are shown in your local time.</small>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv1" defer></script>{% endblock %}

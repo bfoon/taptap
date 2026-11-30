@@ -606,3 +606,15 @@ services as the Members pages, and recorded in the member's history with "(appro
 - Direct API live passes read the whole user table only at the router's pace (`core/router_load.py`): by table size,
   stretched while the router answers slowly, at once for an unknown code online. Light passes work from sessions.
   At most 25 time corrections per pass; the host list only with bypassed bindings. The Routers page shows the load.
+
+## Server monitor — Platform › Server
+
+For platform staff: the Debian host and its Docker containers, live and over 14 days. Gauges for CPU, memory, swap,
+disk and load; where the memory goes, container by container; history charts with OOM kills and crashes marked; a
+card per container with its limit, restarts, health and logs; an incident timeline read from the kernel log, Docker,
+earlyoom, sshd and fail2ban; SSH attacks and logins; how much each Celery task grows its worker's memory; and a
+server checklist with the command for each open item. Alerts appear as a banner on every platform page and by email.
+
+The data comes from a small read-only agent in its own container (`monitor`, `tools/hostmon`): the web app never
+touches the Docker socket. Every service in `docker-compose.yml` has a memory limit and log rotation. Setup, settings
+and the host hardening script (`tools/server-hardening.sh`): `APPLY-server-monitor.md`.

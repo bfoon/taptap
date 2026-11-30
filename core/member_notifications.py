@@ -200,6 +200,7 @@ def send_due_member_reminders(now=None):
         .filter(reminders_enabled=True)
         .exclude(email='')
         .select_related('member__business')
+        .defer('member__business__logo_data')   # every minute, every member: never the logo
     )
 
     for pref in prefs.iterator():
