@@ -712,7 +712,8 @@
       else if (window.Chart) state.charts.chSsh = new window.Chart(document.getElementById('chSsh'), { type: 'bar', data: { datasets: ds }, options: opts });
       var bans = {};
       rankList($('#srvIps'), d.top_ips || [], function (r) { return add(el('span', 'srv-mono'), r.ip); }, function (r) { return r.n; }, C.s[1], function (r, right) {
-        if (r.banned) right.insertBefore(badge('good', 'banned', 'bi-slash-circle'), right.firstChild);
+        if (r.bans >= 2) right.insertBefore(badge(d.bans_grow ? 'mute' : 'warn', 'banned ' + r.bans + '×', 'bi-arrow-repeat'), right.firstChild);
+        else if (r.banned) right.insertBefore(badge('good', 'banned', 'bi-slash-circle'), right.firstChild);
         var b = el('button', 'srv-copy'); b.type = 'button'; b.title = 'Copy a firewall rule that blocks ' + r.ip; b.appendChild(icon('bi-clipboard'));
         b.addEventListener('click', function () { copy('ufw insert 1 deny from ' + r.ip, b); });
         right.appendChild(b); bans[r.ip] = r.banned;
@@ -724,7 +725,10 @@
         ['Keyboard-interactive', cfg.kbd_auth === 'no' || cfg.password_auth === 'no', cfg.kbd_auth || '?']].forEach(function (x) {
         var row = el('div', 'd-flex justify-content-between align-items-center py-2 border-bottom'); add(row, el('span', 'small', x[0]), badge(x[1] ? 'good' : 'warn', x[2], x[1] ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill')); cfgBox.appendChild(row);
       });
-      cfgBox.appendChild(el('p', 'srv-tiny mt-2 mb-0', 'Switch to keys: add your public key to /root/.ssh/authorized_keys, log in with it in a second window, then set PasswordAuthentication no and run systemctl reload ssh.'));
+      var grow = el('div', 'd-flex justify-content-between align-items-center py-2 border-bottom');
+      add(grow, el('span', 'small', 'Repeat attackers banned longer'), badge(d.bans_grow ? 'good' : 'warn', d.bans_grow ? 'yes, up to 4 weeks' : 'no', d.bans_grow ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill'));
+      cfgBox.appendChild(grow);
+      cfgBox.appendChild(el('p', 'srv-tiny mt-2 mb-0', 'Switch to keys: add your public key to /root/.ssh/authorized_keys, log in with it in a second window, then put PasswordAuthentication no and PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/10-taptap.conf, check with sshd -t and run systemctl reload ssh.'));
       var tb = clear($('#srvLogins tbody'));
       (d.logins || []).forEach(function (l) {
         var tr = el('tr'); add(tr, add(el('td'), dayTime(l.ts), el('span', 'srv-tiny', ' · ' + ago(l.ts))), add(el('td'), el('b', '', l.user)), add(el('td', 'srv-mono'), l.ip),

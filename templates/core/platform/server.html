@@ -120,7 +120,7 @@ docker compose logs --tail 30 monitor</pre>
     <div class="srv-grid g3 mb-3">
       <section class="panel"><div class="srv-h"><div><h3>Top attacking addresses</h3><p>Block one at once with the copy button.</p></div></div><div class="srv-rank" id="srvIps"></div></section>
       <section class="panel"><div class="srv-h"><div><h3>Usernames tried</h3><p>What the bots guess.</p></div></div><div class="srv-rank" id="srvUsers"></div></section>
-      <section class="panel"><div class="srv-h"><div><h3>SSH settings</h3><p>From /etc/ssh/sshd_config.</p></div></div><div id="srvSshCfg"></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>SSH &amp; fail2ban settings</h3><p>As the server applies them: sshd_config.d/*.conf first, then sshd_config; fail2ban jail.local.</p></div></div><div id="srvSshCfg"></div></section>
     </div>
     <section class="panel"><div class="srv-h"><div><h3>Successful logins</h3><p>Last 14 days. A password login means password authentication is still on.</p></div></div>
       <table class="srv-table" id="srvLogins"><thead><tr><th>When</th><th>User</th><th>From</th><th>Method</th></tr></thead><tbody></tbody></table></section>
@@ -268,4 +268,4 @@ docker compose logs --tail 30 backup</pre>
   <div class="offcanvas-body" id="appReportBody"></div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv2" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script><script src="{% static 'js/server-app.js' %}?v=app1" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv3" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script><script src="{% static 'js/server-app.js' %}?v=app1" defer></script>{% endblock %}

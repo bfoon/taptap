@@ -677,6 +677,36 @@ def host_files(root=ROOT, max_file=256 * 1024, max_total=2 * 1024 * 1024):
     return out
 
 
+F2B_GROW_FIX = ("printf '[DEFAULT]\\nbantime.increment = true\\nbantime.maxtime = 4w\\n\\n"
+                "[sshd]\\nenabled = true\\nbackend = systemd\\nmaxretry = 4\\nfindtime = 1h\\nbantime = 1h\\n\\n"
+                "[recidive]\\nenabled = true\\nbackend = auto\\nlogpath = /var/log/fail2ban.log\\nbantime = 1w\\nfindtime = 1d\\nmaxretry = 3\\n' "
+                "> /etc/fail2ban/jail.local && systemctl restart fail2ban && fail2ban-client status")
+
+
+def f2b_escalates(root=ROOT):
+    """Does fail2ban give repeat attackers longer bans (bantime.increment, or the recidive jail)?"""
+    text = _read(f'{root}/etc/fail2ban/jail.local')
+    d = f'{root}/etc/fail2ban/jail.d'
+    try:
+        for f in sorted(os.listdir(d)):
+            if f.endswith(('.conf', '.local')):
+                text += '\n' + _read(os.path.join(d, f))
+    except OSError:
+        pass
+    if re.search(r'^\s*bantime\.increment\s*=\s*(true|yes|1)\b', text, re.M | re.I):
+        return True
+    section, enabled = '', False
+    for line in text.splitlines():
+        line = line.strip()
+        m = re.match(r'^\[([^\]]+)\]', line)
+        if m:
+            section = m.group(1).strip().lower()
+            continue
+        if section == 'recidive' and re.match(r'^enabled\s*=\s*(true|yes|1)\b', line, re.I):
+            enabled = True
+    return enabled
+
+
 def ssh_settings(root=ROOT):
     """Effective PasswordAuthentication / PermitRootLogin from sshd_config (first value wins, like sshd)."""
     seen = {}
@@ -1543,6 +1573,9 @@ class Monitor:
             _check('fail2ban', 'fail2ban', any(n.startswith('fail2ban') for n in names),
                    'running' if any(n.startswith('fail2ban') for n in names) else 'not running',
                    'apt install -y fail2ban && systemctl enable --now fail2ban'),
+            _check('f2b_grow', 'fail2ban: longer bans for repeat attackers', f2b_escalates() if any(n.startswith('fail2ban') for n in names) else False,
+                   'each ban grows, up to 4 weeks' if f2b_escalates() else 'every ban is short — the same bots come straight back',
+                   F2B_GROW_FIX),
             _check('ssh_password', 'SSH password logins', ssh['password_auth'] == 'no',
                    'off — keys only' if ssh['password_auth'] == 'no' else 'allowed (brute-force target)',
                    "Add your key to ~/.ssh/authorized_keys, test it, then set 'PasswordAuthentication no' in "
@@ -1696,9 +1729,25 @@ class Monitor:
                          'detail': (f'Busiest hour {w["n"]:,} attempts; {ips[0]["n"] if ips else "?"} addresses' +
                                     (f', most from {top[0]["ip"]} ({top[0]["n"]:,}×).' if top else '.')),
                          'source': 'sshd', 'container': ''})
-        for r in self.store.rows("SELECT ts, user AS jail, ip FROM ssh WHERE kind='ban' AND ts >= ?", (since,)):
-            rows.append({'ts': r['ts'], 'kind': 'ban', 'severity': 'info', 'title': f'fail2ban banned {r["ip"]}',
-                         'detail': f'Jail {r["jail"]}.', 'source': 'fail2ban', 'container': ''})
+        # bans: one incident per address per day — an address that comes back after every ban says so
+        grow = f2b_escalates()
+        groups = collections.OrderedDict()
+        for r in self.store.rows("SELECT ts, user AS jail, ip FROM ssh WHERE kind='ban' AND ts >= ? ORDER BY ts", (since,)):
+            groups.setdefault((r['ip'], int(r['ts'] // 86400)), []).append(r)
+        for (ip, _day), bans in groups.items():
+            last, n = bans[-1], len(bans)
+            if n == 1:
+                rows.append({'ts': last['ts'], 'kind': 'ban', 'severity': 'info', 'title': f'fail2ban banned {ip}',
+                             'detail': f'Jail {last["jail"]}.', 'source': 'fail2ban', 'container': ''})
+                continue
+            times = ', '.join(time.strftime('%H:%M', time.gmtime(b['ts'])) for b in bans[-6:])
+            rows.append({'ts': last['ts'], 'kind': 'ban', 'severity': 'warning' if n >= 3 else 'info',
+                         'title': f'fail2ban banned {ip} {n}× — it keeps coming back',
+                         'detail': (f'Jail {last["jail"]}. Bans at {times} (UTC). ' +
+                                    ('Each ban is longer than the last.' if grow else
+                                     'Each ban ends after the same short time, so it simply waits and tries again: make bans grow '
+                                     '(Overview › Server checklist) or block it for good: ufw insert 1 deny from ' + ip)),
+                         'source': 'fail2ban', 'container': '', 'ip': ip, 'count': n})
         if kind:
             rows = [r for r in rows if r['kind'] in kind.split(',')]
         rows.sort(key=lambda r: r['ts'], reverse=True)
@@ -1727,8 +1776,11 @@ class Monitor:
         ips = self.store.rows("SELECT ip, COUNT(*) AS n, SUM(kind='invalid') AS invalid, MIN(ts) AS first, MAX(ts) AS last, "
                               "COUNT(DISTINCT user) AS users FROM ssh WHERE kind IN ('fail','invalid') AND ts >= ? "
                               "GROUP BY ip ORDER BY n DESC LIMIT 15", (since,))
+        times = {r['ip']: r['n'] for r in self.store.rows(
+            "SELECT ip, COUNT(*) AS n FROM ssh WHERE kind='ban' AND ts >= ? GROUP BY ip", (t - 7 * 86400,))}
         for r in ips:
             r['banned'] = banned.get(r['ip']) == 'ban'
+            r['bans'] = times.get(r['ip'], 0)
         users = self.store.rows("SELECT user, COUNT(*) AS n FROM ssh WHERE kind IN ('fail','invalid') AND ts >= ? "
                                 "GROUP BY user ORDER BY n DESC LIMIT 12", (since,))
         logins = self.store.rows("SELECT ts, user, ip, method FROM ssh WHERE kind='ok' AND ts >= ? ORDER BY ts DESC LIMIT 60",
@@ -1737,7 +1789,7 @@ class Monitor:
         uniq = self.store.rows("SELECT COUNT(DISTINCT ip) AS n FROM ssh WHERE kind IN ('fail','invalid') AND ts >= ?", (since,))
         return {'hours': hours, 't': slots, 'series': series, 'top_ips': ips, 'top_users': users, 'logins': logins,
                 'rhythm': login_rhythm(list(reversed(logins))), 'totals': {**tot, 'unique_ips': uniq[0]['n'] if uniq else 0},
-                'ssh_settings': ssh_settings(), 'journal': self.status.get('journal')}
+                'ssh_settings': ssh_settings(), 'bans_grow': f2b_escalates(), 'journal': self.status.get('journal')}
 
 
 def login_rhythm(logins, period=3600, slack=300, min_run=4):

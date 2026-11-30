@@ -184,6 +184,37 @@ class StoreAndApi(unittest.TestCase):
         self.assertEqual(sec['totals']['fail'], 70)
 
 
+class Fail2banRepeat(unittest.TestCase):
+    def test_bans_that_grow_are_recognised(self):
+        root = tempfile.mkdtemp()
+        self.assertFalse(agent.f2b_escalates(root))
+        write(root, 'etc/fail2ban/jail.local', '[sshd]\nenabled = true\nbantime = 1h\n')
+        self.assertFalse(agent.f2b_escalates(root))
+        write(root, 'etc/fail2ban/jail.d/recidive.local', '[recidive]\nenabled = true\n')
+        self.assertTrue(agent.f2b_escalates(root))
+        root2 = tempfile.mkdtemp()
+        write(root2, 'etc/fail2ban/jail.local', '[DEFAULT]\nbantime.increment = true\n')
+        self.assertTrue(agent.f2b_escalates(root2))
+        self.assertIn('bantime.increment = true', agent.F2B_GROW_FIX)
+
+    def test_an_address_banned_again_and_again_is_one_incident(self):
+        store = agent.Store(os.path.join(tempfile.mkdtemp(), 'x.sqlite3'))
+        mon = agent.Monitor.__new__(agent.Monitor)
+        mon.store, mon.static, mon.status = store, {'cores': 2}, {}
+        t = int(time.time() // 3600) * 3600 - 7200          # inside one UTC day is not needed: grouped per day
+        day = int(t // 86400) * 86400
+        for i, ip in enumerate(['202.165.25.8', '202.165.25.8', '202.165.25.8', '2.57.122.209']):
+            store.run('INSERT INTO ssh (ts, kind, user, ip, method) VALUES (?,?,?,?,?)', (day + 60 + i * 60, 'ban', 'sshd', ip, ''))
+        items = [r for r in mon.incidents(3)['items'] if r['kind'] == 'ban']
+        titles = sorted(r['title'] for r in items)
+        self.assertEqual(titles, ['fail2ban banned 2.57.122.209', 'fail2ban banned 202.165.25.8 3× — it keeps coming back'])
+        three = [r for r in items if r.get('count') == 3][0]
+        self.assertEqual(three['severity'], 'warning')
+        self.assertIn('ufw insert 1 deny from 202.165.25.8', three['detail'])
+        top = mon.security(48)
+        self.assertEqual(top['bans_grow'], agent.f2b_escalates())
+
+
 if __name__ == '__main__':
     unittest.main()
 
