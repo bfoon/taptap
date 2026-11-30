@@ -63,6 +63,11 @@ def server_api(request, kind):
         return _unavailable(exc)
     if kind == 'history' and request.GET.get('format') == 'csv':
         return _history_csv(data)
+    if kind in ('alerts', 'overview'):
+        from .server_backup import alerts as backup_alerts
+        extra = backup_alerts()
+        if extra:
+            data = {**data, 'alerts': list(data.get('alerts') or []) + extra}
     return JsonResponse(data)
 
 
@@ -91,3 +96,182 @@ def server_tasks_reset(request):
     reset()
     audit(request, None, 'Server: reset task statistics', '')
     return JsonResponse({'ok': True})
+
+
+# ─────────────────────────── Backups (tools/backup) ───────────────────────────
+import json as _json
+import re as _re
+
+from django.http import StreamingHttpResponse
+from django.views.decorators.http import require_GET
+
+from . import server_backup as sb
+
+_BACKUP_NAME = _re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.tar$')
+_DB_NAME = _re.compile(r'^[A-Za-z0-9_]{1,63}$')
+
+
+def _backup_unavailable(exc):
+    return JsonResponse({'ok': False, 'unavailable': True, 'error': str(exc), 'backup_url': sb.base_url()}, status=503)
+
+
+def _relay(method, path, payload=None, timeout=30):
+    try:
+        code, data = sb.call(method, path, payload, timeout=timeout)
+    except sb.BackupUnavailable as exc:
+        return _backup_unavailable(exc)
+    return JsonResponse(data, status=code, safe=False)
+
+
+def _payload(request):
+    try:
+        return _json.loads(request.body or b'{}')
+    except ValueError:
+        return {}
+
+
+@superuser_required
+@require_GET
+def backup_status(request):
+    return _relay('GET', '/v1/status', timeout=30)
+
+
+@superuser_required
+@require_POST
+def backup_create(request):
+    p = _payload(request)
+    kind = p.get('kind') if p.get('kind') in ('full', 'database', 'setup') else 'full'
+    resp = _relay('POST', '/v1/backups', {'kind': kind, 'include_env': bool(p.get('include_env', True)),
+                                          'label': str(p.get('label', ''))[:120]})
+    if resp.status_code == 202:
+        audit(request, None, 'Server: backup started', f'{kind}' + ('' if p.get('include_env', True) else ' (without .env)'))
+    return resp
+
+
+@superuser_required
+@require_GET
+def backup_job(request, job_id):
+    return _relay('GET', f'/v1/jobs/{job_id}')
+
+
+@superuser_required
+def backup_file(request, name, action):
+    if not _BACKUP_NAME.match(name):
+        return JsonResponse({'ok': False, 'error': 'bad name'}, status=400)
+    quoted = sb.urllib.parse.quote(name)
+    if action == 'download' and request.method == 'GET':
+        try:
+            upstream = sb.open_request('GET', f'/v1/backups/{quoted}/file', timeout=120)
+        except sb.BackupUnavailable as exc:
+            return _backup_unavailable(exc)
+        if upstream.status != 200:
+            body = upstream.read()
+            upstream.close()
+            return HttpResponse(body, status=upstream.status, content_type='application/json')
+
+        def stream():
+            try:
+                while True:
+                    chunk = upstream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                upstream.close()
+        resp = StreamingHttpResponse(stream(), content_type='application/x-tar')
+        if upstream.getheader('Content-Length'):
+            resp['Content-Length'] = upstream.getheader('Content-Length')
+        resp['Content-Disposition'] = f'attachment; filename="{name}"'
+        resp['Cache-Control'] = 'no-store'
+        resp['X-Accel-Buffering'] = 'no'
+        audit(request, None, 'Server: downloaded a backup', name)
+        return resp
+    if action == 'analyze' and request.method == 'GET':
+        return _relay('GET', f'/v1/backups/{quoted}/analyze', timeout=180)
+    if request.method != 'POST':
+        return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+    if action == 'test':
+        resp = _relay('POST', f'/v1/backups/{quoted}/test')
+        if resp.status_code == 202:
+            audit(request, None, 'Server: test restore', name)
+        return resp
+    if action == 'restore':
+        p = _payload(request)
+        body = {'database': bool(p.get('database')), 'setup': [str(x)[:80] for x in (p.get('setup') or [])][:20],
+                'routers': bool(p.get('routers')), 'safety': bool(p.get('safety', True)), 'confirm': str(p.get('confirm', ''))[:80]}
+        resp = _relay('POST', f'/v1/backups/{quoted}/restore', body)
+        if resp.status_code == 202:
+            parts = (['database'] if body['database'] else []) + body['setup'] + (['router backups'] if body['routers'] else [])
+            audit(request, None, 'Server: RESTORE started', f'{name}: ' + ', '.join(parts))
+        return resp
+    if action == 'delete':
+        resp = _relay('DELETE', f'/v1/backups/{quoted}')
+        if resp.status_code == 200:
+            audit(request, None, 'Server: deleted a backup', name)
+        return resp
+    return JsonResponse({'ok': False, 'error': 'unknown action'}, status=404)
+
+
+@superuser_required
+@require_POST
+def backup_database(request, name, action):
+    if not _DB_NAME.match(name):
+        return JsonResponse({'ok': False, 'error': 'bad name'}, status=400)
+    if action == 'switch':
+        resp = _relay('POST', f'/v1/databases/{name}/switch', {'confirm': str(_payload(request).get('confirm', ''))[:80]})
+        if resp.status_code == 202:
+            audit(request, None, 'Server: switched the database back', name)
+        return resp
+    if action == 'delete':
+        resp = _relay('DELETE', f'/v1/databases/{name}', timeout=600)
+        if resp.status_code == 200:
+            audit(request, None, 'Server: deleted a kept database', name)
+        return resp
+    return JsonResponse({'ok': False, 'error': 'unknown action'}, status=404)
+
+
+@superuser_required
+@require_POST
+def backup_upload(request, upload_id):
+    """One piece of a backup file coming from the browser (raw bytes, a few MB each): relayed without being held in
+    memory or parsed, so no request-size limit of Django applies."""
+    if not _re.fullmatch(r'[a-f0-9]{16,40}', upload_id):
+        return JsonResponse({'ok': False, 'error': 'bad upload id'}, status=400)
+    try:
+        offset = int(request.GET.get('offset', '0'))
+        length = int(request.META.get('CONTENT_LENGTH') or 0)
+    except ValueError:
+        return JsonResponse({'ok': False, 'error': 'bad request'}, status=400)
+    if length <= 0 or length > 64 * 1024 * 1024:
+        return JsonResponse({'ok': False, 'error': 'pieces must be 1 byte to 64 MB'}, status=400)
+
+    class Body:
+        def __init__(self):
+            self.left = length
+
+        def read(self, n=65536):
+            if self.left <= 0:
+                return b''
+            data = request.read(min(n, self.left, 1024 * 1024))
+            self.left -= len(data)
+            return data
+    try:
+        upstream = sb.open_request('PUT', f'/v1/uploads/{upload_id}?offset={offset}', body=Body(),
+                                   headers={'Content-Length': str(length), 'Content-Type': 'application/octet-stream'}, timeout=120)
+        data = upstream.read()
+        upstream.close()
+    except sb.BackupUnavailable as exc:
+        return _backup_unavailable(exc)
+    return HttpResponse(data, status=upstream.status, content_type='application/json')
+
+
+@superuser_required
+@require_POST
+def backup_upload_finish(request, upload_id):
+    if not _re.fullmatch(r'[a-f0-9]{16,40}', upload_id):
+        return JsonResponse({'ok': False, 'error': 'bad upload id'}, status=400)
+    filename = str(_payload(request).get('filename', ''))[:200]
+    resp = _relay('POST', f'/v1/uploads/{upload_id}/finish', {'filename': filename}, timeout=300)
+    if resp.status_code == 200:
+        audit(request, None, 'Server: uploaded a backup', filename)
+    return resp

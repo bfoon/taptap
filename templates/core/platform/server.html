@@ -39,6 +39,7 @@ docker compose logs --tail 30 monitor</pre>
     <button role="tab" data-tab="incidents" aria-selected="false"><i class="bi bi-lightning-charge"></i> Incidents <span class="count" id="srvCountInc">–</span></button>
     <button role="tab" data-tab="security" aria-selected="false"><i class="bi bi-shield-lock"></i> Security</button>
     <button role="tab" data-tab="tasks" aria-selected="false"><i class="bi bi-cpu"></i> Background tasks</button>
+    <button role="tab" data-tab="backups" aria-selected="false"><i class="bi bi-safe2"></i> Backups <span class="count" id="srvCountBk">–</span></button>
   </nav>
 
   <!-- ───────── Overview ───────── -->
@@ -136,6 +137,87 @@ docker compose logs --tail 30 monitor</pre>
     <section class="panel"><div class="srv-h"><div><h3>Latest runs</h3><p>The last runs across all workers; jumps over 20 MB are highlighted.</p></div></div>
       <div class="table-responsive"><table class="srv-table" id="srvRuns"><thead><tr><th>When</th><th>Task</th><th>Worker</th><th class="r">Took</th><th class="r">Grew</th><th class="r">Worker size</th></tr></thead><tbody></tbody></table></div></section>
   </div>
+
+  <!-- ───────── Backups ───────── -->
+  <div data-pane="backups" role="tabpanel" hidden id="bk" data-status="{% url 'platform_backup_status' %}" data-create="{% url 'platform_backup_create' %}"
+       data-job="{% url 'platform_backup_job' 'JOB' %}" data-file="{% url 'platform_backup_file' 'NAME.tar' 'ACTION' %}"
+       data-db="{% url 'platform_backup_database' 'DBNAME' 'ACTION' %}" data-upload="{% url 'platform_backup_upload' '0123456789abcdef' %}"
+       data-finish="{% url 'platform_backup_upload_finish' '0123456789abcdef' %}">
+    <section class="panel srv-down mb-3" id="bkDown" hidden>
+      <div class="srv-h"><div><h3><i class="bi bi-plug text-danger"></i> The backup helper is not answering</h3><p id="bkDownWhy">—</p></div></div>
+      <p class="small mb-1">Backups are made by a small container next to TapTap (<code>backup</code> in docker-compose.yml). Start it on the server:</p>
+      <pre>cd /opt/taptap
+docker compose up -d --build backup
+docker compose logs --tail 30 backup</pre>
+    </section>
+
+    <section class="bk-hero mb-3">
+      <div class="bk-hero-main">
+        <div class="bk-state" id="bkState"><i class="bi bi-hourglass-split"></i></div>
+        <div class="flex-grow-1" style="min-width:0">
+          <small class="bk-eyebrow">Database &amp; setup backups</small>
+          <h2 id="bkHeadline">Checking…</h2>
+          <p id="bkSub">&nbsp;</p>
+          <div class="bk-chips" id="bkChips"></div>
+        </div>
+      </div>
+      <div class="bk-actions">
+        <div class="btn-group">
+          <button class="btn btn-primary fw-bold" id="bkNow" type="button"><i class="bi bi-cloud-arrow-down"></i> Back up now</button>
+          <button class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Kind of backup"></button>
+          <ul class="dropdown-menu dropdown-menu-end bk-kinds">
+            <li><button class="dropdown-item" data-kind="full" type="button"><b>Everything</b><small>Database, setup files, server settings and router backups</small></button></li>
+            <li><button class="dropdown-item" data-kind="database" type="button"><b>Database only</b><small>All TapTap data, nothing else</small></button></li>
+            <li><button class="dropdown-item" data-kind="setup" type="button"><b>Setup only</b><small>.env, docker-compose and Dockerfiles, server settings</small></button></li>
+            <li><hr class="dropdown-divider"></li>
+            <li class="px-3 py-1"><div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="bkEnv" checked><label class="form-check-label small" for="bkEnv">Include .env (passwords and keys)</label></div></li>
+          </ul>
+        </div>
+        <label class="btn btn-light fw-bold mb-0" for="bkFile"><i class="bi bi-upload"></i> Restore from a file…</label>
+        <input type="file" id="bkFile" accept=".tar,application/x-tar" hidden>
+      </div>
+    </section>
+
+    <section class="panel mb-3 bk-job" id="bkJob" hidden aria-live="polite"></section>
+
+    <div class="srv-grid g4 mb-3" id="bkTiles"></div>
+
+    <section class="panel mb-3">
+      <div class="srv-h"><div><h3>Last 30 days</h3><p>Every backup on this server. Hover a dot for details.</p></div>
+        <div class="srv-legend m-0" id="bkLegend"></div></div>
+      <div id="bkTimeline" class="bk-timeline"></div>
+    </section>
+
+    <section class="panel mb-3">
+      <div class="srv-h"><div><h3>Backups on this server</h3><p id="bkListSub">Download them to your computer: a copy that stays on this server is lost with the server.</p></div></div>
+      <div id="bkList" class="bk-list"></div>
+    </section>
+
+    <section class="panel mb-3" id="bkKeptBox" hidden>
+      <div class="srv-h"><div><h3>Kept databases</h3><p>The data each restore replaced. Switch back to undo a restore; delete them when you are sure, to free disk space.</p></div></div>
+      <div id="bkKept"></div>
+    </section>
+
+    <section class="panel bk-dr">
+      <div class="srv-h"><div><h3><i class="bi bi-life-preserver"></i> If the whole server is lost</h3><p>Every backup is one ordinary .tar file — no TapTap needed to open it.</p></div></div>
+      <div class="srv-grid g3">
+        <div><b>database.dump</b><span>All TapTap data, checked after it is made. Loads with PostgreSQL's own pg_restore.</span></div>
+        <div><b>setup/ and host/</b><span>.env, docker-compose and Dockerfiles; copies of nginx, fail2ban, ssh, swap and firewall settings.</span></div>
+        <div><b>README-RESTORE.md</b><span>Step-by-step restore on a brand-new server, and <code>sha256sum -c SHA256SUMS</code> to check the file.</span></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="modal fade" id="bkModal" tabindex="-1" aria-labelledby="bkModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content bk-modal">
+      <div class="modal-header"><div><h5 class="modal-title fw-bold" id="bkModalTitle">Restore</h5><small class="srv-muted" id="bkModalSub"></small></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body" id="bkModalBody"></div>
+      <div class="modal-footer" id="bkModalFoot"></div>
+    </div>
+  </div>
 </div>
 
 <div class="offcanvas offcanvas-end srv-logs" tabindex="-1" id="srvLogs" aria-labelledby="srvLogsTitle" style="--bs-offcanvas-width:min(980px,96vw)">
@@ -155,4 +237,4 @@ docker compose logs --tail 30 monitor</pre>
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv1" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv2" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script>{% endblock %}

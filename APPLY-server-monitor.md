@@ -51,7 +51,8 @@ touches the Docker socket.
 * **Docker**: a card per container with status, health, uptime, restarts, OOM flag, live CPU and memory against its
   limit, network, PIDs, log size and rotation. **Logs** opens the container's recent logs with filter, errors only,
   follow, copy and download (every opening is in the support log).
-* **Incidents**: OOM kills (naming the container), earlyoom kills, crashes and clean reboots (read from the journal of
+* **Incidents**: a container that keeps stopping is one entry that counts ("keeps stopping (exit 1): 14× in 13 min")
+  and quotes its last log lines; OOM kills (naming the container), earlyoom kills, crashes and clean reboots (read from the journal of
   each boot), stalls, container crashes, restarts and health, TapTap not answering, SSH attack days and fail2ban bans:
   a by-day heat map and a timeline.
 * **Security**: failed SSH logins per hour, top attacking addresses (copy a `ufw deny` rule), usernames tried,
@@ -78,6 +79,12 @@ Then TapTap (with this update in place — `git pull`, or `git apply taptap-serv
     docker compose build web worker vouchers live monitor
     docker compose up -d --force-recreate
     docker compose ps                                # monitor: healthy
+
+`turn` (coturn) is in a compose profile, so the command above does not touch it. Recreate it on its own, or remove
+it if you do not run the TURN relay:
+
+    docker compose --profile turn up -d --force-recreate turn     # with CHAT_TURN_SECRET set in .env
+    docker compose --profile turn rm -sf turn                     # not using it: stop and remove
 
 Open **Platform › Server**. History fills from now on (one point a minute, kept 14 days); incidents and SSH logins are
 read back 7 days from the journal at the first start.

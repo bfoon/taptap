@@ -169,6 +169,14 @@ urlpatterns = [
     path('platform/server/',vserver.server,name='platform_server'),
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),
     path('platform/server/api/<slug:kind>/',vserver.server_api,name='platform_server_api'),
+    # Platform › Server › Backups (core/server_backup.py, tools/backup)
+    path('platform/server/backups/status/',vserver.backup_status,name='platform_backup_status'),
+    path('platform/server/backups/create/',vserver.backup_create,name='platform_backup_create'),
+    path('platform/server/backups/jobs/<slug:job_id>/',vserver.backup_job,name='platform_backup_job'),
+    path('platform/server/backups/file/<str:name>/<slug:action>/',vserver.backup_file,name='platform_backup_file'),
+    path('platform/server/backups/db/<slug:name>/<slug:action>/',vserver.backup_database,name='platform_backup_database'),
+    path('platform/server/backups/upload/<slug:upload_id>/',vserver.backup_upload,name='platform_backup_upload'),
+    path('platform/server/backups/upload/<slug:upload_id>/finish/',vserver.backup_upload_finish,name='platform_backup_upload_finish'),
     # Batch and plan details (summary + scrollable voucher lists)
     path('batches/<int:pk>/',vdetail.batch_detail,name='batch_detail'), path('plans/<int:pk>/',vdetail.plan_detail,name='plan_detail'),
     # Fair usage (data speed steps), managed from the Security Center

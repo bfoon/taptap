@@ -138,6 +138,11 @@ def check_alerts(now=None):
                 logger.exception('server alert email')
         return 'agent unavailable'
     hostname = data.get('hostname') or 'TapTap'
+    try:
+        from .server_backup import alerts as backup_alerts
+        data = {**data, 'alerts': list(data.get('alerts') or []) + backup_alerts(now)}
+    except Exception:
+        logger.exception('backup alerts')
     active = {a['key']: a for a in data.get('alerts', []) if a.get('severity') in ('critical', 'warning')}
     lines = []
     if '_agent_down' in state:

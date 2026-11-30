@@ -23,6 +23,9 @@ OVERVIEW = {'ok': True, 't': 1.0, 'static': {'hostname': 'vps'}, 'host': {}, 'co
 class Pages(TestCase):
     def setUp(self):
         cache.clear()
+        p = mock.patch('core.server_backup.alerts', return_value=[])
+        p.start()
+        self.addCleanup(p.stop)
         self.admin = User.objects.create_superuser('root', 'root@example.com', 'x-Pass-12345')
         self.user = User.objects.create_user('owner', 'owner@example.com', 'x-Pass-12345')
 
@@ -123,6 +126,9 @@ class Client(TestCase):
 class AlertEmails(TestCase):
     def setUp(self):
         cache.clear()
+        p = mock.patch('core.server_backup.alerts', return_value=[])
+        p.start()
+        self.addCleanup(p.stop)
 
     def run_with(self, alerts, now):
         with mock.patch.object(sm, 'fetch', return_value={'alerts': alerts, 'hostname': 'vps'}):
@@ -217,3 +223,102 @@ class Telemetry(TestCase):
 
     def test_rss_is_read(self):
         self.assertGreater(tt.rss_kb(), 1000)
+
+
+class BackupViews(TestCase):
+    """Platform › Server › Backups relays to the backup helper (core/server_backup.py)."""
+
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_superuser('root', 'root@example.com', 'x-Pass-12345')
+        self.client.force_login(self.admin)
+
+    def test_status_and_helper_away(self):
+        from core import server_backup as sb
+        with mock.patch.object(sb, 'call', return_value=(200, {'ok': True, 'backups': []})) as c:
+            self.assertEqual(self.client.get('/platform/server/backups/status/').json(), {'ok': True, 'backups': []})
+        self.assertEqual(c.call_args[0][:2], ('GET', '/v1/status'))
+        with mock.patch.object(sb, 'call', side_effect=sb.BackupUnavailable('No answer from the backup helper')):
+            r = self.client.get('/platform/server/backups/status/')
+        self.assertEqual(r.status_code, 503)
+        self.assertTrue(r.json()['unavailable'])
+
+    def test_only_superusers(self):
+        self.client.force_login(User.objects.create_user('u', 'u@example.com', 'x-Pass-12345'))
+        self.assertNotEqual(self.client.get('/platform/server/backups/status/').status_code, 200)
+        self.assertNotEqual(self.client.post('/platform/server/backups/create/', '{}', content_type='application/json').status_code, 202)
+
+    def test_create_and_restore_are_audited_and_cleaned(self):
+        from core import server_backup as sb
+        with mock.patch.object(sb, 'call', return_value=(202, {'ok': True, 'job': {'id': 'j1'}})) as c:
+            r = self.client.post('/platform/server/backups/create/', json.dumps({'kind': 'rm -rf', 'include_env': False}),
+                                 content_type='application/json')
+            self.assertEqual(r.status_code, 202)
+            self.assertEqual(c.call_args[0][2], {'kind': 'full', 'include_env': False, 'label': ''})
+            r = self.client.post('/platform/server/backups/file/taptap-vps-20261130_143756-full.tar/restore/',
+                                 json.dumps({'database': True, 'setup': ['.env'], 'confirm': 'taptap', 'extra': 'x'}),
+                                 content_type='application/json')
+            self.assertEqual(r.status_code, 202)
+            self.assertEqual(c.call_args[0][1], '/v1/backups/taptap-vps-20261130_143756-full.tar/restore')
+            self.assertEqual(c.call_args[0][2], {'database': True, 'setup': ['.env'], 'routers': False, 'safety': True, 'confirm': 'taptap'})
+        actions = list(PlatformAudit.objects.values_list('action', flat=True))
+        self.assertIn('Server: backup started', actions)
+        self.assertIn('Server: RESTORE started', actions)
+
+    def test_bad_names_never_reach_the_helper(self):
+        from core import server_backup as sb
+        with mock.patch.object(sb, 'call') as c:
+            self.assertEqual(self.client.get('/platform/server/backups/file/evil.sh/analyze/').status_code, 400)
+            self.assertEqual(self.client.post('/platform/server/backups/db/taptap;drop/switch/').status_code, 404)
+            self.assertEqual(self.client.post('/platform/server/backups/upload/NOTHEX/').status_code, 400)
+        c.assert_not_called()
+
+    def test_download_streams_the_file(self):
+        from core import server_backup as sb
+
+        class Upstream:
+            status = 200
+            def __init__(self): self.parts = [b'a' * 10, b'b' * 5, b'']
+            def read(self, n=-1): return self.parts.pop(0)
+            def getheader(self, k): return '15' if k == 'Content-Length' else None
+            def close(self): pass
+        with mock.patch.object(sb, 'open_request', return_value=Upstream()):
+            r = self.client.get('/platform/server/backups/file/taptap-x.tar/download/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(b''.join(r.streaming_content), b'a' * 10 + b'b' * 5)
+        self.assertEqual(r['Content-Disposition'], 'attachment; filename="taptap-x.tar"')
+        self.assertEqual(r['Content-Length'], '15')
+        self.assertTrue(PlatformAudit.objects.filter(action='Server: downloaded a backup').exists())
+
+    def test_upload_piece_is_relayed_raw(self):
+        from core import server_backup as sb
+        seen = {}
+
+        class Resp:
+            status = 200
+            def read(self): return b'{"ok": true, "size": 6}'
+            def close(self): pass
+
+        def fake(method, path, body=None, headers=None, timeout=30):
+            seen.update(method=method, path=path, data=body.read(100) + body.read(100), length=headers['Content-Length'])
+            return Resp()
+        with mock.patch.object(sb, 'open_request', side_effect=fake):
+            r = self.client.post('/platform/server/backups/upload/0123456789abcdef0123/?offset=0', data=b'\x00\x01tar!',
+                                 content_type='application/octet-stream')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(seen, {'method': 'PUT', 'path': '/v1/uploads/0123456789abcdef0123?offset=0', 'data': b'\x00\x01tar!', 'length': '6'})
+
+    def test_no_recent_backup_is_an_alert(self):
+        from core import server_backup as sb
+        now = time.time()
+        st = {'schedule': {'hour': 3, 'tz': 'UTC'}, 'backups': [{'kind': 'full', 'created': now - 50 * 3600}],
+              'jobs': [{'title': 'Nightly backup', 'state': 'failed', 'finished': now - 3600, 'error': 'disk full'}]}
+        with mock.patch.object(sb, 'status', return_value=st):
+            keys = [a['key'] for a in sb.alerts(now)]
+        self.assertEqual(keys, ['backup:stale', 'backup:failed'])
+        st['backups'][0]['created'] = now - 3600
+        st['jobs'] = []
+        with mock.patch.object(sb, 'status', return_value=st):
+            self.assertEqual(sb.alerts(now), [])
+        with mock.patch.object(sb, 'status', side_effect=sb.BackupUnavailable('x')):
+            self.assertEqual(sb.alerts(now), [], 'not set up yet: no alert')

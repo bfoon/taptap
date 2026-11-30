@@ -186,3 +186,63 @@ class StoreAndApi(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CrashLoops(unittest.TestCase):
+    """A container that exits every minute is one incident that counts, with what it said before stopping."""
+
+    def make(self):
+        mon = agent.Monitor.__new__(agent.Monitor)
+        mon.store = agent.Store(os.path.join(tempfile.mkdtemp(), 'x.sqlite3'))
+        mon.lock, mon.containers, mon.stopping, mon.unhealthy = __import__('threading').RLock(), {}, {}, set()
+        mon.loops, mon.restart_loops, mon.static, mon.status = {}, {}, {'cores': 2}, {}
+        mon.host, mon.probes, mon.oom_times, mon.alert_since = {}, {}, [], {}
+
+        class FakeDocker:
+            def logs(self, cid, tail=200, since=0, tty=False):
+                return [{'t': '', 'stream': 'stdout', 'line': 'turn: set CHAT_TURN_SECRET in .env'}]
+        mon.docker = FakeDocker()
+        return mon
+
+    def die(self, mon, t, code=1, cid='c' * 64):
+        mon.on_event({'Action': 'die', 'Actor': {'ID': cid, 'Attributes': {'name': 'taptap-turn-1', 'exitCode': str(code)}},
+                      'time': int(t), 'timeNano': int(t * 1e9)})
+
+    def test_one_incident_per_loop_with_last_lines_and_an_alert(self):
+        mon, t0 = self.make(), time.time() - 600
+        for i in range(5):
+            self.die(mon, t0 + i * 60)
+        rows = mon.store.rows("SELECT * FROM incidents WHERE kind='crash'")
+        self.assertEqual(len(rows), 1)
+        self.assertIn('keeps stopping (exit 1): 5×', rows[0]['title'])
+        self.assertIn('turn: set CHAT_TURN_SECRET in .env', rows[0]['detail'])
+        self.assertEqual(rows[0]['severity'], 'critical')
+        self.assertAlmostEqual(rows[0]['ts'], t0 + 240, places=0)       # moves up the timeline with the latest exit
+        alerts = [a for a in mon.alerts() if a['key'] == 'loop:taptap-turn-1']
+        self.assertEqual(len(alerts), 1)
+        self.assertIn('CHAT_TURN_SECRET', alerts[0]['detail'])
+
+    def test_a_new_loop_after_a_quiet_spell_is_a_new_incident(self):
+        mon, t0 = self.make(), time.time() - 7200
+        self.die(mon, t0)
+        self.die(mon, t0 + 3600)
+        self.assertEqual(len(mon.store.rows("SELECT * FROM incidents WHERE kind='crash'")), 2)
+
+    def test_deliberate_stop_is_not_a_crash(self):
+        mon, t = self.make(), time.time()
+        mon.on_event({'Action': 'kill', 'Actor': {'ID': 'c' * 64, 'Attributes': {'name': 'x'}}, 'time': int(t), 'timeNano': int(t * 1e9)})
+        self.die(mon, t + 1, code=143)
+        self.assertEqual([r['kind'] for r in mon.store.rows('SELECT kind FROM incidents')], ['stop'])
+
+
+class HostFiles(unittest.TestCase):
+    def test_settings_are_copied_but_never_keys(self):
+        root = tempfile.mkdtemp()
+        write(root, 'etc/fail2ban/jail.local', '[sshd]\nenabled = true\n')
+        write(root, 'etc/ssh/sshd_config.d/10-taptap.conf', 'PasswordAuthentication no\n')
+        write(root, 'etc/nginx/sites-enabled/taptap', 'server { listen 443 ssl; }\n')
+        write(root, 'etc/nginx/sites-enabled/privkey.pem', 'x')
+        write(root, 'etc/nginx/conf.d/inline.conf', '-----BEGIN PRIVATE KEY-----\n')
+        write(root, 'etc/shadow', 'root:$6$x')
+        files = agent.host_files(root)
+        self.assertEqual(sorted(files), ['etc/fail2ban/jail.local', 'etc/nginx/sites-enabled/taptap', 'etc/ssh/sshd_config.d/10-taptap.conf'])

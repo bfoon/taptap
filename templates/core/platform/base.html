@@ -32,5 +32,5 @@
 {% if messages %}<div class="mb-3">{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show">{{ message }}<button class="btn-close" data-bs-dismiss="alert"></button></div>{% endfor %}</div>{% endif %}
 {% block content %}{% endblock %}<footer class="app-footer">TapTap platform console</footer></main>
 <script src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
-<link href="{% static 'css/server-monitor.css' %}?v=srv1" rel="stylesheet"><script src="{% static 'js/server-banner.js' %}?v=srv1" defer></script>
+<link href="{% static 'css/server-monitor.css' %}?v=srv2" rel="stylesheet"><script src="{% static 'js/server-banner.js' %}?v=srv1" defer></script>
 {% block scripts %}{% endblock %}{% if user.is_authenticated %}<link href="{% static 'css/chat.css' %}?v=calls1" rel="stylesheet"><div id="ttChat" data-csrf="{{ csrf_token }}" data-full="{% block chat_full %}0{% endblock %}"></div><script src="{% static 'js/chat.js' %}?v=vk1" defer></script>{% endif %}</body></html>

@@ -365,6 +365,7 @@
       if (c.state === 'running' && c.started_at) tags.appendChild(badge('mute', 'up ' + dur(Date.now() / 1000 - c.started_at), 'bi-clock'));
       tags.appendChild(badge(c.restart_count ? 'warn' : 'mute', c.restart_count + ' restart' + (c.restart_count === 1 ? '' : 's'), 'bi-arrow-repeat'));
       if (c.oom_killed) tags.appendChild(badge('crit', 'OOM-killed', 'bi-memory'));
+      if (c.restarts_30m >= 2) tags.appendChild(badge('crit', c.restarts_30m + ' restarts in 30 min', 'bi-arrow-repeat'));
       if (!c.mem_limit && c.state === 'running') tags.appendChild(badge('warn', 'no memory limit', 'bi-exclamation-triangle-fill'));
       if (c.restart_policy) tags.appendChild(badge('mute', c.restart_policy));
       card.appendChild(tags);
@@ -785,6 +786,7 @@
     if (tab === 'security') loadSecurity();
     if (tab === 'tasks') loadTasks();
     if (tab === 'overview') loadChecks();
+    document.dispatchEvent(new CustomEvent('srv:tab', { detail: tab }));
     Object.keys(state.charts).forEach(function (k) { state.charts[k].resize(); });
   }
   $$('.srv-tabs [data-tab]').forEach(function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-tab')); }); });

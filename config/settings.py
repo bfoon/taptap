@@ -284,3 +284,5 @@ CELERY_BEAT_SCHEDULE['taptap-server-alerts'] = {'task': 'core.tasks.server_monit
 CELERY_TASK_ROUTES['core.tasks.server_monitor_alerts'] = {'queue': 'live'}
 # Expired-voucher archiving (core/voucher_archive.py) runs from the live loop at most this often (retention is in days).
 ARCHIVE_SWEEP_SECONDS = int(os.getenv('ARCHIVE_SWEEP_SECONDS', '300'))
+# Platform › Server › Backups (core/server_backup.py): the backup helper — the "backup" service in docker-compose.yml.
+BACKUP_URL = os.getenv('BACKUP_URL', 'http://backup:9200')

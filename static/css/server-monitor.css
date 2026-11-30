@@ -1,7 +1,7 @@
 /* Platform › Server (templates/core/platform/server.html, static/js/server-monitor.js) and the alert banner shown on
    every platform page. Chart colours are the validated categorical palette (slot order fixed, colour follows the
    container, never its rank); status colours are reserved for state and always come with an icon and a label. */
-.srv-root,.tt-srv-banner{
+.srv-root,.tt-srv-banner,.bk-modal,.bk-toast,.srv-logs{
   --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;--s-other:#9aa7b5;
   --good:#0aac23;--good-ink:#0b7a20;--warn:#fbb315;--warn-ink:#8a5a00;--serious:#f18a59;--crit:#dc3c3d;--crit-ink:#b42323;
   --ink:#102033;--ink2:#5d6e82;--ink3:#8a9aab;--grid:#eef2f6;--axis:#c9d3de;--track:#eef2f7;--surface:#fff;--line:#e5ebf3;
@@ -196,7 +196,7 @@
 .srv-ev time{font-size:.78rem;color:var(--ink2);padding-top:.35rem}
 .srv-ev .ic{width:2.2rem;height:2.2rem;border-radius:10px;display:grid;place-items:center;font-size:1rem;background:#eef4fb;color:var(--s1)}
 .srv-ev.critical .ic{background:#fde6e6;color:var(--crit)}.srv-ev.warning .ic{background:#fff3d6;color:#b77900}.srv-ev.info .ic{background:#eef2f6;color:var(--ink2)}
-.srv-ev b{font-size:.88rem}.srv-ev p{margin:.1rem 0 0;font-size:.78rem;color:var(--ink2)}
+.srv-ev b{font-size:.88rem}.srv-ev p{margin:.1rem 0 0;font-size:.78rem;color:var(--ink2);white-space:pre-line;overflow-wrap:anywhere}
 .srv-ev .meta{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.3rem}
 .srv-chips{display:flex;gap:.35rem;flex-wrap:wrap}
 .srv-chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.25rem .65rem;font-size:.76rem;font-weight:700;color:var(--ink2)}
@@ -214,3 +214,62 @@
 .srv-down{border-color:#f3c9c9;background:#fffafa}
 .srv-down pre{background:#0f1d2c;color:#cfe3f8;border-radius:10px;padding:.7rem .8rem;font-size:.76rem;margin:.6rem 0 0;white-space:pre-wrap}
 @media (prefers-reduced-motion:reduce){.srv-live b,.tt-srv-navdot.crit{animation:none}}
+
+/* ── backups ── */
+.bk-hero{display:flex;justify-content:space-between;align-items:center;gap:1.2rem;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:20px;padding:1.2rem 1.4rem;box-shadow:0 8px 25px #1b3b590a}
+.bk-hero-main{display:flex;gap:1rem;align-items:center;flex:1;min-width:280px}
+.bk-hero h2{font-size:1.45rem;font-weight:850;margin:.1rem 0 .15rem;letter-spacing:-.01em}
+.bk-hero p{margin:0;color:var(--ink2);font-size:.84rem}
+.bk-eyebrow{font-size:.66rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--ink3)}
+.bk-state{width:64px;height:64px;border-radius:18px;display:grid;place-items:center;font-size:1.9rem;flex:none;background:#eef2f6;color:var(--ink3)}
+.bk-state.good{background:#e5f7ea;color:var(--good-ink)}.bk-state.warn{background:#fff3d6;color:#b77900}.bk-state.crit{background:#fde6e6;color:var(--crit)}
+.bk-chips{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.55rem}
+.bk-click{cursor:pointer}.bk-click:hover{filter:brightness(.96)}
+.bk-actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.bk-kinds{min-width:300px}.bk-kinds .dropdown-item{white-space:normal;padding:.5rem .9rem}.bk-kinds .dropdown-item small{display:block;color:var(--ink3);font-size:.74rem}
+#bk.drop .bk-hero{outline:2px dashed var(--s1);outline-offset:4px}
+.bk-progress{height:8px;border-radius:5px;background:var(--track);overflow:hidden;margin:.2rem 0 .9rem}
+.bk-progress i{display:block;height:100%;border-radius:5px;background:var(--s1);transition:width .5s}
+.bk-progress.live i{background-image:linear-gradient(45deg,#ffffff33 25%,transparent 25%,transparent 50%,#ffffff33 50%,#ffffff33 75%,transparent 75%);background-size:16px 16px;animation:bkStripe 1s linear infinite}
+@keyframes bkStripe{to{background-position:16px 0}}
+.bk-steps{list-style:none;padding:0;margin:0;display:grid;gap:.45rem}
+.bk-steps li{display:flex;gap:.65rem;align-items:flex-start;font-size:.86rem;color:var(--ink3)}
+.bk-steps li>i,.bk-steps li>.spinner-border{margin-top:.15rem;flex:none}
+.bk-steps li b{display:block;font-weight:700}.bk-steps li span{display:block;font-size:.76rem;color:var(--ink2);overflow-wrap:anywhere}
+.bk-steps li.running{color:var(--ink)}.bk-steps li.running .spinner-border{color:var(--s1);width:1rem;height:1rem;border-width:.15em}
+.bk-steps li.done{color:var(--ink)}.bk-steps li.done>i{color:var(--good)}
+.bk-steps li.failed{color:var(--crit-ink)}.bk-steps li.failed>i{color:var(--crit)}
+.bk-result{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:1rem}
+.bk-done{list-style:none;padding:0;margin:0;display:grid;gap:.5rem;width:100%}
+.bk-done li{display:flex;gap:.5rem;align-items:flex-start;flex-wrap:wrap;font-size:.86rem}.bk-done li>i{color:var(--good);margin-top:.15rem}
+.bk-done li.warn>i{color:#d69400}.bk-done .srv-fix{flex-basis:100%;margin-left:1.5rem}
+.bk-timeline svg{width:100%;height:86px;display:block;overflow:visible}
+.bk-tl-lab{font-size:11px;fill:var(--ink3)}
+.bk-dot{cursor:pointer;outline:none}.bk-dot:hover circle:first-of-type,.bk-dot:focus circle:first-of-type{stroke:var(--ink);stroke-width:2.5}
+.bk-list{display:grid;gap:.7rem}
+.bk-row{position:relative;border:1px solid var(--line);border-radius:14px;padding:.8rem 1rem .8rem 1.2rem;display:grid;gap:.45rem;transition:box-shadow .3s}
+.bk-row:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:4px;border-radius:0 4px 4px 0;background:var(--c)}
+.bk-row.flash{box-shadow:0 0 0 3px #257de055}
+.bk-row-head{display:flex;gap:.8rem;align-items:flex-start}.bk-row-head b{font-size:.95rem}
+.bk-size{font-weight:850;font-size:1.05rem;white-space:nowrap}
+.bk-parts{display:flex;gap:.4rem 1.1rem;flex-wrap:wrap;font-size:.8rem;color:var(--ink2)}
+.bk-checks{display:flex;gap:.35rem;flex-wrap:wrap}
+.bk-acts{display:flex;gap:.4rem;flex-wrap:wrap}.bk-acts a.srv-btn{text-decoration:none}.bk-acts .bk-del{margin-left:auto;color:var(--crit-ink)}
+.bk-kept{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;padding:.6rem 0;border-bottom:1px solid #f0f3f7}.bk-kept:last-child{border-bottom:0}.bk-kept>i{font-size:1.2rem;color:var(--ink2)}
+.bk-kept .bk-del{color:var(--crit-ink)}
+.bk-dr .srv-grid>div{border:1px solid var(--line);border-radius:12px;padding:.7rem .85rem}.bk-dr b{display:block;font-size:.86rem}.bk-dr span{display:block;font-size:.78rem;color:var(--ink2)}
+.bk-modal .modal-body{padding:1.1rem 1.3rem}
+.bk-sec{border:1px solid var(--line);border-radius:14px;padding:.85rem 1rem;margin-bottom:.8rem}
+.bk-sec-head{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;cursor:pointer;margin-bottom:.4rem}.bk-sec-head .form-check-input{margin:0}
+.bk-cmp td,.bk-cmp th{padding:.35rem .5rem}
+.bk-delta{font-weight:750;font-variant-numeric:tabular-nums}.bk-delta.down{color:var(--ink)}.bk-delta.up{color:var(--ink)}
+.bk-delta.down:before{content:"▼ ";font-size:.65em;color:var(--s2)}.bk-delta.up:before{content:"▲ ";font-size:.65em;color:var(--s1)}
+.bk-more summary,.bk-diff summary{cursor:pointer;font-size:.8rem;font-weight:700;color:var(--s1);margin-top:.4rem}
+.bk-file{border-top:1px solid #f0f3f7;padding:.45rem 0}.bk-file:first-of-type{border-top:0}
+.bk-diff pre{background:#0b1622;color:#cfe0f2;border-radius:10px;padding:.6rem .8rem;font-size:.72rem;max-height:320px;overflow:auto;margin:.4rem 0 0;white-space:pre}
+.bk-diff pre .add{color:#8ff0a8;background:#18a66a1f;display:inline-block;width:100%}.bk-diff pre .del{color:#ffb4b4;background:#ff4d4d1a;display:inline-block;width:100%}.bk-diff pre .hunk{color:#7cc4ff}
+.bk-how{background:#f5f9ff;border:1px solid #cfe0f7;border-radius:14px;padding:.8rem 1rem;margin-bottom:.8rem;font-size:.84rem}.bk-how ol{margin:.3rem 0 0;padding-left:1.2rem}
+.bk-confirm{max-width:360px}.bk-confirm .form-control{margin-top:.3rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.bk-toast{position:fixed;right:1.2rem;bottom:1.2rem;z-index:2000;background:#102033;color:#fff;border-radius:12px;padding:.65rem 1rem;font-size:.86rem;box-shadow:0 10px 30px #10203344;transition:opacity .5s,transform .5s}
+.bk-toast.bad{background:#b42323}.bk-toast.out{opacity:0;transform:translateY(8px)}
+@media (prefers-reduced-motion:reduce){.bk-progress.live i{animation:none}}

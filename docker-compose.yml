@@ -70,6 +70,7 @@ services:
         condition: service_healthy
     volumes:
       - static_volume:/app/staticfiles
+      - router_backups:/app/router_backups
 
   worker:
     build: .
@@ -88,6 +89,7 @@ services:
         condition: service_healthy
     volumes:
       - static_volume:/app/staticfiles
+      - router_backups:/app/router_backups
 
   vouchers:
     # Voucher fast lane: pushes new/changed vouchers to Direct API / Tunnel routers the moment they change, and the
@@ -125,6 +127,38 @@ services:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+    volumes:
+      - router_backups:/app/router_backups
+
+  backup:
+    # Backups and restore (Platform › Server › Backups, tools/backup/README.md). One .tar file per backup: the whole
+    # database (pg_dump, checked after it is made), the setup files (.env, docker-compose, Dockerfiles), copies of
+    # the server's own settings and the router backup files. Nightly at BACKUP_HOUR (UTC), keeping BACKUP_KEEP.
+    # A restore loads into a new database and swaps it in; the replaced data is kept, so it can be undone.
+    # Internal network only; the project folder is mounted so setup files can be backed up and put back.
+    build: ./tools/backup
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: ${BACKUP_MEM_LIMIT:-384m}
+    oom_score_adj: 0
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-taptap}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-taptap}
+      PGDATABASE: ${POSTGRES_DB:-taptap}
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-}
+      MONITOR_URL: http://monitor:9100
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      SERVER_NAME: ${SERVER_NAME:-}
+    volumes:
+      - backups:/backups
+      - ./:/project
+      - router_backups:/router_backups
+    depends_on:
+      db:
         condition: service_healthy
 
   monitor:
@@ -216,3 +250,5 @@ volumes:
   redis_data:
   static_volume:
   monitor_data:
+  backups:
+  router_backups:

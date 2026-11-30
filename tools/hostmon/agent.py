@@ -643,6 +643,40 @@ def parse_f2b(text):
     return out
 
 
+# Server settings copied into backups for reference (Platform › Server › Backups, host/ in the archive). Never keys.
+HOST_FILES = ['etc/hostname', 'etc/os-release', 'etc/fstab', 'etc/crontab', 'etc/docker/daemon.json', 'etc/default/earlyoom',
+              'etc/fail2ban/jail.local', 'etc/fail2ban/jail.d/*', 'etc/sysctl.d/*.conf', 'etc/ssh/sshd_config',
+              'etc/ssh/sshd_config.d/*.conf', 'etc/ufw/ufw.conf', 'etc/ufw/user.rules', 'etc/ufw/user6.rules',
+              'etc/nginx/nginx.conf', 'etc/nginx/sites-enabled/*', 'etc/nginx/conf.d/*.conf', 'etc/systemd/journald.conf.d/*.conf',
+              'etc/apt/apt.conf.d/20auto-upgrades', 'etc/apt/apt.conf.d/50unattended-upgrades', 'etc/cron.d/*',
+              'var/spool/cron/crontabs/root', 'etc/letsencrypt/renewal/*.conf']
+NEVER_RX = re.compile(r'(privkey|\.key$|\.pem$|\.p12$|id_rsa|id_ed25519|shadow|secret)', re.I)
+
+
+def host_files(root=ROOT, max_file=256 * 1024, max_total=2 * 1024 * 1024):
+    """{relative path: text} of the whitelisted server settings (for backups)."""
+    import glob
+    out, total = {}, 0
+    for pattern in HOST_FILES:
+        for path in sorted(glob.glob(os.path.join(root, pattern))):
+            rel = os.path.relpath(path, root)
+            if NEVER_RX.search(rel) or not os.path.isfile(path) or os.path.islink(path) and not os.path.exists(path):
+                continue
+            try:
+                size = os.path.getsize(path)
+                if size > max_file or total + size > max_total:
+                    continue
+                with open(path, 'rb') as fh:
+                    data = fh.read()
+                if b'\x00' in data or b'PRIVATE KEY' in data:
+                    continue
+                out[rel] = data.decode('utf-8', 'replace')
+                total += size
+            except OSError:
+                continue
+    return out
+
+
 def ssh_settings(root=ROOT):
     """Effective PasswordAuthentication / PermitRootLogin from sshd_config (first value wins, like sshd)."""
     seen = {}
@@ -732,7 +766,7 @@ class Store:
         key = key or f'{kind}:{int(ts)}:{title}'
         try:
             return self.run('INSERT OR IGNORE INTO incidents (ts, kind, severity, title, detail, source, container, key) '
-                            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (float(ts), kind, severity, title[:200], (detail or '')[:600],
+                            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (float(ts), kind, severity, title[:200], (detail or '')[:1500],
                                                                 source, container or '', key[:300]))
         except sqlite3.Error:
             log.exception('incident')
@@ -827,6 +861,8 @@ class Monitor:
         self.df_at = 0
         self.last_oom_ctx = (None, None)
         self.sample_n = 0
+        self.loops = {}                  # (container id, exit code) -> the one incident a crash loop keeps updating
+        self.restart_loops = {}          # container id -> the one incident a restart loop keeps updating
 
     # ───────── host ─────────
     def sample_host(self):
@@ -1050,11 +1086,22 @@ class Monitor:
         })
         seen = cur.get('restart_seen')
         if seen is not None and restarts > seen:
-            self.store.incident(t, 'restart', 'warning', f'{cur["name"]} restarted ({restarts} restart{"s" if restarts != 1 else ""} so far)',
-                                f'Docker restarted the container by itself (restart policy "{cur["restart_policy"]}"). '
-                                f'Last exit code {cur["exit_code"]}' + (' — it had run out of memory.' if cur['oom_killed'] else '.'),
-                                source='docker', container=cur['name'], key=f'restart:{cur["id"][:12]}:{restarts}')
+            detail = (f'Docker restarted the container by itself (restart policy "{cur["restart_policy"]}"). '
+                      f'Last exit code {cur["exit_code"]}' + (' — it had run out of memory.' if cur['oom_killed'] else '.'))
+            rl = self.restart_loops.get(cur['id'])
+            if rl and t - rl['last'] < self.LOOP_WINDOW:
+                rl['count'] += restarts - seen
+                rl['last'] = t
+                self.store.run('UPDATE incidents SET ts=?, title=?, detail=? WHERE key=?',
+                               (t, f'{cur["name"]} restarted {rl["count"]}× in {_human(t - rl["first"])} ({restarts} restarts so far)',
+                                detail, rl['key']))
+            else:
+                key = f'restart:{cur["id"][:12]}:{restarts}'
+                self.restart_loops[cur['id']] = {'key': key, 'first': t, 'last': t, 'count': restarts - seen}
+                self.store.incident(t, 'restart', 'warning', f'{cur["name"]} restarted ({restarts} restart{"s" if restarts != 1 else ""} so far)',
+                                    detail, source='docker', container=cur['name'], key=key)
             cur.setdefault('restart_times', []).append(t)
+            del cur['restart_times'][:-200]
         cur['restart_seen'] = restarts
         if cur['oom_killed'] and cur['finished_at']:
             self.store.incident(_iso(cur['finished_at']) or t, 'oom', 'critical', f'{cur["name"]} was killed: out of memory',
@@ -1106,17 +1153,11 @@ class Monitor:
             if deliberate:
                 self.store.incident(t, 'stop', 'info', f'{name} was stopped', 'Stopped by Docker on request (a deploy, restart or docker compose down).',
                                     source='docker', container=name, key=f'ev:{cid[:12]}:{nano}:die')
-            elif code == 137:
-                self.store.incident(t, 'crash', 'critical', f'{name} was killed (exit 137)',
-                                    'SIGKILL from outside the program — almost always the memory limit or the kernel OOM killer.',
-                                    source='docker', container=name, key=f'ev:{cid[:12]}:{nano}:die')
-            elif code != 0:
-                self.store.incident(t, 'crash', 'warning', f'{name} stopped with an error (exit {code})',
-                                    'The main process exited by itself with an error. See its logs from just before.',
-                                    source='docker', container=name, key=f'ev:{cid[:12]}:{nano}:die')
-            else:
+            elif code == 0:
                 self.store.incident(t, 'stop', 'info', f'{name} exited', 'The main process finished (exit 0).',
                                     source='docker', container=name, key=f'ev:{cid[:12]}:{nano}:die')
+            else:
+                self.on_crash(cid, name, code, t, nano)
         elif action.startswith('health_status'):
             state = action.split(':', 1)[1].strip() if ':' in action else ''
             if state == 'unhealthy':
@@ -1134,6 +1175,51 @@ class Monitor:
         with self.lock:
             if cid in self.containers:
                 self.containers[cid]['inspected'] = 0
+
+    LOOP_WINDOW = 900
+
+    def last_lines(self, cid, n=6):
+        """The container's last log lines (what it said just before it stopped), for the incident itself."""
+        try:
+            with self.lock:
+                tty = (self.containers.get(cid) or {}).get('tty', False)
+            out = []
+            for x in self.docker.logs(cid, tail=n * 3, tty=tty):
+                line = x['line'].rstrip()[:220]
+                if not line.strip():
+                    continue
+                if out and out[-1][0] == line:
+                    out[-1][1] += 1              # the same line again (a loop): once, with a count
+                else:
+                    out.append([line, 1])
+            return [line + (f'   (×{k})' if k > 1 else '') for line, k in out[-n:]]
+        except Exception:
+            return []
+
+    def on_crash(self, cid, name, code, t, nano):
+        """A container's main process stopped with an error. The first one is an incident with its last log lines; the
+        next ones within 15 minutes update that same incident ("keeps stopping: 14× in 13 min") instead of adding one
+        row a minute to the timeline."""
+        if code == 137:
+            sev, why = 'critical', 'SIGKILL from outside the program — almost always the memory limit or the kernel OOM killer.'
+        else:
+            sev, why = 'warning', 'The main process exited by itself with an error.'
+        lines = self.last_lines(cid)
+        tail = ('\nLast lines before it stopped:\n' + '\n'.join(lines)) if lines else ''
+        lp = self.loops.get((cid, code))
+        if lp and t - lp['last'] < self.LOOP_WINDOW:
+            lp['count'] += 1
+            lp['last'] = t
+            lp['lines'] = lines
+            self.store.run('UPDATE incidents SET ts=?, severity=?, title=?, detail=? WHERE key=?',
+                           (t, 'critical' if code == 137 or lp['count'] >= 5 else sev,
+                            f'{name} keeps stopping (exit {code}): {lp["count"]}× in {_human(t - lp["first"])}',
+                            (why + ' Docker starts it again each time. ' + tail)[:1500], lp['key']))
+            return
+        key = f'ev:{cid[:12]}:{nano}:die'
+        self.loops[(cid, code)] = {'key': key, 'first': t, 'last': t, 'count': 1, 'name': name, 'code': code, 'lines': lines}
+        self.store.incident(t, 'crash', sev, f'{name} stopped with an error (exit {code})' if code != 137 else f'{name} was killed (exit 137)',
+                            why + tail, source='docker', container=name, key=key)
 
     def container_logs(self, ref, tail=200, since=0):
         with self.lock:
@@ -1392,6 +1478,7 @@ class Monitor:
         with self.lock:
             ctrs = list(self.containers.values())
             probes = list(self.probes.values())
+        looping = {lp['name'] for lp in self.loops.values() if lp['count'] >= 3 and t - lp['last'] <= self.LOOP_WINDOW}
         for c in ctrs:
             name = c.get('name', '')
             if c.get('health') == 'unhealthy':
@@ -1403,11 +1490,20 @@ class Monitor:
             if c.get('oom_killed') and (_iso(c.get('finished_at')) or 0) > t - 6 * 3600:
                 add(f'oomflag:{name}', 'critical', f'{name} was killed for memory', 'It reached its memory limit.')
             rs = [x for x in c.get('restart_times', []) if t - x < 1800]
-            if rs and not c.get('restarting'):
+            if rs and not c.get('restarting') and name not in looping:
                 add(f'restarts:{name}', 'warning', f'{name} restarted {len(rs)}× in 30 min', '')
             if c.get('state') == 'running' and c['metrics'].get('mem_pct') is not None and c['metrics']['mem_pct'] >= 90:
                 add(f'ctrmem:{name}', 'warning', f'{name} at {c["metrics"]["mem_pct"]:.0f}% of its memory limit',
                     f'{_mb(c["metrics"]["mem"])} of {_mb(c["metrics"]["mem_limit"])}.')
+        for (cid, code), lp in list(self.loops.items()):
+            if t - lp['last'] > self.LOOP_WINDOW:
+                if t - lp['last'] > 6 * 3600:
+                    self.loops.pop((cid, code), None)
+                continue
+            if lp['count'] >= 3:
+                add(f'loop:{lp["name"]}', 'critical' if code == 137 else 'warning',
+                    f'{lp["name"]} keeps stopping (exit {code}): {lp["count"]}× in {_human(lp["last"] - lp["first"])}',
+                    ('Last line: ' + lp['lines'][-1]) if lp.get('lines') else 'See its logs (Docker tab).')
         for p in probes:
             if p.get('fails', 0) >= 2:
                 add(f'probe:{p["name"]}', 'critical', f'{p["name"]} is not answering', p.get('error') or f'HTTP {p.get("code")}')
@@ -1495,7 +1591,7 @@ class Monitor:
                 'log_max': opts.get('max-size', ''), 'metrics': {k: v for k, v in (c.get('metrics') or {}).items()},
                 'spark': spark.get(c['id'], []), 'restarts_30m': len([x for x in c.get('restart_times', []) if now() - x < 1800]),
             })
-        order = ['web', 'worker', 'live', 'vouchers', 'db', 'redis', 'monitor', 'tunnel', 'turn']
+        order = ['web', 'worker', 'live', 'vouchers', 'db', 'redis', 'monitor', 'backup', 'tunnel', 'turn']
         out.sort(key=lambda c: (order.index(c['service']) if c['service'] in order else 99, c['name']))
         return out
 
@@ -1701,6 +1797,8 @@ def make_handler(mon):
                     return self._send(200, mon.security(q.get('hours', 24)))
                 if url.path == '/v1/alerts':
                     return self._send(200, {'alerts': mon.alerts(), 'hostname': mon.static.get('hostname'), 't': now()})
+                if url.path == '/v1/hostfiles':
+                    return self._send(200, {'files': host_files()})
                 if url.path == '/v1/checks':
                     return self._send(200, {'checks': mon.checks()})
                 if url.path == '/v1/processes':
