@@ -16,6 +16,8 @@ from . import views_portal_call as vpcall
 from . import views_mobile as vmob
 from . import views_mobile_vouchers as vmobv
 from . import views_mobile_routers as vmobr
+from . import views_mobile_cash as vmobcash
+from . import views_mobile_reports as vmobrep
 from . import views_router_schedules as vrsched
 from . import views_sharing as vshare
 from . import views_tracking as vtrack
@@ -107,6 +109,11 @@ urlpatterns = [
     path('api/mobile/v1/complaints/<int:pk>/',vmob.complaint_act,name='mobile_complaint_act'),
     path('api/mobile/v1/customer-calls/',vmob.customer_calls,name='mobile_customer_calls'), path('api/mobile/v1/devices/',vmob.devices,name='mobile_devices'),
     path('api/mobile/v1/notifications/',vmob.notifications,name='mobile_notifications'),
+    # agents and their cash (core/views_mobile_cash.py) · the app reporting crashes and call quality (core/views_mobile_reports.py)
+    path('api/mobile/v1/agents/',vmobcash.agents,name='mobile_agents'), path('api/mobile/v1/agents/<int:pk>/',vmobcash.agent,name='mobile_agent'),
+    path('api/mobile/v1/agents/<int:pk>/collect/',vmobcash.collect,name='mobile_agent_collect'),
+    path('api/mobile/v1/collections/<int:pk>/',vmobcash.collection,name='mobile_collection'),
+    path('api/mobile/v1/reports/',vmobrep.reports,name='mobile_reports'),
     path('api/mobile/v1/routers/',vmobr.routers,name='mobile_routers'), path('api/mobile/v1/routers/<int:pk>/',vmobr.router,name='mobile_router'),
     path('api/mobile/v1/routers/<int:pk>/move/',vmobr.router_move,name='mobile_router_move'),
     path('api/mobile/v1/schedules/',vrsched.mobile,name='mobile_router_schedules'),
@@ -168,6 +175,8 @@ urlpatterns = [
     # Platform › Server: the Debian host and its Docker containers (core/views_server.py, tools/hostmon)
     path('platform/server/',vserver.server,name='platform_server'),
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),
+    path('platform/server/app/',vmobrep.platform_app_health,name='platform_app_health'),
+    path('platform/server/app/<int:pk>/',vmobrep.platform_app_report,name='platform_app_report'),
     path('platform/server/api/<slug:kind>/',vserver.server_api,name='platform_server_api'),
     # Platform › Server › Backups (core/server_backup.py, tools/backup)
     path('platform/server/backups/status/',vserver.backup_status,name='platform_backup_status'),

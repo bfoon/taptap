@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app/state.dart';
+import '../screens/agents_screen.dart';
 import '../screens/new_vouchers_screen.dart';
 import '../screens/quick_sell.dart';
 import '../screens/routers_screen.dart';
@@ -23,6 +24,9 @@ class QuickActions extends StatelessWidget {
       if (app.canDo('routers'))
         _Item(Icons.router_outlined, 'Routers', const Color(0xFF16A34A),
             () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RoutersScreen()))),
+      if (app.canDo('collect_cash'))
+        _Item(Icons.payments_outlined, 'Collect', const Color(0xFF7C3AED),
+            () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AgentsScreen()))),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
     return Row(children: [

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import 'app/health.dart';
 import 'app/state.dart';
 import 'app/theme.dart';
 import 'push/push.dart';
@@ -17,7 +18,15 @@ import 'screens/shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
-  await Push.init();
+  // first: error hooks, and what the last run left behind (a crash, a call that never ended) — lib/app/health.dart
+  try {
+    await Health.init().timeout(const Duration(seconds: 4));
+  } catch (_) {}
+  try {
+    await Push.init();
+  } catch (e, st) {
+    Health.error(e, st, where: 'push init');           // the app works without push: never stop at the splash
+  }
   final app = AppState();
   runApp(ChangeNotifierProvider.value(value: app, child: const TapTapApp()));
   app.boot();

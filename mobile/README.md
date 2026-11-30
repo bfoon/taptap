@@ -163,6 +163,25 @@ network — mobile data ↔ hotspot Wi-Fi especially — run the TURN relay (`do
 * Quick sell: `vouchers/new/` with `kind=single`, `paid=true` — one paid voucher on one router, the code shown large
   with WhatsApp / SMS.
 * Chat, calls and Fit: the website's own `/chat/…`, `/chat/call/…` and `/fit/…` endpoints, with the token.
+* Agents & cash: `/api/mobile/v1/agents/` (who owes what, your bag today), `agents/<id>/` (balance, batches,
+  collections; `?preview=<amount>` shows where it would go), `agents/<id>/collect/` (POST, with a `key` so a retry never
+  records twice), `collections/<id>/` (a receipt) — server: `core/views_mobile_cash.py`, the same code as the website's
+  agent page (`core/cash_collections.py`). Seeing needs an agent or finance right; collecting needs
+  "Collect cash from agents" (`finance.collect`).
+* The app's health: `POST /api/mobile/v1/reports/` — crashes, Android's exit records, calls the app never finished
+  and how each call went (`lib/app/health.dart` → `core/views_mobile_reports.py` → Platform › Server › Phone app).
+
+### Calls that do not crash (`lib/calls/`)
+
+* `call_engine.dart` checks after every `await` that the call is still on; on hang-up the video views drop their
+  streams first, then tracks stop, then the connection is closed **and disposed**; the views are disposed last.
+* `call_service.dart`: an "ongoing call" notification with Hang up (a foreground service of type phone call +
+  microphone), so Android keeps the microphone while you use another app. A call answered in the app also stops the
+  phone's own ringing for it, without telling TapTap "declined".
+* Every 2 s while live: round trip, lost audio, relay or direct → signal bars; a change of Wi-Fi / mobile data
+  reconnects at once (ICE restart).
+* `flutter_webrtc` and `flutter_callkit_incoming` are pinned to exact versions in `pubspec.yaml`: upgrade on purpose
+  and test a call. Each GitHub build also keeps the `pubspec.lock` it used next to the APK.
 
 ### Saved on the phone (offline-first)
 
@@ -190,6 +209,10 @@ A screen draws what the phone has **at once** — no spinner, also with no inter
 lib/main.dart                 app start, theme from the business brand colour
 lib/app/api.dart              HTTP + token
 lib/app/state.dart            who is signed in, chat + ring polling
+lib/app/health.dart           crash / call reports to TapTap (trail, call marker, Android exit records)
+lib/app/version.dart          the app's version (= pubspec.yaml)
+lib/calls/call_service.dart   the ongoing-call notification + Bluetooth permission
+lib/screens/agents_screen.dart agents & cash: list, agent, collect (hold to confirm), receipts
 lib/data/local_db.dart        the phone's own database (SQLite): saved pages per account and business
 lib/data/store.dart           saved pages for the screens: peek (instant), fetch (ETag / 304), change events
 lib/data/sync_engine.dart     the background sync while the app is open: pulse, refresh times, pushes, chats ahead

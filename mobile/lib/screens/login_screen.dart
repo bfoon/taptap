@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../app/api.dart';
 import '../app/state.dart';
+import '../app/version.dart';
 import '../push/push.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -24,7 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Map<String, dynamic> get _device => {
         'device': Platform.isAndroid ? 'Android phone' : (Platform.isIOS ? 'iPhone' : 'Phone'),
         'platform': Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'other'),
-        'app_version': '1.1.0',
+        'app_version': appVersion,
       };
 
   Future<void> _run(Future<void> Function() f) async {

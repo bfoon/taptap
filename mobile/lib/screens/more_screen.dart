@@ -15,6 +15,7 @@ import '../data/sync_engine.dart';
 import '../data/voice_store.dart';
 import '../push/push.dart';
 import '../widgets/common.dart';
+import 'agents_screen.dart';
 import 'missions_screen.dart';
 import 'notifications_screen.dart';
 import 'quick_sell.dart';
@@ -170,6 +171,20 @@ class _MoreScreenState extends State<MoreScreen> {
                     onTap: () => showQuickSell(context),
                   ),
               ]),
+            ),
+          ],
+          if (app.canDo('agents')) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.payments_outlined, color: Color(0xFF16A34A)),
+                title: const Text('Agents & cash', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(app.canDo('collect_cash')
+                    ? 'Who owes what · collect cash and send the receipt'
+                    : 'Who owes what, and what each agent handed in'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AgentsScreen())),
+              ),
             ),
           ],
           const SizedBox(height: 12),

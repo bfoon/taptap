@@ -9,6 +9,7 @@ import '../calls/call_screen.dart';
 import '../push/push.dart';
 import '../widgets/offline_strip.dart';
 import '../widgets/push_banner.dart';
+import 'agents_screen.dart';
 import 'chat_screens.dart';
 import 'complaints_screen.dart';
 import 'fit_screen.dart';
@@ -140,7 +141,10 @@ class _ShellState extends State<Shell> {
     final v = RegExp(r'^/vouchers/(\d+)/').firstMatch(link);
     final b = RegExp(r'^/batches/(\d+)/').firstMatch(link);
     final sched = RegExp(r'^/routers/schedules/(?:\?router=(\d+))?').firstMatch(link);
-    if (ctx != null && app.canDo('routers') && sched != null) {
+    final agent = RegExp(r'^/finance/agents/(\d+)/').firstMatch(link);
+    if (ctx != null && app.canDo('agents') && agent != null) {
+      openAgent(ctx, int.parse(agent.group(1)!), 'Agent');          // an alert about an agent: their page in the app
+    } else if (ctx != null && app.canDo('routers') && sched != null) {
       // a scheduled restart / shutdown: its heads-up (with Skip) or how it went
       openRouterSchedules(ctx, routerId: int.tryParse(sched.group(1) ?? ''));
     } else if (ctx != null && app.canDo('vouchers') && v != null) {

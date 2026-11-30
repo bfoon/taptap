@@ -6,23 +6,36 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:provider/provider.dart';
 
 import '../app/api.dart';
+import '../app/health.dart';
 import '../app/sounds.dart';
 import '../app/state.dart';
 import '../push/push.dart';
 import 'call_engine.dart';
+import 'call_service.dart';
 
 /// Opens a call screen (outgoing from a conversation, or joining a ringing call).
+///
+/// One call at a time: a second "answer" for a call that is already open (the phone's call screen and the app's
+/// both answered) is ignored — its engine never started, so there is nothing to undo.
 Future<void> openCall(BuildContext context, CallEngine engine) async {
   final app = context.read<AppState>();
   if (app.activeCall != null) return;
   app.activeCall = engine.callId ?? 'outgoing';
-  await Sounds.stopAll();
-  await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
-    fullscreenDialog: true,
-    builder: (_) => ChangeNotifierProvider.value(value: engine, child: const CallScreen()),
-  ));
-  app.activeCall = null;
-  Push.endCallUi();
+  final nav = Navigator.of(context, rootNavigator: true);
+  try {
+    await Sounds.stopAll();
+    await CallService.askBluetoothIfNeeded();         // once, and only with a Bluetooth headset connected
+    await nav.push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => ChangeNotifierProvider.value(value: engine, child: const CallScreen()),
+    ));
+  } catch (e, st) {
+    Health.error(e, st, where: 'openCall');
+  } finally {
+    app.activeCall = null;
+    Push.endCallUi();
+    unawaited(Health.flush());                         // how the call went (and anything else waiting)
+  }
 }
 
 class CallScreen extends StatefulWidget {
@@ -99,6 +112,10 @@ class _CallScreenState extends State<CallScreen> {
                   const Icon(Icons.lock, size: 14, color: Colors.white70),
                   const SizedBox(width: 6),
                   const Text('Encrypted', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
+                  if (e.phase == CallPhase.live && e.quality > 0) ...[
+                    const SizedBox(width: 12),
+                    SignalBars(level: e.quality, detail: e.qualityText),
+                  ],
                   const Spacer(),
                   if (e.phase == CallPhase.live || e.phase == CallPhase.reconnecting)
                     Text(e.clock, style: const TextStyle(color: Colors.white, fontFeatures: [FontFeature.tabularFigures()], fontWeight: FontWeight.w700)),
@@ -129,6 +146,10 @@ class _CallScreenState extends State<CallScreen> {
                         const SizedBox(height: 8),
                         Text(e.error ?? e.status, textAlign: TextAlign.center,
                             style: TextStyle(color: e.error != null ? const Color(0xFFFCA5A5) : Colors.white70, fontSize: 15)),
+                        if (e.phase == CallPhase.live && e.quality == 1) ...[
+                          const SizedBox(height: 10),
+                          const _Pill(text: '📶 Weak line — move closer to the Wi-Fi or turn the camera off'),
+                        ],
                         if ('${e.customerCard?['line'] ?? ''}'.isNotEmpty) ...[
                           const SizedBox(height: 16),
                           CustomerInfo(line: '${e.customerCard!['line']}', why: '${e.customerCard!['why'] ?? ''}'),
@@ -317,7 +338,7 @@ class _IncomingCallScreenState extends State<IncomingCallScreen> {
 
   void _answer() {
     if (_closed) return;
-    final ctx = navigatorKey.currentContext!;
+    final ctx = navigatorKey.currentContext ?? context;
     _close();
     openCall(ctx, CallEngine.incoming(id: widget.ring.id, from: widget.ring.from, video: widget.ring.video));
   }
@@ -419,4 +440,39 @@ class _Big extends StatelessWidget {
         const SizedBox(height: 8),
         Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
       ]);
+}
+
+
+/// How good the line is, like a phone's signal: three bars (good), two (fair), one (poor). Tap for the numbers.
+class SignalBars extends StatelessWidget {
+  const SignalBars({super.key, required this.level, this.detail = ''});
+  final int level;
+  final String detail;
+
+  static const _colors = [Colors.white38, Color(0xFFF87171), Color(0xFFFBBF24), Color(0xFF4ADE80)];
+  static const _words = ['', 'Weak line', 'Fair line', 'Good line'];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _colors[level.clamp(0, 3)];
+    return Tooltip(
+      message: [_words[level.clamp(0, 3)], if (detail.isNotEmpty) detail].join(' · '),
+      triggerMode: TooltipTriggerMode.tap,
+      child: Semantics(
+        label: _words[level.clamp(0, 3)],
+        child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 1; i <= 3; i++)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              width: 4,
+              height: 4.0 + 4 * i,
+              margin: const EdgeInsets.only(right: 2),
+              decoration: BoxDecoration(color: i <= level ? c : Colors.white24, borderRadius: BorderRadius.circular(2)),
+            ),
+          const SizedBox(width: 4),
+          Text(_words[level.clamp(0, 3)], style: TextStyle(color: c, fontSize: 11.5, fontWeight: FontWeight.w700)),
+        ]),
+      ),
+    );
+  }
 }

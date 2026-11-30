@@ -11,6 +11,7 @@ import '../data/voice_store.dart';
 import '../push/push.dart';
 import 'api.dart';
 import 'format.dart';
+import 'health.dart';
 import 'sounds.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
@@ -270,6 +271,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _chatTimer = Timer.periodic(const Duration(seconds: 5), (_) => _foreground ? pollChat() : null);
     _ringTimer = Timer.periodic(const Duration(seconds: 3), (_) => _foreground ? pollRings() : null);
     sync.start();
+    // reports waiting from the last run (a crash, a call the app never finished) — a moment after start
+    Timer(const Duration(seconds: 6), () => Health.flush());
   }
 
   /// The conversation list as the phone last saw it, so Chat opens full (the next check corrects it).
@@ -284,7 +287,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     _foreground = s == AppLifecycleState.resumed;
+    Health.crumb('app: ${s.name}');
     if (_foreground && signedIn) {
+      unawaited(Health.flush());
       pollChat();
       pollRings();
       sync.run();                                       // back on screen: what moved while away

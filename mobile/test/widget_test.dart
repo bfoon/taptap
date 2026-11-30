@@ -1,9 +1,15 @@
 // TapTap app — small checks that run on GitHub with `flutter test` (no phone, no server needed).
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:taptap_app/app/format.dart';
+import 'package:taptap_app/app/health.dart';
 import 'package:taptap_app/app/state.dart';
+import 'package:taptap_app/app/version.dart';
+import 'package:taptap_app/calls/call_screen.dart';
+import 'package:taptap_app/screens/agents_screen.dart';
 import 'package:taptap_app/screens/notifications_screen.dart';
 import 'package:taptap_app/widgets/common.dart';
 import 'package:taptap_app/widgets/push_banner.dart';
@@ -129,5 +135,99 @@ void main() {
     expect(find.byIcon(Icons.close), findsOneWidget);
     await tester.tap(find.text('Turn on'));
     expect(fixed, isTrue);
+  });
+
+  // ── 1.9: calls that do not crash, the app's health, cash from agents ──
+  test('the version the app reports is the one in pubspec.yaml', () {
+    expect(File('pubspec.yaml').readAsStringSync(), contains('version: $appVersion'));
+  });
+
+  test('Android exit reasons in words', () {
+    expect(Health.toReason(5), 'crash native');
+    expect(Health.toReason(6), 'anr');
+    expect(Health.toReason(3), 'low memory');
+    expect(Health.toReason(99), 'unknown');
+  });
+
+  testWidgets('signal bars name the line', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Center(child: SignalBars(level: 3, detail: '80 ms')))));
+    expect(find.text('Good line'), findsOneWidget);
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Center(child: SignalBars(level: 1)))));
+    expect(find.text('Weak line'), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  group('agents', () {
+    test('amounts as typed', () {
+      expect(parseAmount('1,250'), 1250);
+      expect(parseAmount(' D 300.5 '), 300.5);
+      expect(parseAmount('1.2.3'), isNull);
+      expect(parseAmount(''), isNull);
+    });
+    test('the line under an agent', () {
+      expect(AgentTile.lastLine({'days': null, 'owed': 10}), 'never handed anything in');
+      expect(AgentTile.lastLine({'days': 0, 'owed': 10}), 'handed in today');
+      expect(AgentTile.lastLine({'days': 3, 'owed': 10}), 'last hand-in 3 days ago');
+      expect(AgentTile.initials('Musa Shop'), 'MS');
+      expect(AgentTile.initials('awa'), 'A');
+    });
+  });
+
+  testWidgets('an agent who owes shows the amount and a follow-up flag', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: AgentTile(currency: 'D', a: {
+          'id': 4, 'name': 'Musa Shop', 'outstanding': 1250, 'owed': 2000, 'rate': 37.5, 'days': 20, 'slow': true, 'holding': 12,
+        }),
+      ),
+    ));
+    expect(find.text('Musa Shop'), findsOneWidget);
+    expect(find.text('D1,250'), findsOneWidget);
+    expect(find.text('⏰ follow up'), findsOneWidget);
+    expect(find.text('last hand-in 20 days ago · 12 vouchers in hand'), findsOneWidget);
+  });
+
+  testWidgets('where the money goes, before it is collected', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: AllocationPreview(currency: 'D', p: {
+          'rows': [
+            {'batch': 'Monday', 'amount': 100, 'after': 0, 'clears': true},
+            {'batch': 'Friday', 'amount': 20, 'after': 30, 'clears': false},
+          ],
+          'general': 0,
+          'after': 30,
+        }),
+      ),
+    ));
+    expect(find.text('Monday'), findsOneWidget);
+    expect(find.text('cleared'), findsOneWidget);
+    expect(find.text('D30 left'), findsOneWidget);
+    expect(find.text('Still owed after this: D30'), findsOneWidget);
+  });
+
+  testWidgets('a receipt shows its number and the balance before and after', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ReceiptView(
+          currency: 'D',
+          fresh: false,
+          onDone: () {},
+          r: const {
+            'id': 1, 'number': 'CRC-20261130-000001', 'amount': 120, 'words': 'one hundred and twenty dalasi',
+            'at': '2026-11-30T18:05:00+00:00', 'method_label': 'Wave', 'reference': '', 'by': 'Awa',
+            'agent': {'id': 4, 'name': 'Musa Shop', 'phone': '3456789'},
+            'allocations': [
+              {'batch': 'Monday', 'amount': 100, 'label': 'Collection complete'},
+            ],
+            'general': 20, 'before': 150, 'after': 30, 'text': 'receipt',
+          },
+        ),
+      ),
+    ));
+    expect(find.text('CRC-20261130-000001'), findsOneWidget);
+    expect(find.text('D150 → D30'), findsOneWidget);
+    expect(find.text('D100 · Collection complete'), findsOneWidget);
+    expect(find.text('Send to Musa Shop on WhatsApp'), findsOneWidget);
   });
 }

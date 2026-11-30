@@ -14,7 +14,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../app/api.dart';
+import '../app/health.dart';
 import '../app/sounds.dart';
+import '../calls/call_service.dart';
 
 /// Push notifications (Firebase) and the phone's own incoming-call screen.
 ///
@@ -76,6 +78,12 @@ class Push {
   static bool get registered => _sentToken != null;
 
   static Future<void> init() async {
+    // the phone's call screen and the ongoing-call notification (also without Firebase: calls made in the app)
+    try {
+      FlutterCallkitIncoming.onEvent.listen(_callkitEvent);
+    } catch (e) {
+      debugPrint('Call events off: $e');
+    }
     try {
       await Firebase.initializeApp();
     } catch (e) {
@@ -86,9 +94,10 @@ class Push {
     FirebaseMessaging.onBackgroundMessage(firebaseBackground);
     FirebaseMessaging.onMessage.listen(_foreground);
     FirebaseMessaging.onMessageOpenedApp.listen((m) => onOpen?.call(m.data));
-    final first = await FirebaseMessaging.instance.getInitialMessage();
-    if (first != null) Timer(const Duration(seconds: 1), () => onOpen?.call(first.data));
-    FlutterCallkitIncoming.onEvent.listen(_callkitEvent);
+    try {
+      final first = await FirebaseMessaging.instance.getInitialMessage();
+      if (first != null) Timer(const Duration(seconds: 1), () => onOpen?.call(first.data));
+    } catch (_) {}
   }
 
   /// The Firebase project this copy of the app was built with ('' without Firebase).
@@ -454,10 +463,17 @@ class Push {
     if (e is CallEventActionCallAccept) {
       final x = e.callKitParams.extra ?? {};
       final cid = '${x['cid'] ?? ''}';
+      Health.crumb('phone call screen: answered');
       if (cid.isNotEmpty) onAccept?.call(cid, '${x['from'] ?? 'Call'}', x['video'] == true);
+    } else if (e is CallEventActionCallEnded) {
+      // "Hang up" on the ongoing-call notification (or the phone ended it): end the call in the app too
+      CallService.hangupFromPhone(e.callKitParams.id);
     } else if (e is CallEventActionCallDecline) {
       final cid = '${(e.callKitParams.extra ?? {})['cid'] ?? ''}';
       if (cid.isEmpty) return;
+      // the app stopped this ringing itself because the call was answered inside the app: not a "decline"
+      if (CallService.silenced(e.callKitParams.id) || cid == CallService.activeCid) return;
+      Health.crumb('phone call screen: declined');
       await Api.I.load();
       for (var i = 0; i < 3; i++) {                     // a slow line: make sure the caller hears "declined"
         try {

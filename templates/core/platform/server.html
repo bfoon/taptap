@@ -40,6 +40,7 @@ docker compose logs --tail 30 monitor</pre>
     <button role="tab" data-tab="security" aria-selected="false"><i class="bi bi-shield-lock"></i> Security</button>
     <button role="tab" data-tab="tasks" aria-selected="false"><i class="bi bi-cpu"></i> Background tasks</button>
     <button role="tab" data-tab="backups" aria-selected="false"><i class="bi bi-safe2"></i> Backups <span class="count" id="srvCountBk">–</span></button>
+    <button role="tab" data-tab="app" aria-selected="false"><i class="bi bi-phone"></i> Phone app <span class="count" id="srvCountApp">–</span></button>
   </nav>
 
   <!-- ───────── Overview ───────── -->
@@ -207,6 +208,31 @@ docker compose logs --tail 30 backup</pre>
       </div>
     </section>
   </div>
+  <!-- ───────── Phone app (core/views_mobile_reports.py, static/js/server-app.js) ───────── -->
+  <div data-pane="app" role="tabpanel" hidden id="app" data-health="{% url 'platform_app_health' %}" data-report="{% url 'platform_app_report' 0 %}">
+    <div class="srv-callout mb-3"><i class="bi bi-info-circle"></i><div>The TapTap app on every signed-in phone reports here: <b>how each call went</b> (length, round trip, lost audio, direct or through the relay, why it ended), <b>crashes</b> with the stack trace, Android's own record of native crashes, freezes and kills, and <b>calls the app never finished</b> — with the last steps it took. Reports wait on the phone until it is online.</div></div>
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+      <div class="btn-group btn-group-sm" role="group" aria-label="Period" id="appDays">
+        <button type="button" class="btn btn-outline-secondary active" data-days="7">7 days</button>
+        <button type="button" class="btn btn-outline-secondary" data-days="30">30 days</button>
+      </div>
+      <small class="srv-muted ms-auto" id="appStamp"></small>
+    </div>
+    <div class="srv-grid g4 mb-3" id="appTiles"></div>
+    <section class="panel mb-3">
+      <div class="srv-h"><div><h3>Calls from the app, per day</h3><p>Every call the app took part in, by how it ended.</p></div></div>
+      <div class="srv-legend chart" id="appLegend"></div>
+      <div class="srv-chart"><canvas id="appCallsChart" role="img" aria-label="Calls per day by how they ended"></canvas></div>
+    </section>
+    <div class="srv-grid g2 mb-3">
+      <section class="panel"><div class="srv-h"><div><h3>Top problems</h3><p>The same problem grouped: how often, on how many phones, in which app versions.</p></div></div><div id="appTop"></div></section>
+      <section class="panel"><div class="srv-h"><div><h3>Where it happens</h3><p>Crashes, freezes and calls the app never finished.</p></div></div>
+        <h4 class="srv-sub">By app version</h4><div class="srv-rank mb-3" id="appByVersion"></div>
+        <h4 class="srv-sub">By phone</h4><div class="srv-rank" id="appByDevice"></div></section>
+    </div>
+    <section class="panel"><div class="srv-h"><div><h3>Latest reports</h3><p>Open one for its stack trace and the steps before it.</p></div></div>
+      <div class="table-responsive"><table class="srv-table" id="appRecent"><thead><tr><th>When</th><th>What</th><th>Details</th><th>App</th><th>Phone</th><th>Who</th></tr></thead><tbody></tbody></table></div></section>
+  </div>
 </div>
 
 <div class="modal fade" id="bkModal" tabindex="-1" aria-labelledby="bkModalTitle" aria-hidden="true">
@@ -236,5 +262,10 @@ docker compose logs --tail 30 backup</pre>
     <small class="srv-tiny">Opening a container's logs is written to the support log. Times are shown in your local time.</small>
   </div>
 </div>
+<div class="offcanvas offcanvas-end srv-logs app-report" tabindex="-1" id="appReport" aria-labelledby="appReportTitle" style="width:min(760px,100vw)">
+  <div class="offcanvas-header"><div style="min-width:0"><h5 class="offcanvas-title fw-bold text-truncate" id="appReportTitle">Report</h5><small class="srv-muted" id="appReportSub"></small></div>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div>
+  <div class="offcanvas-body" id="appReportBody"></div>
+</div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv2" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv2" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script><script src="{% static 'js/server-app.js' %}?v=app1" defer></script>{% endblock %}

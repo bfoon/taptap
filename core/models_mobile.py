@@ -38,3 +38,41 @@ class MobileDevice(models.Model):
     def wants(self, kind):
         """True unless this phone switched that kind of notification off."""
         return kind is None or (self.notify or {}).get(kind, True) is not False
+
+
+class MobileReport(models.Model):
+    """What the phone app tells TapTap about itself (core/views_mobile_reports.py): crashes, the phone closing the
+    app — above all in the middle of a call — and a short quality note after every call. Platform › Server ›
+    Phone app turns them into "which version crashes, on which phones, doing what"."""
+    KINDS = [
+        ('crash', 'App crashed'),                    # Java / Kotlin exception (stack trace)
+        ('native', 'Crashed in native code'),        # e.g. WebRTC (signal 11) — Android's own exit record
+        ('anr', 'Froze (not responding)'),
+        ('killed', 'Closed by the phone'),           # low memory, battery saver, too much CPU…
+        ('call_lost', 'Closed during a call'),       # a call was on when the app stopped, with no clean end
+        ('error', 'Error in the app'),               # a Dart error the app survived
+        ('call', 'Call'),                            # how a call went: length, quality, why it ended
+    ]
+    device = models.ForeignKey(MobileDevice, null=True, blank=True, on_delete=models.SET_NULL, related_name='reports')
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    business = models.ForeignKey('core.Business', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    kind = models.CharField(max_length=12, choices=KINDS, db_index=True)
+    title = models.CharField(max_length=200)
+    detail = models.TextField(blank=True)            # stack trace / ANR trace, capped
+    data = models.JSONField(default=dict, blank=True)  # breadcrumbs, call numbers, Android's exit record
+    fingerprint = models.CharField(max_length=40, db_index=True)   # same problem → same fingerprint
+    client_id = models.CharField(max_length=40, blank=True)        # the phone's id for it: sent twice, kept once
+    app_version = models.CharField(max_length=20, blank=True)
+    platform = models.CharField(max_length=10, blank=True)
+    device_name = models.CharField(max_length=80, blank=True)
+    os = models.CharField(max_length=60, blank=True)
+    happened_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = 'core'
+        ordering = ['-happened_at']
+        indexes = [models.Index(fields=['kind', 'happened_at'], name='mobrep_kind_time_idx')]
+
+    def __str__(self):
+        return f'{self.get_kind_display()}: {self.title}'

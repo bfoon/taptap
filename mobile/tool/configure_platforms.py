@@ -142,12 +142,20 @@ for act in acts[:1]:
 {MARK} (safe to re-run).
 // Every kind of TapTap push has its own channel at high importance, so Android pops it up on the screen;
 // people can still change each one under Settings → Apps → TapTap → Notifications.
+// Also: the app's health (lib/app/health.dart) — a Java/Kotlin crash's stack trace is kept for the next start, and
+// Android's own record of why the app last stopped (native crash, freeze, killed for memory) is read back.
 
+import android.Manifest
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -157,17 +165,22 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {{
     // sounds while the app is open (lib/app/sounds.dart): ringtone for an incoming call, ringback while calling
     private var ringtone: Ringtone? = null
     private var note: Ringtone? = null
     private var tone: ToneGenerator? = null
+    // lib/calls/call_service.dart: the answer to "may TapTap use Nearby devices (a Bluetooth headset)?"
+    private var nearbyAsk: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {{
+        keepCrashes()
         super.onCreate(savedInstanceState)
         createChannels()
     }}
@@ -241,6 +254,15 @@ class MainActivity : FlutterActivity() {{
                     }}
                     result.success(opened)
                 }}
+                // lib/app/health.dart: which phone this is, the crash kept from last time, Android's exit records
+                "deviceInfo" -> result.success(mapOf(
+                    "maker" to Build.MANUFACTURER, "model" to Build.MODEL,
+                    "release" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT
+                ))
+                "lastCrash" -> result.success(takeCrash())
+                "exitReasons" -> result.success(exitReasons(call.argument<Number>("since")?.toLong() ?: 0L))
+                // lib/calls/call_service.dart: Android 12+ needs "Nearby devices" for a Bluetooth headset in calls
+                "nearbyForCalls" -> askNearby(result)
                 else -> result.notImplemented()
             }}
         }}
@@ -292,6 +314,90 @@ class MainActivity : FlutterActivity() {{
         tone = null
     }}
 
+    // ── the app's health (lib/app/health.dart) ──
+    private fun keepCrashes() {{
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous is CrashKeeper) return
+        Thread.setDefaultUncaughtExceptionHandler(CrashKeeper(applicationContext, previous))
+    }}
+
+    private fun takeCrash(): Map<String, Any>? {{
+        val f = File(filesDir, CrashKeeper.FILE)
+        if (!f.exists()) return null
+        return try {{
+            val parts = f.readText().split("\\n", limit = 3)
+            f.delete()
+            if (parts.size < 3) null
+            else mapOf("time" to (parts[0].toLongOrNull() ?: 0L), "thread" to parts[1], "trace" to parts[2])
+        }} catch (e: Exception) {{
+            f.delete()
+            null
+        }}
+    }}
+
+    private fun exitReasons(since: Long): List<Map<String, Any?>> {{
+        val out = ArrayList<Map<String, Any?>>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return out
+        try {{
+            val am = getSystemService(ActivityManager::class.java) ?: return out
+            for (info in am.getHistoricalProcessExitReasons(packageName, 0, 8)) {{
+                if (info.timestamp <= since) continue
+                var trace = ""
+                if (info.reason == ApplicationExitInfo.REASON_ANR) {{
+                    try {{
+                        info.traceInputStream?.use {{ s ->
+                            val buf = ByteArray(16000)
+                            var n = 0
+                            while (n < buf.size) {{
+                                val r = s.read(buf, n, buf.size - n)
+                                if (r <= 0) break
+                                n += r
+                            }}
+                            trace = String(buf, 0, n, Charsets.UTF_8)
+                        }}
+                    }} catch (e: Exception) {{
+                    }}
+                }}
+                out.add(mapOf(
+                    "reason" to info.reason, "time" to info.timestamp, "description" to (info.description ?: ""),
+                    "status" to info.status, "importance" to info.importance, "pss" to info.pss, "rss" to info.rss,
+                    "trace" to trace
+                ))
+            }}
+        }} catch (e: Exception) {{
+        }}
+        return out
+    }}
+
+    private fun askNearby(result: MethodChannel.Result) {{
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {{
+            result.success(true)
+            return
+        }}
+        // only when a Bluetooth headset is connected right now (no permission is needed to see that)
+        val audio = getSystemService(AudioManager::class.java)
+        val headset = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any {{
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+        }} ?: false
+        if (!headset || nearbyAsk != null) {{
+            result.success(false)
+            return
+        }}
+        nearbyAsk = result
+        requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), NEARBY_REQUEST)
+    }}
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {{
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NEARBY_REQUEST) {{
+            val r = nearbyAsk
+            nearbyAsk = null
+            r?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+        }}
+    }}
+
     private fun createChannels() {{
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
@@ -313,6 +419,27 @@ class MainActivity : FlutterActivity() {{
             if (sound != null) channel.setSound(sound, audio)
             manager.createNotificationChannel(channel)
         }}
+    }}
+
+    companion object {{
+        private const val NEARBY_REQUEST = 4711
+    }}
+}}
+
+// A crash in Java/Kotlin code (a plugin's) closes the app; its stack trace is kept here for lib/app/health.dart,
+// which sends it to TapTap after the next start. Then Android's own handler runs as before.
+class CrashKeeper(private val context: Context, private val next: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {{
+    override fun uncaughtException(t: Thread, e: Throwable) {{
+        try {{
+            val trace = Log.getStackTraceString(e)
+            File(context.filesDir, FILE).writeText(System.currentTimeMillis().toString() + "\\n" + t.name + "\\n" + trace.take(20000))
+        }} catch (ignored: Throwable) {{
+        }}
+        next?.uncaughtException(t, e)
+    }}
+
+    companion object {{
+        const val FILE = "taptap-crash.txt"
     }}
 }}
 ''')
@@ -436,13 +563,30 @@ if plist.exists():
         plist.write_text(s2)
         say('iPhone: app name "TapTap"')
 
+# iOS 15 minimum: flutter_callkit_incoming 3.1.6 (the call screen) needs it, and current Xcode refuses anything older.
+IOS_MIN = '15.0'
 pod = ROOT / 'ios/Podfile'
 if pod.exists():
     s = pod.read_text()
-    s2 = re.sub(r"#?\s*platform :ios, '[\d.]+'", "platform :ios, '13.0'", s, count=1)
+    s2 = re.sub(r"#?\s*platform :ios, '[\d.]+'", f"platform :ios, '{IOS_MIN}'", s, count=1)
+    if 'IPHONEOS_DEPLOYMENT_TARGET' not in s2:
+        # pods that declare a very old minimum are built for ours too (else Xcode warns or refuses)
+        s2 = s2.replace('    flutter_additional_ios_build_settings(target)\n',
+                        '    flutter_additional_ios_build_settings(target)\n'
+                        '    target.build_configurations.each do |config|\n'
+                        f"      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '{IOS_MIN}'\n"
+                        '    end\n', 1)
     if s2 != s:
         pod.write_text(s2)
-        say('iPhone: iOS 13 minimum in Podfile')
+        say(f'iPhone: iOS {IOS_MIN} minimum in Podfile')
+for f, rx, rep_ in ((ROOT / 'ios/Runner.xcodeproj/project.pbxproj', r'IPHONEOS_DEPLOYMENT_TARGET = [\d.]+;', f'IPHONEOS_DEPLOYMENT_TARGET = {IOS_MIN};'),
+                    (ROOT / 'ios/Flutter/AppFrameworkInfo.plist', r'(<key>MinimumOSVersion</key>\s*<string>)[\d.]+(</string>)', rf'\g<1>{IOS_MIN}\g<2>')):
+    if f.exists():
+        t = f.read_text()
+        t2 = re.sub(rx, rep_, t)
+        if t2 != t:
+            f.write_text(t2)
+            say(f'iPhone: iOS {IOS_MIN} minimum in {f.name}')
 
 if not found:
     ok = False

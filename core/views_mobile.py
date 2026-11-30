@@ -259,6 +259,9 @@ def me(request):
         'routers': bool({'network.manage', 'vouchers.support'} & perms),
         'routers_manage': 'network.manage' in perms,
     }
+    # agents and their cash (core/views_mobile_cash.py): see who owes what · record cash handed in
+    from .views_mobile_cash import rights
+    out['can']['agents'], out['can']['collect_cash'] = rights(request)
     from .mobile_push import configured
     out['push'] = configured()
     dev = getattr(request, 'tt_mobile', None)

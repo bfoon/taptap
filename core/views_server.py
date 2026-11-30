@@ -66,6 +66,11 @@ def server_api(request, kind):
     if kind in ('alerts', 'overview'):
         from .server_backup import alerts as backup_alerts
         extra = backup_alerts()
+        try:
+            from .views_mobile_reports import alerts as app_alerts
+            extra = extra + app_alerts()
+        except Exception:                          # the app's reports never break the server page
+            pass
         if extra:
             data = {**data, 'alerts': list(data.get('alerts') or []) + extra}
     return JsonResponse(data)

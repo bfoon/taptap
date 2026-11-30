@@ -100,7 +100,10 @@ jobs:
           fi
 
       - name: Packages
-        run: flutter pub get
+        run: |
+          flutter pub get
+          # the call stack this APK is built with (calls crash or not because of these)
+          flutter pub deps --style=compact | grep -E "^- (flutter_webrtc|flutter_callkit_incoming|webrtc_interface|dart_webrtc) " || true
 
       - name: Analyze (shows problems, does not stop the build)
         continue-on-error: true
@@ -116,11 +119,14 @@ jobs:
         run: |
           mkdir -p ../out
           cp build/app/outputs/flutter-apk/app-release.apk "../out/TapTap-${GITHUB_RUN_NUMBER}.apk"
+          cp pubspec.lock "../out/pubspec-${GITHUB_RUN_NUMBER}.lock"     # exactly what went in (commit it to pin every package)
 
       - uses: actions/upload-artifact@v4
         with:
           name: TapTap-android-${{ github.run_number }}
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/*.lock
           retention-days: 30
 
   publish:

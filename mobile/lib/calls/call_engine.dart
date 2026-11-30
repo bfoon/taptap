@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../app/api.dart';
+import '../app/health.dart';
 import '../app/sounds.dart';
+import 'call_service.dart';
 
 enum CallPhase { starting, ringing, connecting, live, reconnecting, ended }
 
@@ -24,6 +27,17 @@ enum CallPhase { starting, ringing, connecting, live, reconnecting, ended }
 ///   * the connection details wait for the TURN relay path (which works through any network) up to [gatherMaxMs]
 ///   * a first connection that is slow or fails is retried with an ICE restart for up to [connectGiveUpMs] before
 ///     the call is given up — it used to hang up the moment the first attempt failed
+///   * a switch between Wi-Fi and mobile data is noticed by the phone's own addresses changing ([_watchNetwork]) and
+///     answered with an ICE restart at once, before the old path times out
+///
+/// Built so a call can never take the app down:
+///   * every step after an `await` checks the call is still on; anything created after it ended is closed again
+///   * on hang-up the video views let go of their streams FIRST, then tracks stop, then the data channel and the
+///     connection close and are disposed (a renderer drawing from a track being torn down crashes in native code);
+///     the views themselves are disposed only after all of that ([dispose])
+///   * the steps of the call go to lib/app/health.dart: if the app stops mid-call, the next start reports where
+///   * while live, the line is measured every 2 s ([quality]: round trip, lost audio, relay or direct) — shown as
+///     signal bars on the call screen and sent with the call's report at the end
 class CallEngine extends ChangeNotifier {
   CallEngine.outgoing({required this.thread, required this.title, this.video = false, this.customer = 0}) : callId = null, caller = true {
     peerName = title;
@@ -72,13 +86,28 @@ class CallEngine extends ChangeNotifier {
   final remoteCamView = RTCVideoRenderer();
   final remoteScreenView = RTCVideoRenderer();
   final localView = RTCVideoRenderer();
+  bool _views = false;                   // the three video views are ready (a voice call works without them)
+  bool _viewsGone = false;               // … and disposed (only after the call let go of every stream)
+  bool _disposed = false;
+
+  /// The line right now: 0 unknown · 1 poor · 2 fair · 3 good (signal bars on the call screen).
+  int quality = 0;
+  String qualityText = '';
+  bool relayed = false;                  // through the TURN relay (works anywhere; a little slower)
+  int reconnects = 0;
 
   RTCPeerConnection? _pc;
   RTCDataChannel? _dc;
-  MediaStream? _micStream, _camStream;
+  MediaStream? _micStream, _camStream, _remoteCam, _remoteScreen;
   RTCRtpTransceiver? _tAudio, _tCam, _tScreen;
   Map<String, dynamic> _ice = {};
-  Timer? _poll, _lost, _retry, _clock, _connectWatch;
+  Timer? _poll, _lost, _retry, _clock, _connectWatch, _statsTimer, _netTimer;
+  int _streamSeq = 0;
+  // measured while live (the call's report at the end)
+  double _rttSum = 0;
+  int _rttN = 0, _lostPk = 0, _recvPk = 0, _lostAt = -1, _recvAt = -1;
+  String _netSig = '';
+  bool _netWatch = true;
   DateTime? _answeredAt;                 // offer and answer exchanged: from here the line itself must connect
   int _relayCands = 0;                  // relay (TURN) paths found in this round of gathering
   bool _ended = false;
@@ -90,16 +119,28 @@ class CallEngine extends ChangeNotifier {
   // ───────── start ─────────
   Future<void> start({required String myName, required String myInitials}) async {
     _me = {'name': myName, 'initials': myInitials};
-    await Future.wait([remoteCamView.initialize(), remoteScreenView.initialize(), localView.initialize()]);
-    WakelockPlus.enable();
+    Health.callStarted(kind: caller ? (customer > 0 ? 'call back a customer' : 'outgoing') : 'incoming', video: video);
+    unawaited(CallService.begin(callId: callId, name: peerName, video: video, incoming: !caller, onHangup: hangup));
+    try {
+      await Future.wait([remoteCamView.initialize(), remoteScreenView.initialize(), localView.initialize()]);
+      _views = true;
+    } catch (e) {
+      Health.callStep('video views unavailable ($e)');       // a voice call still works
+    }
+    if (_ended || _disposed) return;
+    WakelockPlus.enable().catchError((_) {});
     try {
       await _getMic();
+      if (_ended) return _release();
+      Health.callStep('microphone on');
       if (caller) {
         await _startCaller();
       } else {
         await _startCallee();
       }
     } catch (e) {
+      if (_ended) return _release();                         // hung up while it was starting: just tidy up
+      Health.callStep('start failed: ${e.runtimeType}');
       _fail(e is ApiError ? e.message : _mediaError(e));
     }
   }
@@ -114,12 +155,17 @@ class CallEngine extends ChangeNotifier {
   }
 
   Future<RTCPeerConnection> _makePc() async {
+    if (_ended) throw ApiError('The call has ended.');
     final pc = await createPeerConnection({
       'iceServers': _ice['iceServers'] ?? [],
       'iceTransportPolicy': _ice['iceTransportPolicy'] ?? 'all',
       'bundlePolicy': 'max-bundle',
       'sdpSemantics': 'unified-plan',
     });
+    if (_ended) {                                       // hung up meanwhile: this connection is not needed
+      unawaited(_closePc(pc, null));
+      throw ApiError('The call has ended.');
+    }
     _pc = pc;
     _dc = await pc.createDataChannel('ctl', RTCDataChannelInit()
       ..negotiated = true
@@ -142,6 +188,8 @@ class CallEngine extends ChangeNotifier {
       if (line.contains(' typ relay')) _relayCands++;
     };
     pc.onConnectionState = (s) {
+      if (_ended) return;
+      Health.callStep('line ${s.name.replaceFirst('RTCPeerConnectionState', '').toLowerCase()}');
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _connected();
       } else if (s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected && liveAt != null) {
@@ -169,6 +217,11 @@ class CallEngine extends ChangeNotifier {
     _set(CallPhase.ringing, 'Calling…');
     final d = await _act('start', customer > 0 ? {'customer': customer} : {'thread': thread, 'video': video});
     callId = '${(d['call'] as Map)['id']}';
+    CallService.know(callId!);
+    if (_ended) {                                       // cancelled while TapTap was starting it: end it there too
+      _actSure('end', {'reason': 'cancelled'}, 3, true).catchError((_) => <String, dynamic>{});
+      return _release();
+    }
     _ice = (d['ice'] as Map?)?.cast<String, dynamic>() ?? {};
     peerName = '${d['title'] ?? title}';
     final pc = await _makePc();
@@ -184,8 +237,10 @@ class CallEngine extends ChangeNotifier {
     final offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await _gathered();
+    if (_ended) return _release();
     final local = await pc.getLocalDescription();
     await _actSure('offer', {'desc': {'type': 'offer', 'sdp': local!.sdp}});
+    if (_ended) return;
     _set(CallPhase.ringing, 'Ringing $peerName…');
     _pollIn(1000);
   }
@@ -197,6 +252,7 @@ class CallEngine extends ChangeNotifier {
     peerName = '${d['from'] ?? peerName}';
     var offer = (d['offer'] as Map?)?.cast<String, dynamic>();
     offer ??= await _waitOffer();
+    if (_ended) return _release();
     final pc = await _makePc();
     await pc.setRemoteDescription(RTCSessionDescription(offer['sdp'] as String, offer['type'] as String));
     final ts = await pc.getTransceivers();
@@ -211,8 +267,10 @@ class CallEngine extends ChangeNotifier {
     final answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     await _gathered();
+    if (_ended) return _release();
     final local = await pc.getLocalDescription();
     await _actSure('answer', {'desc': {'type': 'answer', 'sdp': local!.sdp}});
+    if (_ended) return;
     _set(CallPhase.connecting, 'Connecting…');
     _watchConnect();
     _pollIn(1500);
@@ -244,7 +302,8 @@ class CallEngine extends ChangeNotifier {
   /// Wait for this side's network paths (non-trickle: they all travel in the offer / answer). With a TURN relay,
   /// wait for the relay path — the one that works through any NAT — which can take several seconds on a slow line.
   Future<void> _gathered() async {
-    final pc = _pc!;
+    final pc = _pc;
+    if (pc == null) return;
     _relayCands = 0;
     final t0 = DateTime.now();
     final turn = _hasTurn;
@@ -283,23 +342,43 @@ class CallEngine extends ChangeNotifier {
 
   // ───────── media in ─────────
   Future<void> _onTrack(RTCTrackEvent e) async {
-    if (e.track.kind == 'audio') {
-      await Helper.setSpeakerphoneOn(speakerOn);      // the voice plays natively; this picks the speaker
+    if (_ended) return;
+    final track = e.track;
+    if (track.kind == 'audio') {
+      Health.callStep('their voice arrived');
+      Helper.setSpeakerphoneOn(speakerOn).catchError((_) {});   // the voice plays natively; this picks the speaker
       return;
     }
     // which slot is it? the transceivers keep the order audio · camera · screen on both sides
     var slot = 1;
+    final pc = _pc;
+    if (pc != null) {
+      try {
+        final ts = await pc.getTransceivers();
+        final i = ts.indexWhere((t) => t.receiver.track?.id == track.id);
+        if (i >= 0) slot = i;
+      } catch (_) {}
+    }
+    if (_ended || !_views) return;
     try {
-      final ts = await _pc!.getTransceivers();
-      final i = ts.indexWhere((t) => t.receiver.track?.id == e.track.id);
-      if (i >= 0) slot = i;
-    } catch (_) {}
-    final s = await createLocalMediaStream('remote$slot');
-    await s.addTrack(e.track);
-    if (slot == 2) {
-      remoteScreenView.srcObject = s;
-    } else {
-      remoteCamView.srcObject = s;
+      final s = await createLocalMediaStream('remote$slot-${++_streamSeq}');
+      await s.addTrack(track);
+      if (_ended || _disposed) {
+        unawaited(s.dispose().catchError((_) {}));
+        return;
+      }
+      final old = slot == 2 ? _remoteScreen : _remoteCam;
+      if (slot == 2) {
+        _remoteScreen = s;
+        remoteScreenView.srcObject = s;
+      } else {
+        _remoteCam = s;
+        remoteCamView.srcObject = s;
+      }
+      if (old != null) unawaited(old.dispose().catchError((_) {}));   // the view moved to the new one first
+      Health.callStep('their ${slot == 2 ? 'screen' : 'camera'} arrived');
+    } catch (err) {
+      Health.callStep('video could not be shown (${err.runtimeType})');
     }
     notifyListeners();
   }
@@ -357,16 +436,21 @@ class CallEngine extends ChangeNotifier {
     if (cust != null) customerCard = cust;
     if (c['state'] == 'ended') return _finish('${c['reason'] ?? 'ended'}', remote: true);
     final pc = _pc;
-    if (caller && pc != null && c['answer'] is Map && await pc.getRemoteDescription() == null) {
-      final a = (c['answer'] as Map).cast<String, dynamic>();
-      _set(CallPhase.connecting, 'Connecting…');
-      try {
-        await pc.setRemoteDescription(RTCSessionDescription(a['sdp'] as String, a['type'] as String));
-        _watchConnect();
-      } catch (_) {
-        return hangup('failed');
+    try {
+      if (caller && pc != null && c['answer'] is Map && await pc.getRemoteDescription() == null && !_ended) {
+        final a = (c['answer'] as Map).cast<String, dynamic>();
+        _set(CallPhase.connecting, 'Connecting…');
+        try {
+          await pc.setRemoteDescription(RTCSessionDescription(a['sdp'] as String, a['type'] as String));
+          _watchConnect();
+        } catch (_) {
+          if (!_ended) return hangup('failed');
+        }
       }
+    } catch (_) {
+      if (_ended) return;                                 // the connection closed while this check ran
     }
+    if (_ended) return;
     if (caller && c['state'] == 'connecting' && c['answer'] == null && phase == CallPhase.ringing) status = 'Answering…';
     // reconnect (ICE restart)
     if (caller && pc != null && c['reanswer'] is Map) {
@@ -394,11 +478,14 @@ class CallEngine extends ChangeNotifier {
     if (!caller && pc != null && c['reoffer'] is Map) {
       final ro = (c['reoffer'] as Map).cast<String, dynamic>();
       final gen = (ro['gen'] as num?)?.toInt() ?? 0;
-      if (gen > _rgenSeen && await pc.getRemoteDescription() != null) {
-        _rgenSeen = gen;
-        _answerRestart(gen, (ro['desc'] as Map).cast<String, dynamic>());
-      }
+      try {
+        if (gen > _rgenSeen && !_ended && await pc.getRemoteDescription() != null) {
+          _rgenSeen = gen;
+          _answerRestart(gen, (ro['desc'] as Map).cast<String, dynamic>());
+        }
+      } catch (_) {}
     }
+    if (_ended) return;
     notifyListeners();
     _pollIn(liveAt == null || phase == CallPhase.reconnecting ? 1000 : 3000);
   }
@@ -448,13 +535,132 @@ class CallEngine extends ChangeNotifier {
     _lost = null;
     _retry?.cancel();
     _restarting = null;
-    if (phase == CallPhase.reconnecting) status = 'Reconnected';
+    if (phase == CallPhase.reconnecting) {
+      status = 'Reconnected';
+      reconnects++;
+    }
     if (liveAt == null) {
       liveAt = DateTime.now();
       _clock = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
       _sendState();
+      CallService.connected(callId: callId);
+      _statsTimer = Timer.periodic(const Duration(seconds: 2), (_) => _sampleStats());
+      _watchNetwork();
     }
     _set(CallPhase.live, 'Connected');
+  }
+
+  // ───────── how good is the line? ─────────
+  static double? _n(dynamic x) => x is num ? x.toDouble() : double.tryParse('$x');
+
+  /// Round trip, lost audio and the path in use, from the connection's own statistics.
+  Future<void> _sampleStats() async {
+    final pc = _pc;
+    if (pc == null || _ended) return;
+    try {
+      final reports = await pc.getStats();
+      if (_ended) return;
+      final byId = {for (final r in reports) r.id: r};
+      StatsReport? pair;
+      for (final r in reports) {
+        if (r.type == 'transport') {
+          final id = r.values['selectedCandidatePairId'];
+          if (id != null && byId[id] != null) pair = byId[id];
+        }
+      }
+      pair ??= reports.where((r) => r.type == 'candidate-pair' && (r.values['nominated'] == true || '${r.values['nominated']}' == 'true') &&
+          '${r.values['state']}' == 'succeeded').firstOrNull;
+      double? rtt;
+      if (pair != null) {
+        final x = _n(pair.values['currentRoundTripTime']);
+        if (x != null) rtt = x * 1000;
+        final local = byId[pair.values['localCandidateId']];
+        final remote = byId[pair.values['remoteCandidateId']];
+        relayed = '${local?.values['candidateType']}' == 'relay' || '${remote?.values['candidateType']}' == 'relay';
+      }
+      var lost = 0, recv = 0;
+      for (final r in reports) {
+        final kind = '${r.values['kind'] ?? r.values['mediaType'] ?? ''}';
+        if (r.type == 'inbound-rtp' && kind == 'audio') {
+          lost += (_n(r.values['packetsLost']) ?? 0).toInt();
+          recv += (_n(r.values['packetsReceived']) ?? 0).toInt();
+        }
+      }
+      // lost audio in the last 2 s (counters only grow; a reconnect can reset them)
+      double? lossNow;
+      if (_recvAt >= 0 && recv >= _recvAt && lost >= _lostAt) {
+        final dl = lost - _lostAt, dr = recv - _recvAt;
+        if (dl + dr > 0) lossNow = 100 * dl / (dl + dr);
+      }
+      _lostAt = lost;
+      _recvAt = recv;
+      _lostPk = lost;
+      _recvPk = recv;
+      if (rtt != null) {
+        _rttSum += rtt;
+        _rttN++;
+      }
+      final q = rtt == null && lossNow == null
+          ? 0
+          : ((rtt ?? 0) < 300 && (lossNow ?? 0) < 3)
+              ? 3
+              : ((rtt ?? 0) < 700 && (lossNow ?? 0) < 10)
+                  ? 2
+                  : 1;
+      final text = [
+        if (rtt != null) '${rtt.round()} ms',
+        if (lossNow != null && lossNow >= 1) '${lossNow.toStringAsFixed(0)}% lost',
+        if (relayed) 'relay',
+      ].join(' · ');
+      if (q != quality || text != qualityText) {
+        if (q != quality && q > 0) Health.callStep('quality ${const ['', 'poor', 'fair', 'good'][q]}', _stats());
+        quality = q;
+        qualityText = text;
+        notifyListeners();
+      }
+    } catch (_) {
+      // statistics are a nicety: never a reason to touch the call
+    }
+  }
+
+  Map<String, dynamic> _stats() => {
+        'secs': elapsed.inSeconds,
+        if (_rttN > 0) 'rtt': (_rttSum / _rttN).round(),
+        if (_lostPk + _recvPk > 0) 'loss': double.parse((100 * _lostPk / (_lostPk + _recvPk)).toStringAsFixed(2)),
+        'path': _rttN > 0 ? (relayed ? 'relay' : 'direct') : null,
+        'reconnects': reconnects,
+        'video': video || camOn || remoteCam,
+      };
+
+  // ───────── Wi-Fi ↔ mobile data ─────────
+  /// While live: the phone's own addresses, every 3 s. When they change (Wi-Fi dropped, mobile data took over),
+  /// reconnect at once — the old path would otherwise take 10–30 s to be declared dead.
+  void _watchNetwork() {
+    _netTimer?.cancel();
+    if (!_netWatch) return;
+    _netTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      if (_ended || !_netWatch) return;
+      try {
+        final list = await NetworkInterface.list(includeLoopback: false, type: InternetAddressType.any);
+        // which networks are up, and their IPv4 address (IPv6 privacy addresses change by themselves: left out)
+        final parts = <String>[
+          for (final i in list)
+            () {
+              final v4 = i.addresses.where((a) => a.type == InternetAddressType.IPv4).map((a) => a.address).toList();
+              return v4.isEmpty ? i.name : '${i.name}=${v4.join('+')}';
+            }(),
+        ]..sort();
+        final sig = parts.join(',');
+        if (_netSig.isNotEmpty && sig != _netSig && sig.isNotEmpty && !_ended) {
+          Health.callStep('network changed');
+          networkChanged();
+        }
+        _netSig = sig;
+      } catch (_) {
+        _netWatch = false;                                // this phone does not allow it: the line's own checks remain
+        _netTimer?.cancel();
+      }
+    });
   }
 
   void _dropped() {
@@ -482,9 +688,10 @@ class CallEngine extends ChangeNotifier {
     });
   }
 
-  /// Call again after a network change (Wi-Fi ↔ mobile data).
+  /// Reconnect after a network change (Wi-Fi ↔ mobile data).
   void networkChanged() {
     if (_ended || liveAt == null) return;
+    reconnects++;
     _pollIn(0);
     if (caller) {
       _restarting = null;
@@ -543,44 +750,75 @@ class CallEngine extends ChangeNotifier {
   }
 
   Future<void> toggleSpeaker() async {
+    if (_ended) return;
     speakerOn = !speakerOn;
-    await Helper.setSpeakerphoneOn(speakerOn);
+    try {
+      await Helper.setSpeakerphoneOn(speakerOn);
+    } catch (_) {}
     notifyListeners();
   }
 
   /// Show your camera (e.g. point it at the router so a colleague can see the lights).
   Future<void> toggleCamera() async {
-    if (_tCam == null) return;
-    if (camOn) {
-      await _tCam!.sender.replaceTrack(null);
-      for (final t in _camStream?.getTracks() ?? <MediaStreamTrack>[]) {
-        await t.stop();
+    if (_tCam == null || _ended || _camBusy) return;
+    _camBusy = true;                                    // one change at a time: a double tap opened the camera twice
+    try {
+      if (camOn) {
+        final cam = _camStream;
+        _camStream = null;
+        camOn = false;
+        if (_views) localView.srcObject = null;          // the view lets go first
+        try {
+          await _tCam!.sender.replaceTrack(null);
+        } catch (_) {}
+        for (final t in cam?.getTracks() ?? <MediaStreamTrack>[]) {
+          try {
+            await t.stop();
+          } catch (_) {}
+        }
+        try {
+          await cam?.dispose();
+        } catch (_) {}
+        Health.callStep('camera off');
+      } else {
+        try {
+          final cam = await navigator.mediaDevices.getUserMedia({
+            'audio': false,
+            'video': {'facingMode': frontCam ? 'user' : 'environment', 'width': 640, 'height': 480, 'frameRate': 24},
+          });
+          if (_ended) {
+            for (final t in cam.getTracks()) {
+              await t.stop();
+            }
+            await cam.dispose();
+            return;
+          }
+          _camStream = cam;
+          await _tCam!.sender.replaceTrack(cam.getVideoTracks().first);
+          if (_views) localView.srcObject = cam;
+          camOn = true;
+          Health.callStep('camera on');
+          if (!speakerOn) await toggleSpeaker();          // a video call is held away from the ear
+        } catch (e) {
+          error = _mediaError(e);
+        }
       }
-      _camStream = null;
-      localView.srcObject = null;
-      camOn = false;
-    } else {
-      try {
-        _camStream = await navigator.mediaDevices.getUserMedia({
-          'audio': false,
-          'video': {'facingMode': frontCam ? 'user' : 'environment', 'width': 640, 'height': 480, 'frameRate': 24},
-        });
-        await _tCam!.sender.replaceTrack(_camStream!.getVideoTracks().first);
-        localView.srcObject = _camStream;
-        camOn = true;
-        if (!speakerOn) await toggleSpeaker();          // a video call is held away from the ear
-      } catch (e) {
-        error = _mediaError(e);
-      }
+      _sendState();
+      notifyListeners();
+    } finally {
+      _camBusy = false;
     }
-    _sendState();
-    notifyListeners();
   }
 
+  bool _camBusy = false;
+
   Future<void> flipCamera() async {
+    if (_ended) return;
     frontCam = !frontCam;
     final t = _camStream?.getVideoTracks().firstOrNull;
-    if (t != null) await Helper.switchCamera(t);
+    try {
+      if (t != null) await Helper.switchCamera(t);
+    } catch (_) {}
     _sendState();
     notifyListeners();
   }
@@ -592,6 +830,7 @@ class CallEngine extends ChangeNotifier {
     if (_ended) return;
     _ended = true;
     reason = why;
+    Health.callStep('end: $why${remote ? ' (other side)' : ''}');
     Sounds.ringback(false);
     if (!remote) {
       _send({'t': 'bye'});
@@ -600,25 +839,63 @@ class CallEngine extends ChangeNotifier {
         _actSure('end', {'reason': why}, 4, true).catchError((_) => <String, dynamic>{});
       }
     }
-    _poll?.cancel();
-    _connectWatch?.cancel();
-    _lost?.cancel();
-    _retry?.cancel();
-    _clock?.cancel();
-    try {
-      for (final s in [_micStream, _camStream]) {
-        for (final t in s?.getTracks() ?? <MediaStreamTrack>[]) {
-          await t.stop();
-        }
-        await s?.dispose();
-      }
-      await _dc?.close();
-      await _pc?.close();
-    } catch (_) {}
-    _pc = null;
-    WakelockPlus.disable();
-    Helper.setSpeakerphoneOn(false).catchError((_) {});
+    for (final t in [_poll, _connectWatch, _lost, _retry, _clock, _statsTimer, _netTimer]) {
+      t?.cancel();
+    }
+    final summary = <String, dynamic>{..._stats(), 'end': why, 'remote': remote, 'caller': caller};
+    await _release();
+    WakelockPlus.disable().catchError((_) {});
+    unawaited(CallService.end());
+    Health.callEnded(summary);
     _set(CallPhase.ended, _endText(why));
+  }
+
+  /// Let go of everything the call holds — safe to run again (whatever was made after the first run is closed too).
+  /// Order matters: the video views drop their streams, the tracks stop, then the connection closes and is disposed.
+  Future<void> _release() async {
+    if (_views && !_viewsGone) {
+      for (final v in [remoteCamView, remoteScreenView, localView]) {
+        try {
+          v.srcObject = null;
+        } catch (_) {}
+      }
+    }
+    final mine = [_micStream, _camStream];
+    final theirs = [_remoteCam, _remoteScreen];
+    _micStream = _camStream = _remoteCam = _remoteScreen = null;
+    for (final s in mine) {
+      if (s == null) continue;
+      for (final t in s.getTracks()) {
+        try {
+          await t.stop();
+        } catch (_) {}
+      }
+      try {
+        await s.dispose();
+      } catch (_) {}
+    }
+    for (final s in theirs) {
+      try {
+        await s?.dispose();                            // only our wrapper: the tracks belong to the connection
+      } catch (_) {}
+    }
+    final pc = _pc, dc = _dc;
+    _pc = null;
+    _dc = null;
+    _tAudio = _tCam = _tScreen = null;
+    await _closePc(pc, dc);
+  }
+
+  static Future<void> _closePc(RTCPeerConnection? pc, RTCDataChannel? dc) async {
+    try {
+      await dc?.close();
+    } catch (_) {}
+    try {
+      await pc?.close();
+    } catch (_) {}
+    try {
+      await pc?.dispose();                             // close alone kept the native connection (and its threads)
+    } catch (_) {}
   }
 
   String _endText(String why) {
@@ -657,6 +934,7 @@ class CallEngine extends ChangeNotifier {
   }
 
   void _set(CallPhase p, String s) {
+    if (p != phase) Health.callStep('phase ${p.name}');
     phase = p;
     status = s;
     if (caller) Sounds.ringback(p == CallPhase.ringing && callId != null);   // "tuu… tuu…" while it rings there
@@ -666,11 +944,30 @@ class CallEngine extends ChangeNotifier {
   bool get ended => _ended;
 
   @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  /// The call screen closed. The call ends (if it has not), everything is let go — and only THEN the video views
+  /// are disposed: disposing a view while its track still delivers frames crashes in native code.
+  @override
   void dispose() {
-    _finish(reason.isEmpty ? 'ended' : reason);
-    remoteCamView.dispose();
-    remoteScreenView.dispose();
-    localView.dispose();
+    if (_disposed) return;
+    _disposed = true;
+    final views = _views;
+    unawaited(() async {
+      try {
+        await _finish(reason.isEmpty ? 'ended' : reason);
+        await _release();
+      } catch (_) {}
+      if (!views) return;
+      _viewsGone = true;
+      for (final v in [remoteCamView, remoteScreenView, localView]) {
+        try {
+          await v.dispose();
+        } catch (_) {}
+      }
+    }());
     super.dispose();
   }
 }
