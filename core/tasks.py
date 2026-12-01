@@ -299,6 +299,13 @@ def refresh_portals_task():
 
 
 @shared_task(ignore_result=True, queue=VOUCHER_QUEUE)
+def instant_router_task(voucher_id):
+    """The router steps a staff save queued for one voucher (core/instant.py), oldest first."""
+    from .instant import run_queue
+    return run_queue(voucher_id)
+
+
+@shared_task(ignore_result=True, queue=VOUCHER_QUEUE)
 def push_members_task(voucher_ids):
     """Send these members to their routers with the member-exact sender (write, read back, retry)."""
     from .member_sync import push_members

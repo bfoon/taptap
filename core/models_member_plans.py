@@ -327,3 +327,28 @@ class MemberReminderLog(models.Model):
 
     def __str__(self):
         return f'{self.member.code}: {self.days_before}d before {self.expiry_at}'
+
+
+class MemberConversion(models.Model):
+    """A member changed into a normal voucher (core/member_convert.py). The member is suspended — its plan link,
+    reminders, member portal and pause schedules stop — and its login carries on as a voucher whose password is
+    the username. ``snapshot`` keeps what the member had, so "Restore as member" puts it back exactly."""
+    business = models.ForeignKey('core.Business', on_delete=models.CASCADE, related_name='member_conversions')
+    voucher = models.ForeignKey('core.Voucher', on_delete=models.CASCADE, related_name='member_conversions')
+    username = models.CharField(max_length=64)
+    plan = models.ForeignKey(MemberPlan, null=True, blank=True, on_delete=models.SET_NULL, related_name='conversions')
+    plan_name = models.CharField(max_length=80, blank=True)
+    snapshot = models.JSONField(default=dict, blank=True)
+    reason = models.CharField(max_length=255, blank=True)
+    converted_at = models.DateTimeField(auto_now_add=True)
+    converted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    restored_at = models.DateTimeField(null=True, blank=True)
+    restored_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        app_label = 'core'
+        ordering = ['-converted_at']
+        indexes = [models.Index(fields=['business', 'restored_at'], name='memconv_biz_restored_idx')]
+
+    def __str__(self):
+        return f'{self.username} → voucher ({self.converted_at:%Y-%m-%d})'

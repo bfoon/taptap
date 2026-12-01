@@ -114,6 +114,11 @@ def _router_apply(voucher, action, hours=None, user=None, minutes=None, total=Fa
     via = channel(router)
     if not router:
         return via, 'No router assigned — changed in TapTap only', True
+    from . import instant
+    if via != 'TapTap Link' and instant.deferring():      # a staff save: the page answers now, the worker sends it
+        instant.later(voucher, 'apply', action, action=action, hours=hours, minutes=minutes, total=total,
+                      user=getattr(user, 'pk', None))
+        return via, instant.SENDING, True
     if via == 'TapTap Link':
         from .linkops import send
         try:

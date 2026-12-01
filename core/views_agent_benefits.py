@@ -11,7 +11,7 @@ from . import agent_benefits as ab
 from .members import plan_for_member
 from .models_agent_benefits import AgentBenefit
 from .utils import log
-from .views_agents import MANUAL_METHODS, push_one, wa_number
+from .views_agents import MANUAL_METHODS, wa_number
 
 MANAGE = {'agents.manage', 'finance.manage', 'finance.agents'}
 REFUND_DAYS = (7, 14, 30, 60, 90)
@@ -91,9 +91,8 @@ def agent_benefits(request, pk):
                 router = business.routers.filter(pk=f.get('router') or 0).first()
                 if f.get('make_default') in ('1', 'on') and plan is not None:
                     ab.set_default_plan(business, plan)
+                # saved → on its way to the router by itself (core/member_sync.py); the page does not wait for it
                 member, created, password = ab.enable_free_internet(agent, plan=plan, router=router, user=request.user)
-                if member.router_id:
-                    push_one(member, plan_for_member(member))
                 if created:
                     request.session[f'agent_pw_{agent.pk}'] = password      # shown once on the card, then forgotten
                     messages.success(request, f'Free internet is on: {agent.name} logs in as {member.code}.')

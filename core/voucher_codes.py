@@ -85,6 +85,10 @@ def _rename_on_router(voucher, old, new, user=None):
             return via, 'Queued — the router renames it at its next check-in', True
         except ValueError as exc:
             return via, f'Not sent yet: {exc}. TapTap renames it at the next sync.', False
+    from . import instant
+    if instant.deferring():                   # a staff save: the page answers now, the worker sends it
+        instant.later(voucher, 'rename', old, new, user=getattr(user, 'pk', None))
+        return via, instant.SENDING, True
     from .mikrotik import MikroTikService
     try:
         svc = MikroTikService(router).connect()

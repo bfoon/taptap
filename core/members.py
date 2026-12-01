@@ -35,10 +35,6 @@ USERNAME_RE = re.compile(r'^[a-z0-9][a-z0-9._@-]{2,31}$')
 RATE_RE = re.compile(r'^\d+[kKmM]?(/\d+[kKmM]?)?$')
 PASSWORD_MIN, PASSWORD_MAX = 4, 64
 
-# Kept only so older imports do not crash. It is no longer a selectable/built-in
-# plan and create_member() will never manufacture it.
-FREE_PLAN_NAME = 'Member — free, unlimited'
-
 
 class MemberError(ValueError):
     """A problem the person can fix; the message is shown as is."""
@@ -320,8 +316,7 @@ def save_member_plan(business, data, *, plan=None, user=None):
         Voucher.objects.filter(pk=member.pk).update(**updates)
         refreshed += 1
 
-    if refreshed:
-        _push_after_commit([a.member_id for a in assignments], plan)
+    # Each member's new plan facts reach the router as they are saved (core/member_sync.py watches the update).
     return plan, refreshed
 
 
@@ -339,7 +334,7 @@ def assign_member_plan(voucher, plan, *, user=None):
     """Assign/change an existing member to one active MemberPlan.
 
     A member whose time has started keeps their clock: the days already used count in the new plan
-    (core/member_time.py). The caller sends the member to the router afterwards (push_one).
+    (core/member_time.py). The change reaches the router by itself when it commits (core/member_sync.py).
     """
     if not voucher.is_member:
         raise MemberError('Only members can be assigned to a Member Plan.')
@@ -380,19 +375,7 @@ def assign_member_plan(voucher, plan, *, user=None):
 
     from .voucher_history import record
     record(voucher, 'note', user=user, reason=f'Member Plan: {plan.name}', text=describe_change(voucher, clock))
-    return voucher                      # the page sends the member to the router right after (views_members)
-
-
-def _push_after_commit(ids, plan):
-    """Send members to their routers once the change is saved, so the router has the plan's time and speed."""
-    def go():
-        from .views_agents import push_one
-        for v in Voucher.objects.filter(pk__in=ids).exclude(router__isnull=True).select_related('router'):
-            try:
-                push_one(v, plan)
-            except Exception:            # router offline: it stays Pending and the next sync sends it
-                pass
-    transaction.on_commit(go)
+    return voucher                      # sent to the router as it is saved (core/member_sync.py)
 
 
 @transaction.atomic
@@ -545,6 +528,11 @@ def _push_password(voucher, user=None):
             'Queued — the router applies it at its next check-in',
             True,
         )
+
+    from . import instant
+    if instant.deferring():                   # a staff save: the page answers now, the worker sends it
+        instant.later(voucher, 'password', user=getattr(user, 'pk', None))
+        return via, instant.SENDING, True
 
     from .mikrotik import MikroTikService
 

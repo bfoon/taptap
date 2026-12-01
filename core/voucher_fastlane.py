@@ -96,7 +96,10 @@ def user_row(voucher, plan=None):
     prof, shared, rate = voucher_profile(voucher, plan)
     row = {'n': voucher.code, 'prof': prof, 'lim': router_limit(voucher, plan), 'dis': not can_be_online(voucher),
            'c': f'TapTap member {voucher.code}' if voucher.is_member else f'TapTap voucher {voucher.code}'}
-    if voucher.is_member:
+    if voucher.is_member or voucher.source == 'taptap':
+        # TapTap's own vouchers log in with password = code, members with theirs. Sent on update too, so a member
+        # changed into a voucher (core/member_convert.py) — or back — gets the right password on the router.
+        # Vouchers made on the router keep whatever password the router gave them.
         row['pw'] = voucher.login_password
     try:   # used vouchers: the router adds the time left to its OWN counter (core/agent.rel_limit)
         from .router_time import add_seconds
@@ -423,6 +426,14 @@ def schedule(voucher_id):
 def _flush():
     ids = getattr(_local, 'pending', None) or set()
     _local.pending = set()
+    try:     # a staff save that queued router steps for a voucher: its send waits behind them (core/instant.py)
+        from . import instant
+        held = ids & instant.queued_here()
+        for pk in held:
+            instant.sync_later(pk)
+        ids = ids - held
+    except Exception:
+        logger.exception('fast lane: ordering behind queued router steps')
     if ids:
         try:
             sync_now(ids)
@@ -499,8 +510,13 @@ def heal(voucher, user=None, reason='', released_macs=()):
     via = channel(voucher.router)
     if not voucher.router:
         return via, 'No router assigned — changed in TapTap only', True, notes
+    from . import instant
     try:
-        result = _heal_link(voucher, online, user) if via == 'TapTap Link' else _heal_api(voucher, online, macs)
+        if via != 'TapTap Link' and instant.deferring():   # a staff save: the page answers now, the worker sends it
+            instant.later(voucher, 'heal', online, sorted(macs))
+            result = instant.SENDING
+        else:
+            result = _heal_link(voucher, online, user) if via == 'TapTap Link' else _heal_api(voucher, online, macs)
         ok = True
     except Exception as exc:
         result, ok = f'Router update failed: {exc}', False

@@ -18,6 +18,8 @@ from . import views_mobile_vouchers as vmobv
 from . import views_mobile_routers as vmobr
 from . import views_mobile_cash as vmobcash
 from . import views_mobile_reports as vmobrep
+from . import views_instant as vinstant
+from . import views_member_convert as vmconv
 from . import views_router_schedules as vrsched
 from . import views_sharing as vshare
 from . import views_tracking as vtrack
@@ -195,6 +197,8 @@ urlpatterns = [
     path('support/guides/<slug:slug>/',vhelp.support_guide,name='support_guide'),
     # Members (username + password logins), agent cash-flow statements, batch receipts
     path('members/',vmem.members,name='members'), path('members/<int:pk>/',vmd.member_detail,name='member_detail'), path('presence/ping/',ppres.ping,name='page_presence_ping'), path('presence/leave/',ppres.leave,name='page_presence_leave'), path('members/<int:pk>/support/',vmd.member_support,name='member_support'), path('members/<int:pk>/password/',vmem.member_password,name='member_password'),
+    path('vouchers/<int:pk>/live/',vinstant.voucher_live,name='voucher_live'),   # the live router badge (core/instant.py)
+    path('members/<int:pk>/to-voucher/',vmconv.member_to_voucher,name='member_to_voucher'), path('members/converted/<int:pk>/restore/',vmconv.member_restore,name='member_restore'),
     path('members/<int:pk>/renew/',vmem.member_renew,name='member_renew'), path('members/<int:pk>/push/',vmem.member_push,name='member_push'), path('members/fix-routers/',vmem.member_fix_all,name='member_fix_all'),
     path('finance/agents/<int:pk>/statement/',va.agent_statement,name='agent_statement'),
     path('batches/<int:pk>/receipt/',va.batch_receipt,name='batch_receipt'),

@@ -1,0 +1,11 @@
+/* The live router badge (static/js/router-live.js). States carry an icon and words, never colour alone. */
+.tt-rlive{display:inline-flex;align-items:center;gap:.4rem;border-radius:999px;padding:.28rem .7rem;font-size:.78rem;font-weight:700;
+  background:#eef2f6;color:#4e6479;max-width:100%;transition:background .3s,color .3s,box-shadow .3s}
+.tt-rlive span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tt-rlive.good{background:#e5f7ea;color:#0b7a20}.tt-rlive.wait{background:#eaf2fe;color:#1558b8}
+.tt-rlive.warn{background:#fff3d6;color:#8a5a00}.tt-rlive.mute{background:#eef1f5;color:#5d6e82}
+.tt-rlive .spin{animation:ttRliveSpin 1s linear infinite}.tt-rlive.flash{box-shadow:0 0 0 4px #0aac2333}
+@keyframes ttRliveSpin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tt-rlive .spin{animation:none}}
+[data-theme=dark] .tt-rlive{background:#1d2a3d;color:#b9c7d8}[data-theme=dark] .tt-rlive.good{background:#12351f;color:#7fe0a0}
+[data-theme=dark] .tt-rlive.wait{background:#14304f;color:#8cc2ff}[data-theme=dark] .tt-rlive.warn{background:#3a2e10;color:#f5cf75}

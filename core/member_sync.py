@@ -204,10 +204,9 @@ def install():
         _ORIGINAL_UPDATE = QuerySet.update
         _update._taptap_member_sync = True
         QuerySet.update = _update
-    from . import views_agents, views_members
+    from . import views_agents
     if not getattr(views_agents.push_one, '_taptap_member_dedupe', False):
         views_agents.push_one = _wrap_push_one(views_agents.push_one)   # wraps the member-exact sender
-        views_members.push_one = views_agents.push_one
     if not getattr(voucher_fastlane._send_api, '_taptap_member_sync', False):
         voucher_fastlane._send_api = _wrap_send_api(voucher_fastlane._send_api)
     logger.info('Member sync enabled: members reach their router as soon as they are created or changed.')

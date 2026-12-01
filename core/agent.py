@@ -854,8 +854,8 @@ def _catalogue_body(cmd):
             # stops the WHOLE batch script (every command sent with it), not just this line.
         for u in p.get('users', []):
             extra = (f' limit-uptime={rs(u["lim"])}' if u.get('lim') else '') + f' disabled={"yes" if u.get("dis") else "no"}'
-            # Members carry their own password ("pw"); it is set on add AND on update, so a changed
-            # password reaches the router. Vouchers keep password = code and never touch it on update.
+            # The password ("pw": a member's own, a TapTap voucher's code) is set on add AND on update, so a changed
+            # password — or a member changed into a voucher — reaches the router. Rows without it keep theirs.
             pw_set = f' password={rs(u["pw"])}' if u.get('pw') else ''
             # Each user on its own: one bad voucher (e.g. a profile the router does not have) must not stop the
             # rest of the batch. An existing user is updated in place ("set"), so its used time is kept.

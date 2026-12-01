@@ -102,6 +102,7 @@ URL_PERMS = {
     # Members: seeing them = vouchers.view, creating = vouchers.create (checked in the view for POST),
     # password changes = voucher support, renewals take a payment = vouchers.create
     'members': ('vouchers.view', 'vouchers.create'), 'member_detail': ('vouchers.view', 'vouchers.create', 'vouchers.support'), 'member_support': 'vouchers.support', 'member_password': 'vouchers.support', 'member_renew': 'vouchers.create', 'member_fix_all': ('vouchers.create', 'vouchers.support'), 'member_push': ('vouchers.create', 'vouchers.support'),
+    'voucher_live': ('vouchers.view', 'vouchers.create', 'vouchers.support'), 'member_to_voucher': 'vouchers.create', 'member_restore': 'vouchers.create',
     'finance_collection_add': 'finance.collect',
     'finance_sale_add': 'finance.manage', 'finance_sale_delete': 'finance.manage', 'finance_expense_add': 'finance.manage',
     'finance_expense_delete': 'finance.manage', 'finance_expense_repeat': 'finance.manage', 'finance_agent_save': 'finance.manage',

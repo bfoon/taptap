@@ -26,6 +26,15 @@
 .md-card h3{font-size:1rem;font-weight:800;margin:0 0 .2rem;display:flex;align-items:center;gap:.45rem}.md-card h3 i{color:#1769e0}
 .md-card>p.lead{font-size:.82rem;color:#64748b;margin:0 0 .8rem}
 .md-card.wide{grid-column:1/-1}
+.md-convert{border-color:#f3c2c2}.md-convert h3 i{color:#b42323}
+.md-cv{display:flex;align-items:stretch;gap:.6rem;flex-wrap:wrap;margin-bottom:.7rem}
+.md-cv-side{flex:1 1 200px;background:#f6f9fc;border-radius:14px;padding:.6rem .8rem;display:flex;flex-direction:column;gap:.15rem}
+.md-cv-side.to{background:#e6f6ee}.md-cv-side small{font-size:.7rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#64748b}
+.md-cv-side b code{font-size:1.15rem;background:none;padding:0;color:#102033}.md-cv-side span{font-size:.8rem;color:#51667b}
+.md-cv-arrow{display:grid;place-items:center;color:#94a3b8;font-size:1.3rem}
+@media (max-width:560px){.md-cv{flex-direction:column;gap:.3rem}.md-cv-side{flex:none}.md-cv-arrow{transform:rotate(90deg);font-size:1.1rem}.md-cv-list code{white-space:nowrap}}
+.md-cv-list{list-style:none;padding:0;margin:0 0 .9rem;font-size:.84rem}.md-cv-list li{display:flex;gap:.45rem;padding:.2rem 0}
+.md-cv-list li i{color:#16a34a}.md-cv-list li.warn i{color:#d97706}.md-cv-list li:nth-child(3) i{color:#1a5fb4}
 .md-card label{font-size:.78rem;font-weight:700}
 .md-paused{background:linear-gradient(135deg,#e0efff,#f2f8ff);border:1px solid #b9d6fb;border-radius:14px;padding:.8rem .9rem;margin-bottom:.8rem}
 .md-paused b{color:#1a5fb4}
@@ -101,7 +110,8 @@ html[data-theme="dark"] .md-paused{background:#13233a;border-color:#244a7a}html[
         <h2 class="md-name">{{ name }}</h2>
         <div class="md-sub"><code>{{ v.code }}</code><span class="md-pill {{ state_key }}">{% if state_key == 'frozen' %}<i class="bi bi-pause-circle"></i> Paused{% else %}{{ state_label }}{% endif %}</span>
           {% if arrears %}<span class="md-pill disabled"><i class="bi bi-exclamation-circle"></i> Owes {{ arrears|money:cur }}</span>{% endif %}{% if plan %}<span><i class="bi bi-card-checklist"></i> {{ plan.name }}</span>{% else %}<span class="text-warning"><i class="bi bi-exclamation-triangle"></i> No Member Plan</span>{% endif %}
-          <span><i class="bi bi-router"></i> {{ v.router.name|default:"No router" }} · {{ channel }}</span></div>
+          <span><i class="bi bi-router"></i> {{ v.router.name|default:"No router" }} · {{ channel }}</span>
+          {% if v.router and not v.deleted_at %}<span data-router-live="{% url 'voucher_live' v.id %}" class="tt-rlive mute"><i class="bi bi-router"></i><span>{{ v.router.name }}</span></span>{% endif %}</div>
       </div>
     </div>
     {% if can_support %}<div class="md-acts">
@@ -131,7 +141,7 @@ html[data-theme="dark"] .md-paused{background:#13233a;border-color:#244a7a}html[
 
 <nav class="md-nav" aria-label="Sections"><a href="#pause"><i class="bi bi-pause-circle"></i> Pause</a><a href="#access"><i class="bi bi-key"></i> Password &amp; access</a><a href="#devices"><i class="bi bi-phone"></i> Devices</a>
   <a href="#details"><i class="bi bi-person-lines-fill"></i> Details</a><a href="#billing"><i class="bi bi-receipt"></i> Billing</a><a href="#security"><i class="bi bi-shield-lock"></i> Security</a>
-  <a href="#notes"><i class="bi bi-sticky"></i> Notes</a><a href="#history"><i class="bi bi-clock-history"></i> History</a></nav>
+  <a href="#notes"><i class="bi bi-sticky"></i> Notes</a><a href="#history"><i class="bi bi-clock-history"></i> History</a>{% if convert and can_create %}<a href="#to-voucher"><i class="bi bi-ticket-perforated"></i> Change to voucher</a>{% endif %}</nav>
 
 <div class="md-grid">
 <!-- ── Pause ── -->
@@ -353,8 +363,41 @@ html[data-theme="dark"] .md-paused{background:#13233a;border-color:#244a7a}html[
   <ul class="md-tl">{% for e in timeline %}<li><span class="ic {{ e.tone }}"><i class="bi {{ e.icon }}"></i></span><div><b>{{ e.title }}</b>{% if e.reason %} — {{ e.reason }}{% endif %}{% if e.text %}<div>{{ e.text }}</div>{% endif %}
     <small>{{ e.at|date:'d M Y H:i' }}{% if e.who %} · {{ e.who }}{% endif %}{% if e.via %} · {{ e.via }}{% endif %}{% if e.result %} · {{ e.result }}{% endif %}</small></div></li>{% empty %}<li><span></span><small>Nothing yet.</small></li>{% endfor %}</ul>
 </section>
+<!-- ── Change to a normal voucher (core/member_convert.py) ── -->
+{% if convert and can_create %}<section class="md-card wide md-convert" id="to-voucher">
+  <h3><i class="bi bi-ticket-perforated"></i> Change to a normal voucher</h3>
+  <p class="lead">The member is suspended and its login carries on as a normal voucher — same plan time, devices and speed.
+    The password becomes the username, like every voucher code. <b>Restore as member</b> on the voucher page undoes it.</p>
+  {% if convert.can %}
+  <div class="md-cv">
+    <div class="md-cv-side"><small>Now · member</small><b><code>{{ v.code }}</code></b><span>own password · {{ convert.plan }}</span></div>
+    <div class="md-cv-arrow" aria-hidden="true"><i class="bi bi-arrow-right"></i></div>
+    <div class="md-cv-side to"><small>After · voucher</small><b><code>{{ v.code }}</code></b><span>password <code>{{ v.code }}</code> · same plan</span></div>
+  </div>
+  <ul class="md-cv-list">
+    <li><i class="bi bi-check2-circle"></i> <span>Time: {{ convert.time }} · {{ convert.devices }} device{{ convert.devices|pluralize }} · {{ convert.speed }}</span></li>
+    <li><i class="bi bi-check2-circle"></i> <span>Sales, history and devices stay on it{% if convert.router %} · on {{ convert.router }} as profile <code>{{ convert.profile }}</code>{% endif %}</span></li>
+    <li><i class="bi bi-pause-circle"></i> <span>Suspended and kept: Member Plan, expiry reminders, member-portal sign-ins, planned pauses</span></li>
+    {% for w in convert.warnings %}<li class="warn"><i class="bi bi-exclamation-triangle"></i> <span>{{ w }}</span></li>{% endfor %}
+  </ul>
+  <button class="btn btn-outline-danger" type="button" data-bs-toggle="modal" data-bs-target="#toVoucherModal"><i class="bi bi-ticket-perforated"></i> Change {{ v.code }} to a voucher…</button>
+  {% else %}<p class="small text-secondary mb-0">{{ convert.why_not }}</p>{% endif %}
+</section>{% endif %}
 </div>
 {% endwith %}
+{% if convert and convert.can and can_create %}<div class="modal fade" id="toVoucherModal" tabindex="-1" aria-labelledby="tvTitle" aria-hidden="true"><div class="modal-dialog"><form class="modal-content" method="post" action="{% url 'member_to_voucher' v.id %}">{% csrf_token %}
+  <div class="modal-header"><h5 class="modal-title fw-bold" id="tvTitle">Change {{ v.code }} to a normal voucher?</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+  <div class="modal-body">
+    <p class="small">The member is suspended. From now on <b>{{ v.code }}</b> logs in as a voucher with the password <b>{{ v.code }}</b> — tell the customer. Their time, devices and speed do not change.</p>
+    <label class="form-label small fw-bold" for="tvReason">Reason (kept in the history)</label>
+    <input class="form-control mb-3" id="tvReason" name="reason" maxlength="255" placeholder="e.g. Customer stopped the monthly plan">
+    {% if convert.case_hint %}<div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="case_sensitive" id="tvCase" checked><label class="form-check-label small" for="tvCase">Make codes case-sensitive on my login pages (so <b>{{ v.code }}</b> also works when TapTap cannot be reached)</label></div>{% endif %}
+    <label class="form-label small fw-bold" for="tvConfirm">Type <code>{{ v.code }}</code> to confirm</label>
+    <input class="form-control" id="tvConfirm" name="confirm" autocomplete="off" required data-must="{{ v.code|lower }}">
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Keep as member</button><button class="btn btn-danger" id="tvGo" disabled>Change to voucher</button></div>
+</form></div></div>
+<script>(function(){var i=document.getElementById('tvConfirm'),b=document.getElementById('tvGo');if(!i||!b)return;i.addEventListener('input',function(){b.disabled=i.value.trim().toLowerCase()!==i.dataset.must;});})();</script>{% endif %}
 {% endblock %}
 {% block scripts %}{% if v.router and can_support %}<script src="{% static 'js/lanes.js' %}?v=1"></script>{% endif %}<script>
 (function(){

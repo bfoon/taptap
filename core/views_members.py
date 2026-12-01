@@ -15,7 +15,7 @@ from . import voucher_history as vh
 from .durations import split
 from .models_member_plans import MemberRenewal
 from .utils import log
-from .views_agents import MANUAL_METHODS, push_one
+from .views_agents import MANUAL_METHODS
 
 
 def _b(request):
@@ -300,10 +300,6 @@ def members(request):
                 messages.error(request, str(exc))
                 return _back(request)
 
-            result = None
-            if member.router:
-                result = push_one(member, plan)
-
             text = (
                 f'{member.code} is now on Member Plan “{plan.name}”. '
                 f'Devices: {plan.max_devices}; '
@@ -312,12 +308,8 @@ def members(request):
             )
             from .member_time import describe_change
             text += ' Time: ' + describe_change(member, {'duration_minutes': member.duration_minutes, 'expires_at': member.expires_at}) + '.'
-            if member.router:
-                text += (
-                    ' Router updated.'
-                    if result is True
-                    else f' Router update is pending ({result}).'
-                )
+            if member.router:     # the change is sent as it is saved (core/member_sync.py): no waiting here
+                text += f' On its way to {member.router.name}.'
             messages.success(request, text)
             log(
                 business,
@@ -454,20 +446,13 @@ def members(request):
         )
 
         if router:
-            pushed = push_one(v, plan)
-            if pushed is True:
-                messages.success(
-                    request,
-                    f'Member {v.code} is live on {router.name} on '
-                    f'“{plan.name}” — they can log in now.',
-                )
-            else:
-                messages.warning(
-                    request,
-                    f'Member {v.code} saved on “{plan.name}”, but '
-                    f'{router.name} could not be updated right now '
-                    f'({pushed}). TapTap sends it at the next router sync.',
-                )
+            # Sent the moment it is saved (core/voucher_fastlane.py + core/member_sync.py); a login before it
+            # arrives is made ready first (core/voucher_ready.py). The page shows when the router has it.
+            messages.success(
+                request,
+                f'Member {v.code} is ready on “{plan.name}” — they can log in now. '
+                f'It is on its way to {router.name}.',
+            )
         else:
             messages.success(
                 request,
@@ -614,6 +599,9 @@ def _ctx(
             else None
         ),
         'default_router': business.routers.first(),
+        # members changed into normal vouchers that can still be restored (core/member_convert.py)
+        'conversions': list(business.member_conversions.filter(restored_at__isnull=True)
+                            .select_related('voucher').order_by('-converted_at')[:20]),
     }
 
 
@@ -772,23 +760,14 @@ def member_push(request, pk):
             'Assign a plan first; the current legacy settings were sent as-is.',
         )
 
-    res = push_one(v, plan)
-    if res is True:
-        messages.success(
-            request,
-            f'{v.code} sent to {v.router.name} again'
-            + (
-                f' using {plan.name}.'
-                if plan
-                else '.'
-            ),
-        )
-    else:
-        messages.warning(
-            request,
-            f'{v.router.name} could not be updated right now '
-            f'({res}). TapTap retries at the next sync.',
-        )
+    from . import instant          # the page answers now; the voucher worker sends it and the page shows the result
+    instant.later(v, 'push')
+    messages.success(
+        request,
+        f'{v.code} is being sent to {v.router.name} again'
+        + (f' using {plan.name}' if plan else '')
+        + ' — the badge on the member shows when the router has it.',
+    )
 
     log(
         business,
@@ -933,18 +912,16 @@ def member_fix_all(request):
                    .select_related('router'))
     views = router_view(business, members)
     todo = [v for v in members if (views.get(v.pk) or {}).get('mismatch')]
-    ok, later = 0, 0
+    # Each one goes to the voucher worker (one router step after another per member): the page answers at once.
+    from . import instant
     for v in todo:
-        res = push_one(v, mem.plan_for_member(v))
-        if res is True:
-            ok += 1
-        else:
-            later += 1
+        instant.later(v, 'push')
     if not todo:
         messages.info(request, 'Every member’s router already matches their plan.')
     else:
-        messages.success(request, f'{ok} member{"s" if ok != 1 else ""} corrected on the router'
-                         + (f'; {later} will be sent at the next sync (router not reachable now).' if later else '.'))
-        log(business, 'Member Updated', f'Router time/profile corrected for {ok} member(s)')
+        n = len(todo)
+        messages.success(request, f'{n} member{"s" if n != 1 else ""} being corrected on the router — '
+                                  'each row turns green as its router confirms.')
+        log(business, 'Member Updated', f'Router time/profile correction started for {n} member(s)')
     return _back(request)
 

@@ -244,7 +244,18 @@ def portal_check(request, slug):
         import hmac
         v = page.business.vouchers.filter(code__iexact=code, login_type='member').first()
         given = str(data.get('password') or '')
-        if not v or not hmac.compare_digest(given.encode(), v.login_password.encode()):
+        if not v:
+            # A member changed into a normal voucher (core/member_convert.py) still finds the Member tab: its username
+            # with the username as password signs in — exactly what the router now expects.
+            alt = page.business.vouchers.filter(code__iexact=code, login_type='voucher', member_conversions__restored_at__isnull=True).first()
+            if alt and given and hmac.compare_digest(given.encode(), alt.login_password.encode()):
+                v = alt
+            elif alt:
+                return JsonResponse({'success': False, 'message': f'This account is now a voucher: type {alt.code} as the password too, '
+                                                                  'or use the Voucher tab.'}, status=404)
+        elif not hmac.compare_digest(given.encode(), v.login_password.encode()):
+            v = None
+        if not v:
             return JsonResponse({'success': False, 'message': 'Username or password is wrong. Check them and try again.'}, status=404)
     else:
         v = page.business.vouchers.filter(code__iexact=code).first()

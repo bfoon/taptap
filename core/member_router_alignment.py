@@ -522,11 +522,9 @@ def install():
         aligned_push_one._taptap_member_alignment = True
         views_agents.push_one = aligned_push_one
 
-    # views_members imported push_one by value. Patch its module-global name as
-    # well so the existing URL callbacks use the aligned sender at runtime.
+    # The Members pages no longer push by themselves (core/instant.py + core/member_sync.py send every change),
+    # so only their router view is wrapped here.
     from . import views_members
-
-    views_members.push_one = aligned_push_one
 
     if not getattr(
         views_members.router_view,

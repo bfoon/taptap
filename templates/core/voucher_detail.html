@@ -88,6 +88,18 @@ html[data-theme="dark"] .tb-planned{background:#083344;border-color:#155e75;colo
 {% with c=current_business.currency %}
 <p class="mb-3"><a href="{% url 'vouchers' %}" class="text-decoration-none"><i class="bi bi-arrow-left"></i> Vouchers</a></p>
 
+{% if conversion %}{# a member changed into this voucher (core/member_convert.py) #}
+<section class="panel mb-3 vd-conv">
+  <div class="d-flex flex-wrap gap-3 align-items-center justify-content-between">
+    <div><b><i class="bi bi-person-badge"></i> Was member {{ conversion.username }}</b> on “{{ conversion.plan_name }}” until {{ conversion.converted_at|date:'d M Y H:i' }}{% if conversion.converted_by %} · changed by {{ conversion.converted_by.get_full_name|default:conversion.converted_by.email }}{% endif %}.
+      <div class="small text-secondary">The member is suspended; this voucher logs in with password = code. Restoring gives back its own password, Member Plan and reminders — its time stays as it is now.</div></div>
+    {% if 'vouchers.create' in tt_perms %}<form method="post" action="{% url 'member_restore' conversion.id %}" class="d-flex flex-wrap gap-2 align-items-center">{% csrf_token %}
+      {% if not conversion_plan_ok %}<select class="form-select form-select-sm" name="plan" required aria-label="Member Plan" style="width:auto"><option value="">Member Plan…</option>{% for p in conversion_plans %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>{% endif %}
+      <button class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-counterclockwise"></i> Restore as member</button></form>{% endif %}
+  </div>
+</section>
+<style>.vd-conv{border:1px solid #b9d6fb;background:linear-gradient(135deg,#f2f8ff,#fff)}</style>{% endif %}
+
 {# ─────────── header: who it is, how it stands, what to do ─────────── #}
 <section class="panel vd-head mb-3">
   <div class="vd-top">
@@ -97,6 +109,7 @@ html[data-theme="dark"] .tb-planned{background:#083344;border-color:#155e75;colo
         {% track_button "voucher" v.id v.code %}</div>
       <div class="vd-sub">
         <span class="vd-state {{ state_key }}"><i class="bi bi-circle-fill" style="font-size:.5rem"></i> {{ state_label }}</span>
+        {% if v.router and not v.deleted_at %}<span data-router-live="{% url 'voucher_live' v.id %}" class="tt-rlive mute"><i class="bi bi-router"></i><span>{{ v.router.name }}</span></span>{% endif %}
         {% if v.is_member %}<a class="badge text-bg-primary text-decoration-none" href="{% url 'member_detail' v.id %}" title="Pause schedule, password, access and support controls"><i class="bi bi-person-badge"></i> Member — open member page</a>{% endif %}
         <span><b class="text-body">{{ v.plan_name }}</b> · {{ v.price|money:c }}</span>
         {% if v.router %}<span><i class="bi bi-router"></i> {{ v.router.name }}</span>{% endif %}

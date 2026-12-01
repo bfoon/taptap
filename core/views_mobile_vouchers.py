@@ -402,7 +402,7 @@ def _single(request, b, plan, router, agent, d):
     from .finance import record_sale
     from .models import Voucher, VoucherCodeAlias
     from .utils import CodeFormatError, code_format_from_post, generate_code, log
-    from .views_agents import CODE_RE, MANUAL_METHODS, push_one
+    from .views_agents import CODE_RE, MANUAL_METHODS
     own = re.sub(r'[\s-]', '', str(d.get('code') or '')).upper()
     fmt = None
     if own:
@@ -433,13 +433,8 @@ def _single(request, b, plan, router, agent, d):
         return _err(str(e))
     log(b, 'Voucher Created', f'{v.code} for {name or phone or "a customer"} ({plan.name}) · TapTap app')
     notes = []
-    if router:
-        pushed = push_one(v, plan)
-        if pushed is True:
-            notes.append({'level': 'info', 'text': f'{v.code} is live on {router.name} — the customer can connect now.'})
-        else:
-            notes.append({'level': 'warning', 'text': f'Saved, but {router.name} could not be updated right now ({pushed}). '
-                                                      'It goes with the next router sync.'})
+    if router:   # the fast lane sends it as it is saved (core/voucher_fastlane.py); a login before that is made ready first
+        notes.append({'level': 'info', 'text': f'{v.code} is ready — the customer can connect now. It is on its way to {router.name}.'})
     try:
         from . import mobile_push
         mobile_push.vouchers_made(b, request.user, f'a voucher of {plan.name}',

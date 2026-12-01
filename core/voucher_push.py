@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import logging
 
-from django.utils import timezone
-
 logger = logging.getLogger('taptap.push')
 
 
@@ -106,7 +104,7 @@ def push_vouchers(vouchers, user=None):
             from .tasks import push_vouchers_task
             push_vouchers_task.delay(router.pk, ids)
             out[router] = f'{len(ids)} voucher(s) being sent to {router.name}'
-        except Exception as exc:          # no worker: do it now
+        except Exception:                 # no worker: do it now
             sent, failed = push_now(router, ids)
             out[router] = f'{sent} voucher(s) sent to {router.name}' + (f', {failed} will retry at the next sync' if failed else '')
     return out
@@ -128,6 +126,10 @@ def set_router_profile(voucher, profile, shared=1, rate='', user=None):
         except ValueError as exc:
             return False, str(exc)
         return True, f'{voucher.code} moves to {profile} at {router.name}\'s next check-in'
+    from . import instant
+    if instant.deferring():                   # a staff save: the page answers now, the worker sends it
+        instant.later(voucher, 'profile', profile, shared, rate, user=getattr(user, 'pk', None))
+        return True, f'{voucher.code} moves to {profile} — {instant.SENDING.lower()}'
     from .mikrotik import MikroTikService
     try:
         svc = MikroTikService(router).connect()

@@ -73,6 +73,11 @@ def _router_set(router, vouchers, disabled, user=None):
         except ValueError as exc:
             return False, f'{router.name}: not sent yet ({exc}) — TapTap applies it when the router is back.'
         return True, f'{router.name}: queued — applied at the router\'s next check-in.'
+    from . import instant
+    if instant.deferring() and vouchers:      # a staff save: the page answers now, the voucher worker does this
+        instant.later(vouchers[0], 'freeze', [v.pk for v in vouchers], bool(disabled), action='freeze' if disabled else 'unfreeze',
+                      user=getattr(user, 'pk', None), also=[v.pk for v in vouchers[1:]])
+        return True, instant.SENDING
     from .mikrotik import MikroTikService
     try:
         svc = MikroTikService(router).connect()
@@ -94,6 +99,16 @@ def _router_set(router, vouchers, disabled, user=None):
         return False, f'{router.name}: not reachable ({exc}). Live sync keeps a frozen voucher offline.'
     missing = len(codes) - found
     return True, f'{router.name}: {found} updated' + (f', {missing} not on the router yet' if missing else '') + '.'
+
+
+def _router_set_job(voucher, ids, disabled, user=None):
+    """The queued form of _router_set (core/instant.py): every voucher of one freeze on this voucher's router."""
+    from .voucher_history import channel
+    vs = list(Voucher.all_objects.filter(pk__in=ids, router_id=voucher.router_id))
+    if not vs or not voucher.router_id:
+        return channel(voucher.router), 'Nothing left to send', True
+    ok, msg = _router_set(voucher.router, vs, disabled, user=user)
+    return channel(voucher.router), msg, ok
 
 
 def _apply_on_routers(vouchers, disabled, user=None):

@@ -91,6 +91,14 @@ def _ledger(member):
     return list(reversed(rows)), paid, charged
 
 
+def _convert_preview(v):
+    try:
+        from .member_convert import preview
+        return preview(v)
+    except Exception:          # the page must open even if the preview cannot be worked out
+        return None
+
+
 @login_required
 def member_detail(request, pk):
     from . import members as mem
@@ -151,6 +159,7 @@ def member_detail(request, pk):
         'shown_emailed': shown.get('emailed', '') if shown else '',
         'methods': list(MANUAL_METHODS), 'agents': business.agents.filter(active=True).order_by('name'),
         'can_support': _can(request, 'vouchers.support'), 'can_create': _can(request, 'vouchers.create'),
+        'convert': _convert_preview(v) if _can(request, 'vouchers.create') else None,
         'now_local': timezone.localtime(now),
     })
 

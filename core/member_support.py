@@ -358,11 +358,8 @@ def change_plan(member, plan_id, user=None):
         mem.assign_member_plan(member, plan, user=user)
     except mem.MemberError as exc:
         raise SupportError(str(exc))
-    result = 'changed in TapTap only (no router)'
-    if member.router_id:
-        from .views_agents import push_one
-        res = push_one(Voucher.objects.select_related('router').get(pk=member.pk), plan)
-        result = f'sent to {member.router.name}' if res is True else f'router not updated yet ({res}) — the next sync sends it'
+    # The new plan reaches the router as it is saved (core/member_sync.py) — nothing to wait for here.
+    result = f'on its way to {member.router.name}' if member.router_id else 'changed in TapTap only (no router)'
     return plan, result
 
 

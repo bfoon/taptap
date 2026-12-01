@@ -382,7 +382,11 @@ def voucher_detail(request,pk):
         _wifi_callers=callers_for_voucher(business,v)
     except Exception:
         _wifi_callers=[]
-    return render(request,'core/voucher_detail.html',{
+    from .member_convert import open_conversion      # a member changed into this voucher: Restore as member
+    _conv=open_conversion(v) if not v.is_member else None
+    _conv_plans=list(business.member_plans.filter(active=True,lock_kind='',deleted_at__isnull=True).order_by('name')) if _conv else []
+    return render(request,'core/voucher_detail.html',{'conversion':_conv,'conversion_plans':_conv_plans,
+                  'conversion_plan_ok':bool(_conv and _conv.plan_id and any(p.pk==_conv.plan_id for p in _conv_plans)),
         'wifi_callers':_wifi_callers,
         'v':v,'state_key':state_key,'state_label':state_label,'ends_at':end,'time_left':left,'time_is_up':vh.time_is_up(v,now),
         'time_pct':_time_pct(v,end,now),

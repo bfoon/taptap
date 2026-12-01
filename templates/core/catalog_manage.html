@@ -25,7 +25,7 @@
       <td>{{ v.customer_name|default:'—' }}<small class="d-block text-secondary">{{ v.customer_phone }}</small></td>
       <td>{{ v.plan_name }}</td><td>{{ v.router.name|default:'Not assigned' }}</td>
       <td><span class="badge {% if v.status == 'active' %}text-bg-success{% else %}text-bg-secondary{% endif %}">{{ v.status|title }}</span></td>
-      <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'catalog_member_edit' v.pk %}"><i class="bi bi-pencil-square"></i> Edit</a></td>
+      <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'member_detail' v.pk %}"><i class="bi bi-pencil-square"></i> Open</a></td>
     </tr>{% empty %}<tr><td colspan="6" class="text-secondary">No matching members.</td></tr>{% endfor %}
   </tbody></table></div>
 </div>

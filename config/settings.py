@@ -41,6 +41,7 @@ MIDDLEWARE = ['django.middleware.security.SecurityMiddleware', 'whitenoise.middl
               'django.contrib.messages.middleware.MessageMiddleware', 'django.middleware.clickjacking.XFrameOptionsMiddleware',
               'core.team.TeamAccessMiddleware', 'core.features.FeatureGateMiddleware', 'core.middleware.SubscriptionAccessMiddleware',
               'core.partners.PartnerGateMiddleware',   # agents and resellers see their own portal, not the Wi-Fi dashboard
+              'core.instant.InstantMiddleware',        # staff saves never wait for a router (core/instant.py)
               'core.mobile_sync.MobileETagMiddleware']   # last: the app's GETs get an ETag / 304 (website untouched)
 ROOT_URLCONF = 'config.urls'
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'DIRS': [BASE_DIR / 'templates'], 'APP_DIRS': True,
@@ -185,6 +186,7 @@ CELERY_TASK_ROUTES['core.tasks.deliver_notifications'] = {'queue': 'live'}
 CELERY_TASK_ROUTES['core.tasks.push_vouchers_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.forget_mac_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.push_members_task'] = {'queue': 'vouchers'}
+CELERY_TASK_ROUTES['core.tasks.instant_router_task'] = {'queue': 'vouchers'}
 
 # Ready to browse (core/voucher_ready.py): vouchers whose push failed are retried every few seconds instead of
 # waiting for the next full sync; the login page waits at most READY_API_WAIT s for a Direct API / Tunnel push.

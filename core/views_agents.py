@@ -14,9 +14,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .finance import agent_balances, assign_batch, record_sale, PAYMENT_METHODS, d
+from .finance import agent_balances, assign_batch, record_sale, PAYMENT_METHODS
 from .mikrotik import MikroTikService
-from .models import Voucher, VoucherBatch
+from .models import Voucher
 from .durations import router_limit, to_minutes
 from .utils import generate_code, log, voucher_profile, code_format_ctx, code_format_from_post, CodeFormatError
 from .views_studio import duration_text, business_ctx, _safe_json, voucher_print_rows
@@ -373,13 +373,10 @@ def single_voucher(request):
         case_msg = apply_portal_case(request, business, fmt)
         if case_msg:
             (messages.info if f.get('portal_case_sensitive') else messages.warning)(request, case_msg)
-    pushed = None
     if router:
-        pushed = push_one(v, plan)
-        if pushed is True:
-            messages.success(request, f'{v.code} is live on {router.name} — the customer can connect now.')
-        else:
-            messages.warning(request, f'Voucher saved, but {router.name} could not be updated right now ({pushed}). It will be sent on the next router sync.')
+        # The fast lane sends it the moment it is saved (core/voucher_fastlane.py) — the page does not wait for the
+        # router. A customer who logs in before it arrives is made ready first (core/voucher_ready.py).
+        messages.success(request, f'{v.code} is ready — the customer can connect now. It is on its way to {router.name}.')
     else:
         messages.success(request, f'Voucher {v.code} created.')
     return redirect('voucher_card', pk=v.pk)

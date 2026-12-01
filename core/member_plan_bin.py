@@ -77,7 +77,7 @@ def delete_member_plan(plan, *, user=None, reason='', move_to=None, perms=None):
 
     who = user if getattr(user, 'is_authenticated', False) else None
     business = plan.business
-    moved, ids = [], []
+    moved = []
 
     with transaction.atomic():
         # Lock the plan and re-check inside the transaction: it may have been switched on a second ago.
@@ -102,7 +102,6 @@ def delete_member_plan(plan, *, user=None, reason='', move_to=None, perms=None):
                 except mem.MemberError as exc:
                     raise MemberPlanBinError(f'{a.member.code}: {exc}') from exc
                 moved.append(a.member.code)
-                ids.append(a.member_id)
 
         u = usage(plan)
         plan.deleted_at, plan.deleted_by, plan.delete_reason, plan.active = timezone.now(), who, reason, False
@@ -114,9 +113,7 @@ def delete_member_plan(plan, *, user=None, reason='', move_to=None, perms=None):
         }
         plan.save(update_fields=['deleted_at', 'deleted_by', 'delete_reason', 'active', 'delete_info', 'updated_at'])
 
-        if ids:
-            # Router work after the commit, so a slow router never holds database locks.
-            mem._push_after_commit(ids, move_to)
+        # The moved members reach their routers as they are saved (core/member_sync.py): nothing to wait for.
 
     from .utils import log
     log(business, 'Member Plan Deleted',
