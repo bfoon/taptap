@@ -99,7 +99,7 @@ def convert(member, *, user=None, reason='', case_sensitive=False):
     from .utils import log
     from .voucher_history import record
 
-    v = Voucher.objects.select_for_update().select_related('business', 'router').get(pk=member.pk)
+    v = Voucher.objects.select_for_update(of=('self',)).select_related('business', 'router').get(pk=member.pk)
     if v.deleted_at:
         raise ConvertError('This member is in the bin — restore it first.')
     if not v.is_member:
@@ -171,10 +171,10 @@ def restore(conversion, *, user=None, plan=None):
     from .utils import log
     from .voucher_history import record
 
-    conv = MemberConversion.objects.select_for_update().select_related('plan').get(pk=conversion.pk)
+    conv = MemberConversion.objects.select_for_update(of=('self',)).select_related('plan').get(pk=conversion.pk)
     if conv.restored_at:
         raise ConvertError('This was already restored as a member.')
-    v = Voucher.objects.select_for_update().select_related('business', 'router').filter(pk=conv.voucher_id).first()
+    v = Voucher.objects.select_for_update(of=('self',)).select_related('business', 'router').filter(pk=conv.voucher_id).first()
     if v is None or v.deleted_at:
         raise ConvertError('The voucher is in the bin — restore it first.')
     if v.is_member:

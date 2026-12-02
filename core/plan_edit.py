@@ -354,7 +354,7 @@ def apply(plan, new, *, user=None, options=None, expect=None):
     from .voucher_plan_lock import PlanClosedError, check_edit
 
     options = {k: bool((options or {}).get(k)) for k in ('reprice_unsold', 'retime_unused')}
-    p = VoucherPlan.objects.select_for_update().select_related('business').get(pk=plan.pk)
+    p = VoucherPlan.objects.select_for_update(of=('self',)).select_related('business').get(pk=plan.pk)
     try:
         check_edit(p)
     except PlanClosedError as exc:

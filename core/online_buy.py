@@ -370,7 +370,7 @@ def issue_paid_purchase(purchase):
     """Issue exactly one voucher and exactly one Finance sale."""
     row = (
         OnlineVoucherPurchase.objects
-        .select_for_update()
+        .select_for_update(of=("self",))
         .select_related("business", "plan", "router", "storefront")
         .get(pk=purchase.pk)
     )
@@ -504,7 +504,7 @@ def settle_provider_event(provider_code, event):
 
     purchase = (
         OnlineVoucherPurchase.objects
-        .select_for_update()
+        .select_for_update(of=("self",))
         .select_related("business", "plan", "router", "storefront")
         .filter(reference=reference, provider=provider_code)
         .first()

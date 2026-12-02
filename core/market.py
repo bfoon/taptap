@@ -330,7 +330,7 @@ def reject_deal(deal_id, why=''):
 def confirm_deal(deal_id, user, via=''):
     """The money reached the seller (they confirmed it, or Wave did): the batch is the buyer's until it is finished."""
     from .models import Expense, VoucherBatch, VoucherSale
-    deal = MarketDeal.objects.select_for_update().select_related('listing', 'seller', 'buyer', 'listing__router', 'listing__plan').get(pk=deal_id)
+    deal = MarketDeal.objects.select_for_update(of=('self',)).select_related('listing', 'seller', 'buyer', 'listing__router', 'listing__plan').get(pk=deal_id)
     if deal.status not in MarketDeal.OPEN:
         raise MarketError('This deal is already settled.')
     now = timezone.now()
@@ -510,12 +510,12 @@ def issue(order_id, user=None):
     """Make exactly one voucher on the seller's router for a paid order, and the buyer's sale."""
     from .models import Voucher, VoucherSale
     from .online_buy import _new_voucher_code
-    order = MarketOrder.objects.select_for_update().select_related('wallet').get(pk=order_id)
+    order = MarketOrder.objects.select_for_update(of=('self',)).select_related('wallet').get(pk=order_id)
     if order.status == 'issued' and order.voucher_id:
         return order.voucher
     if order.status != 'paid':
         raise MarketError('This order is not paid.')
-    deal = MarketDeal.objects.select_for_update().select_related('listing', 'seller', 'buyer', 'listing__router').get(pk=order.deal_id)
+    deal = MarketDeal.objects.select_for_update(of=('self',)).select_related('listing', 'seller', 'buyer', 'listing__router').get(pk=order.deal_id)
     listing = deal.listing
     if deal.issued >= deal.quantity or deal.status not in ('active',) or not listing.router_id:
         order.status, order.error = 'review', ('The seller removed the router of this batch — contact them, or refund the customer.'

@@ -295,7 +295,7 @@ def claim(drop, *, device='', ip='', mac='', phone='', code='', now=None):
     now = now or timezone.now()
     mac, phone = clean_mac(mac), clean_phone(phone)
     with transaction.atomic():
-        d = FreeDrop.objects.select_for_update().select_related('business', 'router').get(pk=drop.pk)
+        d = FreeDrop.objects.select_for_update(of=('self',)).select_related('business', 'router').get(pk=drop.pk)
         if d.kind != 'claim':
             raise FreeDropError('This is not a free-code page.')
         if not is_open(d, now):
@@ -335,7 +335,7 @@ def draw(drop, user=None, now=None):
     """Pick the winners of a lucky draw (once). Returns how many won."""
     now = now or timezone.now()
     with transaction.atomic():
-        d = FreeDrop.objects.select_for_update().select_related('business', 'router').get(pk=drop.pk)
+        d = FreeDrop.objects.select_for_update(of=('self',)).select_related('business', 'router').get(pk=drop.pk)
         if d.pick != 'draw' or d.drawn_at:
             return 0
         entries = list(d.claims.filter(status='entered'))
@@ -380,7 +380,7 @@ def gift(drop, user=None, now=None, run_key=''):
     from . import voucher_history as vh
     now = now or timezone.now()
     with transaction.atomic():
-        d = FreeDrop.objects.select_for_update().select_related('business', 'router').get(pk=drop.pk)
+        d = FreeDrop.objects.select_for_update(of=('self',)).select_related('business', 'router').get(pk=drop.pk)
         if d.kind != 'gift':
             return 0
         if run_key:

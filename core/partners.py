@@ -260,7 +260,7 @@ def apply(agent_business, owner, message=''):
 def accept(link_id, owner, discount_percent=None, note='', user=None):
     from .models import Agent
     from .models_partners import AgentLink
-    link = AgentLink.objects.select_for_update().select_related('agent_account', 'agent').get(pk=link_id, owner=owner)
+    link = AgentLink.objects.select_for_update(of=('self',)).select_related('agent_account', 'agent').get(pk=link_id, owner=owner)
     if link.status == 'active':
         return link
     prog = program(owner)
@@ -343,7 +343,7 @@ def quote(link, plan, amount):
 @transaction.atomic
 def request_topup(link, plan_id, amount, note=''):
     from .models_partners import AgentLink, AgentTopUp
-    link = AgentLink.objects.select_for_update().select_related('owner', 'agent_account', 'agent').get(pk=link.pk)
+    link = AgentLink.objects.select_for_update(of=('self',)).select_related('owner', 'agent_account', 'agent').get(pk=link.pk)
     if link.status != 'active':
         raise PartnerError('The owner has not accepted you yet.' if link.status == 'pending' else 'You cannot buy from this network now.')
     require_access(link.agent_account)
@@ -378,7 +378,7 @@ def request_topup(link, plan_id, amount, note=''):
 
 def _topup(ref_or_id, **filters):
     from .models_partners import AgentTopUp
-    qs = AgentTopUp.objects.select_for_update().select_related('link', 'link__agent', 'link__agent_account', 'owner', 'plan')
+    qs = AgentTopUp.objects.select_for_update(of=('self',)).select_related('link', 'link__agent', 'link__agent_account', 'owner', 'plan')
     key = {'pk': ref_or_id} if isinstance(ref_or_id, int) else {'reference': ref_or_id}
     return qs.get(**key, **filters)
 
@@ -552,7 +552,7 @@ def settle(event, wallet=None, route='own'):
     from .market import _check_event, best_wallet
     from .models_partners import AgentTopUp
     ref = str(event.get('reference') or '').strip()
-    qs = AgentTopUp.objects.select_for_update().select_related('link', 'link__agent', 'link__agent_account', 'owner', 'plan').filter(reference=ref, route=route)
+    qs = AgentTopUp.objects.select_for_update(of=('self',)).select_related('link', 'link__agent', 'link__agent_account', 'owner', 'plan').filter(reference=ref, route=route)
     if wallet is not None:
         qs = qs.filter(owner=wallet.business)
     t = qs.first()
