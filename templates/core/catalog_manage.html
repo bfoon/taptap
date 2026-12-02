@@ -40,7 +40,7 @@
       <td>{% if p.is_free %}Free{% else %}{{ p.price|money:current_business.currency }}{% endif %}</td>
       <td>{{ p.duration_text }}</td><td>{{ p.max_devices }}</td>
       <td>{{ p.get_source_display }}</td>
-      <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'catalog_plan_edit' p.pk %}"><i class="bi bi-pencil-square"></i> Edit</a></td>
+      <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'plan_detail' p.pk %}?edit=1#plan-settings"><i class="bi bi-pencil-square"></i> Edit</a></td>
     </tr>{% empty %}<tr><td colspan="6" class="text-secondary">No matching plans.</td></tr>{% endfor %}
   </tbody></table></div>
 </div>

@@ -150,7 +150,8 @@ f.to.value='';f.querySelectorAll('option[data-plan]').forEach(o=>{o.hidden=o.dat
       <div class="form-check"><input class="form-check-input" type="checkbox" name="apply_duration" id="applyDuration" value="1"><label class="form-check-label small" for="applyDuration">Also give unused vouchers of this plan the new duration</label></div>
       <small class="text-secondary d-block" data-zero-note></small>
       <div class="form-check"><input class="form-check-input" type="checkbox" name="active" id="planActive" value="1"><label class="form-check-label small" for="planActive">Plan is on sale</label></div></div></div>
-    <p class="small text-secondary mt-3 mb-0">Duration and devices for MikroTik-imported plans follow the router on each sync, except when you choose Unlimited. The price and Free setting you choose here are kept.</p></div>
+    <p class="small text-secondary mt-3 mb-0">The price and Free setting you choose here are kept, and devices are written to the plan's router profile. The length of a plan made on the router follows its router profile at each sync (except Unlimited).
+      <a href="#" data-more>Speed, data limit and history on the plan's page <i class="bi bi-arrow-right"></i></a></p></div>
   <div class="modal-footer border-0"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Save plan</button></div></form></div></div>
 {% endwith %}
 {% endblock %}
@@ -175,7 +176,7 @@ function freeNote(f){const c=f.elements.is_free,p=f.elements.price;if(!c||!p)ret
 document.querySelectorAll('select[name=duration_unit]').forEach(s=>{s.addEventListener('change',()=>durNote(s.form));durNote(s.form);});
 document.querySelectorAll('input[name=is_free]').forEach(c=>{c.addEventListener('change',()=>freeNote(c.form));freeNote(c.form);});
 document.querySelector('#planEdit [name=price]').setAttribute('data-req','1');
-document.getElementById('planEdit').addEventListener('show.bs.modal',e=>{const d=e.relatedTarget.dataset,f=e.target.querySelector('form');f.action='/plans/'+d.id+'/update/';e.target.querySelector('[data-name]').textContent=d.name;
+document.getElementById('planEdit').addEventListener('show.bs.modal',e=>{const d=e.relatedTarget.dataset,f=e.target.querySelector('form');f.action='/plans/'+d.id+'/update/';e.target.querySelector('[data-more]').href='/plans/'+d.id+'/?edit=1#plan-settings';e.target.querySelector('[data-name]').textContent=d.name;
 f.elements.price.value=d.price==='0'?'':d.price;f.elements.is_free.checked=d.free==='1';freeNote(f);f.elements.duration_value.value=d.value;f.elements.duration_unit.value=d.unit;durNote(f);f.elements.apply_duration.checked=false;f.elements.max_devices.value=d.devices;f.elements.active.checked=d.active==='1';f.elements.apply_unsold.checked=false;
 e.target.querySelector('[data-zero-note]').textContent=+d.zero?d.zero+' voucher'+(+d.zero===1?'':'s')+' currently at 0 will get this price automatically.':'';setTimeout(()=>{if(!f.elements.price.disabled)f.elements.price.focus();},300);});
 </script>{% endblock %}

@@ -1,4 +1,4 @@
-{% extends 'core/base.html' %}{% load taptap_extras %}{% block title %}{{ plan.name }} — TapTap{% endblock %}{% block heading %}Plan details{% endblock %}{% block presence %}{% include "core/_presence.html" with pp_kind="plan" pp_id=plan.id %}{% endblock %}
+{% extends 'core/base.html' %}{% load static taptap_extras %}{% block title %}{{ plan.name }} — TapTap{% endblock %}{% block heading %}Plan details{% endblock %}{% block presence %}{% include "core/_presence.html" with pp_kind="plan" pp_id=plan.id %}{% endblock %}
 {% block extra_head %}<style>
 .dt-head{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between;margin-bottom:1rem}.dt-head h2{font-size:1.25rem;font-weight:800;margin:0}
 .dt-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:.75rem}.dt-kpi{background:#fff;border:1px solid #e3e9f1;border-radius:14px;padding:.75rem .9rem}
@@ -7,6 +7,41 @@
 .dt-info{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:.4rem 1.2rem;font-size:.88rem}.dt-info span{color:#6b7c8f;display:block;font-size:.75rem}
 .lg{display:inline-flex;align-items:center;gap:.3rem;font-size:.78rem;margin-right:.8rem}.lg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 .bt-scroll{max-height:320px;overflow:auto;border:1px solid #eef2f6;border-radius:12px}.bt-scroll thead th{position:sticky;top:0;background:#f7f9fc;z-index:1}
+
+/* in-place plan editor (core/plan_edit.py, static/js/plan-edit.js) */
+.panel-head{gap:.5rem}.pe-open.on{background:#e8f1ff}
+.pe{margin-top:.2rem}.pe-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.75rem 1.1rem}
+.pe-f{display:flex;flex-direction:column;gap:.3rem;min-width:0;border-radius:12px;padding:.35rem .45rem;margin:-.35rem -.45rem;transition:background .2s}
+.pe-f>span{color:#6b7c8f;font-size:.75rem}.pe-f>span small{color:#9aa8b6}.pe-wide{grid-column:1/-1}
+.pe-f.pe-changed{background:#fff7e0;box-shadow:inset 3px 0 0 #f0b400}.pe-f.pe-bad{background:#fdecec;box-shadow:inset 3px 0 0 #d9534f}
+.pe-f .form-control,.pe-f .form-select{font-size:.92rem}.pe-locked{font-size:.92rem;padding:.35rem 0;color:#102033}.pe-hint{color:#8a9aab;font-size:.72rem;line-height:1.25}
+.pe-tog{display:inline-flex;gap:.35rem;align-items:center;font-size:.8rem;color:#51667b;cursor:pointer;width:max-content}
+.pe-quick{display:flex;flex-wrap:wrap;gap:.25rem}.pe-quick button{border:1px solid #dbe4ee;background:#fff;border-radius:999px;font-size:.72rem;padding:.1rem .55rem;color:#34506b}
+.pe-quick button:hover,.pe-quick button.on{background:#1769e0;border-color:#1769e0;color:#fff}
+.pe-step{display:flex;align-items:stretch}.pe-step .form-control{text-align:center;border-radius:0;max-width:90px}
+.pe-step button{border:1px solid #ced4da;background:#f6f9fc;width:2.3rem;font-weight:800;color:#1769e0}.pe-step button:first-child{border-radius:8px 0 0 8px;border-right:0}.pe-step button:last-child{border-radius:0 8px 8px 0;border-left:0}
+.pe-preview{margin:1rem 0 .8rem;border:1px dashed #cfdbe8;border-radius:14px;padding:.7rem .85rem;background:#fbfdff;font-size:.84rem}
+.pe-preview.err{border-color:#e7a3a3;background:#fff6f6}.pe-idle{margin:0;color:#6b7c8f}.pe-err{color:#b42323;font-weight:600;margin:0}
+.pe-chips{display:flex;flex-wrap:wrap;gap:.3rem;margin-bottom:.45rem}.pe-chips span{background:#eef4fb;border-radius:999px;padding:.12rem .6rem;font-size:.76rem;color:#34506b}
+.pe-chips em{font-style:normal;color:#6b7c8f;margin-right:.15rem}.pe-chips i{font-size:.65rem;color:#94a3b8}
+.pe-eff{list-style:none;margin:0;padding:0}.pe-eff li{display:flex;gap:.5rem;align-items:flex-start;padding:.22rem 0}.pe-eff li>i{margin-top:.1rem}
+.pe-eff .good>i{color:#16a34a}.pe-eff .info>i{color:#1769e0}.pe-eff .warn>i{color:#d97706}.pe-eff .mute{color:#6b7c8f}.pe-eff .mute>i{color:#94a3b8}
+.pe-eff label{display:flex;gap:.45rem;cursor:pointer}.pe-eff label input{margin-top:.2rem}
+.pe-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}.pe-stale{background:#fff4e5;border:1px solid #f5c27a;border-radius:10px;padding:.45rem .7rem;font-size:.82rem;margin-bottom:.7rem}
+.pe-roll{border-radius:12px;padding:.5rem .7rem;margin-bottom:.8rem;font-size:.8rem;border:1px solid #d7e6f7;background:#f4f9ff}
+.pe-roll.ok{border-color:#bfe6cf;background:#f1fbf5}.pe-roll.bad{border-color:#f0c2c2;background:#fff5f5}
+.pe-roll-head{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}.pe-roll-head span{color:#51667b}
+.pe-roll ul{list-style:none;margin:.3rem 0 0;padding:0}.pe-roll li{display:flex;gap:.4rem;align-items:baseline;padding:.1rem 0}.pe-roll li span{color:#51667b;min-width:0;overflow-wrap:anywhere}.pe-roll li b,.pe-roll li i{flex:none;white-space:nowrap}
+.pe-roll li.done i{color:#16a34a}.pe-roll li.failed i{color:#d9534f}.pe-roll li.queued i,.pe-roll li.running i{color:#1769e0;display:inline-block;animation:pe-spin 1s linear infinite}
+@keyframes pe-spin{to{transform:rotate(360deg)}}
+.pe-hist{margin-top:1.1rem;border-top:1px solid #eef2f6;padding-top:.8rem}.pe-hist h4{font-size:.82rem;font-weight:800;color:#34506b;margin:0 0 .5rem}
+.pe-hist ul{list-style:none;margin:0;padding:0}.pe-hist li{padding:.45rem 0;border-bottom:1px dashed #eef2f6;font-size:.8rem}.pe-hist li:last-child{border-bottom:0}
+.pe-hist-top{display:flex;gap:.4rem;align-items:center;margin-bottom:.25rem}.pe-hist-top span{color:#8a9aab}.pe-hist small{color:#6b7c8f;display:block}
+.pe-flash{animation:pe-flash 1.6s ease-out}@keyframes pe-flash{from{background:#e6f6ee}to{background:transparent}}
+[data-theme=dark] .pe-preview,[data-bs-theme=dark] .pe-preview{background:#0f1b2b;border-color:#2b3d55}
+[data-theme=dark] .pe-f.pe-changed,[data-bs-theme=dark] .pe-f.pe-changed{background:#3a2f10}
+[data-theme=dark] .pe-chips span,[data-bs-theme=dark] .pe-chips span{background:#1b2a3f;color:#c6d4e3}
+[data-theme=dark] .pe-quick button,[data-bs-theme=dark] .pe-quick button{background:#132033;border-color:#2b3d55;color:#c6d4e3}
 </style>{% endblock %}
 {% block content %}{% with c=current_business.currency %}
 <div class="dt-head">
@@ -30,8 +65,16 @@
 </div>
 
 <div class="row g-4 mt-1">
-  <div class="col-xl-5"><div class="panel h-100"><div class="panel-head"><div><h3>Plan settings</h3></div></div>
-    <div class="dt-info">
+  <div class="col-xl-5"><div class="panel h-100" id="plan-settings"><div class="panel-head"><div><h3>Plan settings</h3>{% if plan_history %}<p class="mb-0">Last changed {{ plan_history.0.change.created_at|date:'d M Y H:i' }} by {{ plan_history.0.who }}</p>{% endif %}</div>
+    {% if can_edit_plan %}<button class="btn btn-sm btn-outline-primary pe-open" type="button" data-pe-open aria-controls="plan-edit"><i class="bi bi-pencil-square"></i> <span>Edit</span></button>
+    {% elif plan_edit.sealed and 'plans.manage' in tt_perms %}<span class="badge text-bg-light border" title="Sealed plans cannot be edited, so their vouchers stay exactly as sold"><i class="bi bi-shield-lock-fill text-warning"></i> Sealed</span>{% endif %}</div>
+    {% if plan_rollout %}<div class="pe-roll {% if plan_rollout.failed %}bad{% elif plan_rollout.busy %}busy{% else %}ok{% endif %}" data-pe-rollout="{% url 'plan_rollout' plan.id %}"{% if plan_rollout.busy %} data-busy="1"{% endif %}>
+      <div class="pe-roll-head"><i class="bi bi-router"></i> <b>Router profile {{ plan_rollout.profile }}</b> <span>· {{ plan_rollout.shared }} device{{ plan_rollout.shared|pluralize }} · {{ plan_rollout.rate|default:'no speed limit' }}</span>
+        {% if plan_rollout.failed and can_edit_plan %}<form method="post" action="{% url 'plan_rollout_retry' plan.id %}" class="ms-auto">{% csrf_token %}<button class="btn btn-sm btn-outline-danger py-0"><i class="bi bi-arrow-repeat"></i> Send again</button></form>{% endif %}</div>
+      <ul data-pe-roll-list>{% for r in plan_rollout.routers %}<li class="{{ r.state }}"><i class="bi {% if r.state == 'done' %}bi-check-circle-fill{% elif r.state == 'failed' %}bi-exclamation-triangle-fill{% else %}bi-arrow-repeat{% endif %}"></i> <b>{{ r.name }}</b> <span>{{ r.text|default:'Waiting for the worker…' }}</span></li>{% endfor %}</ul>
+    </div>{% endif %}
+    <div data-pe-view>
+      <div class="dt-info">
       <div><span>Price</span>{{ plan.price|money:c }}{% if plan.price_source == 'manual' %} <small class="text-secondary">(set in TapTap)</small>{% elif plan.price_source == 'router' %} <small class="text-secondary">(from router)</small>{% endif %}</div>
       <div><span>Duration</span>{{ plan.duration_text }}</div>
       <div><span>Devices per voucher</span>{{ plan.max_devices }}</div>
@@ -41,8 +84,46 @@
       {% if plan.mikrotik_profile_name %}<div><span>MikroTik profile</span>{{ plan.mikrotik_profile_name }}</div>{% endif %}
       <div><span>First / last use</span>{{ counts.first_use|date:'d M Y'|default:'—' }}{% if counts.last_use %} → {{ counts.last_use|date:'d M Y' }}{% endif %}</div>
     </div>
+    </div>
+    {% if can_edit_plan %}{% with f=plan_edit.form %}
+    <form class="pe" id="plan-edit" method="post" action="{% url 'plan_edit' plan.id %}" data-preview="{% url 'plan_edit_preview' plan.id %}"{% if plan_edit.open %} data-open="1"{% endif %}{% if plan_edit.draft_json %} data-draft="{{ plan_edit.draft_json }}"{% endif %} hidden novalidate>{% csrf_token %}
+      <input type="hidden" name="version" value="{{ plan_edit.version }}">
+      <div class="pe-stale" data-pe-stale hidden><i class="bi bi-people"></i> Someone saved this plan while you were editing. <a href="{% url 'plan_detail' plan.id %}#plan-settings">Load their values</a></div>
+      <div class="pe-grid">
+        {% if not plan_edit.rename_lock %}<label class="pe-f pe-wide"><span>Name</span><input class="form-control" name="name" value="{{ f.name }}" maxlength="80" required data-pe-field></label>{% endif %}
+        <div class="pe-f"><span>Price</span>
+          <div class="input-group"><span class="input-group-text">{{ c }}</span><input class="form-control" name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ f.price }}" placeholder="0" data-pe-field></div>
+          <label class="pe-tog"><input type="checkbox" name="is_free" value="1"{% if f.is_free %} checked{% endif %} data-pe-field> Free plan</label></div>
+        <div class="pe-f"><span>Duration</span>
+          {% if plan_edit.duration_lock %}<div class="pe-locked" title="{{ plan_edit.duration_lock }}">{{ plan.duration_text }} <i class="bi bi-router"></i></div><small class="pe-hint">{{ plan_edit.duration_lock }}</small>
+          {% else %}<div class="input-group"><input class="form-control" name="duration_value" type="number" min="1" value="{{ f.duration_value }}" data-pe-field>
+            <select class="form-select" name="duration_unit" data-pe-field>{% for u, l in duration_units %}<option value="{{ u }}"{% if f.duration_unit == u %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+          <div class="pe-quick" data-pe-dur><button type="button" data-v="1" data-u="hours">1 hour</button><button type="button" data-v="1" data-u="days">1 day</button><button type="button" data-v="7" data-u="days">1 week</button><button type="button" data-v="1" data-u="months">30 days</button><button type="button" data-v="" data-u="unlimited">Unlimited</button></div>{% endif %}</div>
+        <div class="pe-f"><span>Devices per voucher</span>
+          <div class="pe-step"><button type="button" data-step="-1" aria-label="One device less">−</button><input class="form-control" name="max_devices" type="number" min="1" max="500" value="{{ f.max_devices }}" data-pe-field><button type="button" data-step="1" aria-label="One device more">+</button></div></div>
+        <div class="pe-f"><span>Speed limit <small>for each device</small></span>
+          <input class="form-control" name="speed_limit" value="{{ f.speed_limit }}" placeholder="None — full speed" autocomplete="off" spellcheck="false" data-pe-field>
+          <div class="pe-quick" data-pe-speed><button type="button" data-s="">None</button><button type="button" data-s="1M/1M">1M</button><button type="button" data-s="2M/2M">2M</button><button type="button" data-s="5M/5M">5M</button><button type="button" data-s="10M/10M">10M</button></div></div>
+        <div class="pe-f"><span>Data limit</span>
+          <div class="input-group"><input class="form-control" name="data_limit_mb" type="number" min="1" value="{{ f.data_limit_mb }}" placeholder="None" data-pe-field><span class="input-group-text">MB</span></div>
+          <small class="pe-hint">Shown on cards and login pages</small></div>
+        <div class="pe-f"><span>Source</span><div class="pe-locked">{{ plan.get_source_display }}{% if plan.imported_from_router %} · {{ plan.imported_from_router.name }}{% endif %}</div>
+          {% if plan_edit.rename_lock %}<small class="pe-hint">Name stays “{{ plan.name }}”: {{ plan_edit.rename_lock }}</small>{% endif %}</div>
+        <div class="pe-f pe-wide"><div class="form-check form-switch m-0"><input type="hidden" name="active" value="0"><input class="form-check-input" type="checkbox" role="switch" name="active" value="1" id="peActive"{% if f.active %} checked{% endif %} data-pe-field>
+          <label class="form-check-label" for="peActive"><b>On sale</b> <small class="text-secondary">— Generate, agents and your login pages can sell it{% if plan_edit.closed %} (the owner’s lock still applies){% endif %}</small></label></div></div>
+      </div>
+      <div class="pe-preview" data-pe-preview aria-live="polite"><p class="pe-idle"><i class="bi bi-lightbulb"></i> Change anything above — TapTap shows here exactly what saving will do before you save.</p></div>
+      <div class="pe-actions"><button class="btn btn-primary" data-pe-save disabled><i class="bi bi-check2-circle"></i> Save changes</button><button type="button" class="btn btn-light" data-pe-cancel>Cancel</button>
+        <small class="text-secondary d-none d-md-inline">Esc cancels · Ctrl+Enter saves</small></div>
+    </form>{% endwith %}{% endif %}
     <div class="dt-bar mt-3" aria-hidden="true"><i style="width:{{ pct.remaining }}%;background:#18a66a"></i><i style="width:{{ pct.in_use }}%;background:#1769e0"></i><i style="width:{{ pct.expired }}%;background:#9aa8b6"></i><i style="width:{{ pct.other }}%;background:#d9534f"></i></div>
     <div><span class="lg"><i style="background:#18a66a"></i>Remaining {{ pct.remaining }}%</span><span class="lg"><i style="background:#1769e0"></i>In use {{ pct.in_use }}%</span><span class="lg"><i style="background:#9aa8b6"></i>Expired {{ pct.expired }}%</span>{% if counts.other %}<span class="lg"><i style="background:#d9534f"></i>Disabled / frozen {{ pct.other }}%</span>{% endif %}</div>
+      {% if plan_history %}<div class="pe-hist"><h4><i class="bi bi-clock-history"></i> Recent changes</h4><ul>
+      {% for h in plan_history %}<li><div class="pe-hist-top"><b>{{ h.who }}</b> <span>{{ h.change.created_at|date:'d M Y H:i' }}</span>
+          {% if can_edit_plan and h.back %}<button type="button" class="btn btn-link btn-sm p-0 ms-auto" data-pe-back="{{ h.back_json }}"><i class="bi bi-arrow-counterclockwise"></i> Put back</button>{% endif %}</div>
+        <div class="pe-chips">{% for i in h.items %}<span><em>{{ i.label }}</em> {{ i.before }} <i class="bi bi-arrow-right"></i> <b>{{ i.after }}</b></span>{% endfor %}</div>
+        {% if h.change.summary %}<small>{{ h.change.summary|join:' · ' }}</small>{% endif %}</li>{% endfor %}
+    </ul></div>{% endif %}
   </div></div>
   <div class="col-xl-7"><div class="panel h-100"><div class="panel-head"><div><h3>Batches of this plan</h3><p>Newest first</p></div></div>
     <div class="bt-scroll"><table class="table table-sm align-middle mb-0"><thead><tr><th>Batch</th><th>Holder</th><th class="text-end">Vouchers</th><th class="text-end">Not used</th><th class="text-end">Used</th><th>Created</th></tr></thead><tbody>
@@ -53,3 +134,4 @@
 
 {% include 'core/partials/voucher_lists.html' %}
 {% endwith %}{% endblock %}
+{% block scripts %}{% if can_edit_plan or plan_rollout %}<script src="{% static 'js/plan-edit.js' %}?v=1" defer></script>{% endif %}{% endblock %}

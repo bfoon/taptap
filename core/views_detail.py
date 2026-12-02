@@ -379,6 +379,7 @@ def plan_detail(request, pk):
         .order_by('-created_at')
     )
 
+    from .views_plan_edit import detail_context      # the in-place editor, its history and router progress
     return _voucher_lists(
         request,
         qs,
@@ -388,6 +389,7 @@ def plan_detail(request, pk):
             'sales_30': sales_30,
             'batches': batches,
             'individual': qs.filter(batch__isnull=True).count(),
+            **detail_context(request, plan),
         },
         'core/plan_detail.html',
     )

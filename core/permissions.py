@@ -76,7 +76,7 @@ URL_PERMS = {
     'bonanza_list': 'vouchers.view', 'bonanza_spins': 'vouchers.view', 'bonanza_new': 'vouchers.manage', 'bonanza_edit': 'vouchers.manage',
     'bonanza_status': 'vouchers.manage', 'bonanza_payout': 'vouchers.support',
     'sales_daily': ('sales.daily', 'finance.view'),
-    'vouchers': 'vouchers.view', 'voucher_detail': 'vouchers.view', 'voucher_reports': ('vouchers.view', 'vouchers.support'), 'voucher_card': 'vouchers.view', 'batches': 'vouchers.view', 'batch_detail': 'vouchers.view', 'plan_detail': ('vouchers.view', 'plans.manage'),
+    'vouchers': 'vouchers.view', 'voucher_detail': 'vouchers.view', 'voucher_reports': ('vouchers.view', 'vouchers.support'), 'voucher_card': 'vouchers.view', 'batches': 'vouchers.view', 'batch_detail': 'vouchers.view', 'plan_detail': ('vouchers.view', 'plans.manage'), 'plan_edit': 'plans.manage', 'plan_edit_preview': 'plans.manage', 'plan_rollout': ('vouchers.view', 'plans.manage'), 'plan_rollout_retry': 'plans.manage',
     'generate_vouchers': 'vouchers.create', 'single_voucher': 'vouchers.create', 'batch_assign': 'vouchers.create',
     'voucher_print': 'vouchers.create',
     'disable_voucher': 'vouchers.support', 'enable_voucher': 'vouchers.support', 'reset_mac': 'vouchers.support', 'voucher_fix': 'vouchers.support', 'voucher_fix_find': 'vouchers.support', 'voucher_first': 'vouchers.support',

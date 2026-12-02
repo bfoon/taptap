@@ -187,6 +187,7 @@ CELERY_TASK_ROUTES['core.tasks.push_vouchers_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.forget_mac_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.push_members_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.instant_router_task'] = {'queue': 'vouchers'}
+CELERY_TASK_ROUTES['core.tasks.plan_rollout_task'] = {'queue': 'vouchers'}
 
 # Ready to browse (core/voucher_ready.py): vouchers whose push failed are retried every few seconds instead of
 # waiting for the next full sync; the login page waits at most READY_API_WAIT s for a Direct API / Tunnel push.

@@ -487,54 +487,25 @@ def plans(request):
 
 @login_required
 def plan_update(request,pk):
-    """Edit a plan in place. A price typed here is 'manual' and survives future router syncs."""
-    from decimal import Decimal, InvalidOperation
+    """The Plans list's quick editor (price, length, devices, on sale). Same rules as the plan page's editor —
+    core/plan_edit.py: a price typed here is 'manual' and survives router syncs; devices reach the routers' profile."""
+    from . import plan_edit as pe
+    from .voucher_plan_lock import PlanClosedError, check_edit
     business=b(request);plan=get_object_or_404(business.plans,pk=pk)
     if request.method!='POST': return redirect('plans')
-    from .voucher_plan_lock import PlanClosedError, check_edit
     try: check_edit(plan)
     except PlanClosedError as e: messages.error(request,str(e));return redirect('plans')
-    old_price,old_free,old_minutes=plan.price,plan.is_free,plan.duration_minutes
-    free=request.POST.get('is_free')=='1'
-    try: price=Decimal('0') if free else max(Decimal('0'),Decimal(request.POST.get('price','0').replace(',','') or '0'))
-    except (InvalidOperation,ValueError): messages.error(request,'Enter a valid price.');return redirect('plans')
-    plan.price=price;plan.is_free=free
-    if price!=old_price or free!=old_free: plan.price_source='manual'
-    unit=request.POST.get('duration_unit') or plan.duration_unit
-    if unit=='unlimited' or request.POST.get('duration_value','').strip():
-        from .durations import to_minutes
-        try:
-            plan.duration_minutes=to_minutes(request.POST.get('duration_value'),unit);plan.duration_unit=unit
-        except ValueError as e: messages.error(request,str(e));return redirect('plans')
-    elif request.POST.get('duration_hours','').isdigit():
-        plan.duration_minutes=max(1,int(request.POST['duration_hours']))*60;plan.duration_unit='hours'
-    old_devices=plan.max_devices
-    if request.POST.get('max_devices','').isdigit(): plan.max_devices=max(1,int(request.POST['max_devices']))
-    plan.active=request.POST.get('active')=='1'
-    plan.save()
-    unsold=business.vouchers.filter(plan_name=plan.name,sold_at__isnull=True,used_at__isnull=True)
-    fixed=business.vouchers.filter(plan_name=plan.name,price=0,sold_at__isnull=True).update(price=price) if price else 0
-    moved=unsold.exclude(price=price).update(price=price) if request.POST.get('apply_unsold') and (price or free) else 0
-    retimed=0
-    if request.POST.get('apply_duration') and plan.duration_minutes!=old_minutes:
-        qs=business.vouchers.filter(plan_name=plan.name,used_at__isnull=True,expires_at__isnull=True,frozen_at__isnull=True)
-        ids=list(qs.values_list('pk',flat=True))
-        retimed=qs.update(duration_minutes=plan.duration_minutes,mikrotik_sync_status='Pending')
-        try:   # send just these vouchers to their routers (no full sync)
-            from .voucher_push import push_vouchers; push_vouchers(list(business.vouchers.filter(pk__in=ids).select_related('router')),request.user)
-        except Exception: pass
-    if plan.max_devices!=old_devices:
-        # every voucher of this plan allows the plan's devices (the router profile's shared-users follows)
-        dqs=business.vouchers.filter(plan_name=plan.name,status='active',router_profile='').exclude(login_type='member')
-        dids=list(dqs.values_list('pk',flat=True)); dqs.update(max_devices=plan.max_devices)
-        try:
-            from .voucher_push import push_vouchers; push_vouchers(list(business.vouchers.filter(pk__in=dids,source='taptap').select_related('router')),request.user)
-        except Exception: pass
-    msg=f'{plan.name} saved — {"free" if free else f"{business.currency}{price}"}, {plan.duration_text.lower() if plan.duration_minutes else "no time limit"}.'
-    if fixed or moved: msg+=f' {fixed+moved} voucher price{"s" if fixed+moved!=1 else ""} updated.'
-    if retimed: msg+=f' {retimed} unused voucher{"s" if retimed!=1 else ""} now {"unlimited" if not plan.duration_minutes else plan.duration_text} (being sent to the routers).'
-    messages.success(request,msg)
-    from .portal_deploy import schedule_redeploy; schedule_redeploy(plan.business)
+    P=request.POST
+    data={'price':P.get('price',''),'is_free':P.get('is_free',''),'active':P.get('active','')}
+    if P.get('max_devices','').strip(): data['max_devices']=P['max_devices']
+    unit=P.get('duration_unit') or plan.duration_unit
+    if unit=='unlimited' or P.get('duration_value','').strip(): data.update(duration_unit=unit,duration_value=P.get('duration_value',''))
+    elif P.get('duration_hours','').isdigit(): data.update(duration_unit='hours',duration_value=str(max(1,int(P['duration_hours']))))
+    try:
+        new=pe.read(plan,data,from_list=True)
+        change,msg=pe.apply(plan,new,user=request.user,options={'reprice_unsold':P.get('apply_unsold'),'retime_unused':P.get('apply_duration')})
+    except pe.PlanEditError as e: messages.error(request,str(e));return redirect('plans')
+    (messages.success if change else messages.info)(request,msg)
     return redirect('plans')
 
 

@@ -19,6 +19,7 @@ from . import views_mobile_routers as vmobr
 from . import views_mobile_cash as vmobcash
 from . import views_mobile_reports as vmobrep
 from . import views_instant as vinstant
+from . import views_plan_edit as vplanedit
 from . import views_member_convert as vmconv
 from . import views_router_schedules as vrsched
 from . import views_sharing as vshare
@@ -189,7 +190,7 @@ urlpatterns = [
     path('platform/server/backups/upload/<slug:upload_id>/',vserver.backup_upload,name='platform_backup_upload'),
     path('platform/server/backups/upload/<slug:upload_id>/finish/',vserver.backup_upload_finish,name='platform_backup_upload_finish'),
     # Batch and plan details (summary + scrollable voucher lists)
-    path('batches/<int:pk>/',vdetail.batch_detail,name='batch_detail'), path('plans/<int:pk>/',vdetail.plan_detail,name='plan_detail'),
+    path('batches/<int:pk>/',vdetail.batch_detail,name='batch_detail'), path('plans/<int:pk>/',vdetail.plan_detail,name='plan_detail'), path('plans/<int:pk>/edit/',vplanedit.plan_edit,name='plan_edit'), path('plans/<int:pk>/edit/preview/',vplanedit.plan_edit_preview,name='plan_edit_preview'), path('plans/<int:pk>/rollout/',vplanedit.plan_rollout,name='plan_rollout'), path('plans/<int:pk>/rollout/retry/',vplanedit.plan_rollout_retry,name='plan_rollout_retry'),
     # Fair usage (data speed steps), managed from the Security Center
     path('security/fair-usage/slowed/',vfup.fup_slowed,name='fup_slowed'), path('security/fair-usage/new/',vfup.fup_edit,name='fup_new'), path('security/fair-usage/<int:pk>/',vfup.fup_edit,name='fup_edit'),
     path('security/fair-usage/<int:pk>/action/',vfup.fup_action,name='fup_action'), path('vouchers/<int:pk>/fair-usage/',vfup.fup_lift,name='fup_lift'), path('vouchers/<int:pk>/fair-usage/device/',vfup.fup_device,name='fup_device'),

@@ -40,7 +40,7 @@ DEFAULT_EXPIRY = {'reboot': 5, 'shutdown': 5, 'port_restart': 5, 'interface_set'
 POLICY = 'ftp,read,write,test,reboot,sensitive'
 SAFE_KINDS = {
     'ping', 'interface_set', 'port_restart', 'port_off_for', 'hotspot_users',
-    'fup_queues', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename', 'app_control', 'hotspot_mac_unlock_all', 'remote_close', 'hotspot_kick_mac', 'share_rules', 'hotspot_user_profile', 'hotspot_profile_shared', 'hotspot_users_repass', 'hotspot_users_disable', 'disconnect', 'binding_set',
+    'fup_queues', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename', 'app_control', 'hotspot_mac_unlock_all', 'remote_close', 'hotspot_kick_mac', 'share_rules', 'hotspot_user_profile', 'hotspot_profile_shared', 'hotspot_profile_set', 'hotspot_users_repass', 'hotspot_users_disable', 'disconnect', 'binding_set',
     'binding_remove', 'limit', 'unlimit', 'reboot', 'shutdown', 'backup', 'inventory_piece', 'self_update', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
     'binding_upsert', 'security_fix', 'bridge_port', 'wan_dhcp_nat', 'hotspot_user_extend', 'portal_install', 'portal_reset',
     'hotspot_users_limit', 'hotspot_users_time', 'speed_queues', 'admin_password', 'port_blink', 'protection', 'site_probe', 'nettest', 'cleanup', 'filecopy', 'restore', 'online_signin', 'clock', 'member_profiles', 'fit_router_op', 'voucher_unstick',
@@ -50,7 +50,7 @@ SAFE_KINDS = {
 VOUCHER_KINDS = ('hotspot_users', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename',
                  'hotspot_users_repass', 'hotspot_users_disable', 'hotspot_user_extend', 'hotspot_user_mac', 'hotspot_mac_unlock_all',
                  'hotspot_kick', 'disconnect', 'hotspot_users_limit', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
-                 'voucher_unstick')
+                 'voucher_unstick', 'hotspot_profile_set')
 
 
 def delivery_order(others_first=False):
@@ -956,6 +956,10 @@ def _catalogue_body(cmd):
                 f':local u [/ip hotspot user find name={rs(p["name"])}]; :if ([:len $u] > 0) do={{ /ip hotspot user set $u profile={prof} }}')
     if k == 'hotspot_profile_shared':   # how many devices a profile allows
         return f'/ip hotspot user profile set [find name={rs(p["profile"])}] shared-users={max(1, int(p.get("shared") or 1))}'
+    if k == 'hotspot_profile_set':      # a plan's devices and speed (core/plan_edit.py); rate "" clears the speed limit
+        prof = rs(p['profile'])
+        return (f':if ([:len [/ip hotspot user profile find name={prof}]] > 0) do={{ /ip hotspot user profile set [find name={prof}] '
+                f'shared-users={max(1, int(p.get("shared") or 1))} rate-limit={rs(p.get("rate") or "")} }}')
     if k == 'share_rules':   # Internet sharing detection (core/sharing.py)
         from .sharing import link_script as _share_script
         return _share_script(bool(p.get('enable', True)))
@@ -1284,7 +1288,12 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
             hours = (params or {}).get('hours')
             if not isinstance(hours, int) or not 1 <= hours <= 8760:
                 raise ValueError('Extra time must be between 1 hour and 1 year.')
-    if kind in ('hotspot_user_profile', 'hotspot_profile_shared'):
+    if kind == 'hotspot_profile_set':
+        rate, shared = str((params or {}).get('rate') or ''), (params or {}).get('shared')
+        # a plan's own speed, or an imported profile's full RouterOS rate-limit ("2M/4M 4M/8M 1500k/3000k 16/16 8")
+        if not re.match(r'^[0-9kKmMgG/. ]{0,120}$', rate) or not isinstance(shared, int) or not 1 <= shared <= 100000:
+            raise ValueError('Invalid profile devices or speed.')
+    if kind in ('hotspot_user_profile', 'hotspot_profile_shared', 'hotspot_profile_set'):
         pr = str((params or {}).get('profile', ''))
         if not re.match(r'^[^"\\$;{}\[\]\r\n]{1,64}$', pr) or (kind == 'hotspot_user_profile' and not NAME_RE.match(str((params or {}).get('name', '')))):
             raise ValueError('Invalid profile or voucher name.')

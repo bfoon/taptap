@@ -374,3 +374,10 @@ def server_monitor_alerts():
     """Every minute: email platform staff about server alerts from the host monitor (core/server_monitor.py)."""
     from .server_monitor import check_alerts
     return check_alerts()
+
+
+@shared_task(ignore_result=True, queue=VOUCHER_QUEUE)
+def plan_rollout_task(change_id, only_failed=False):
+    """A plan's new devices / speed sent to the router profile on each of its routers (core/plan_edit.py)."""
+    from .plan_edit import run_rollout
+    return run_rollout(change_id, only_failed)
