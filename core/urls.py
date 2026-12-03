@@ -15,6 +15,7 @@ from . import views_bonanza as vbz
 from . import views_portal_call as vpcall
 from . import views_mobile as vmob
 from . import views_mobile_vouchers as vmobv
+from . import views_mobile_bin as vmobbin
 from . import views_mobile_routers as vmobr
 from . import views_mobile_cash as vmobcash
 from . import views_mobile_reports as vmobrep
@@ -123,7 +124,7 @@ urlpatterns = [
     path('routers/schedules/',vrsched.router_schedules,name='router_schedules'), path('routers/schedules/save/',vrsched.router_schedule_save,name='router_schedule_save'),
     path('routers/schedules/action/',vrsched.router_schedule_action,name='router_schedule_action'),
     path('api/mobile/v1/vouchers/',vmobv.vouchers,name='mobile_vouchers'), path('api/mobile/v1/vouchers/new/',vmobv.new,name='mobile_vouchers_new'),
-    path('api/mobile/v1/vouchers/<int:pk>/',vmobv.voucher,name='mobile_voucher'), path('api/mobile/v1/batches/',vmobv.batches,name='mobile_batches'),
+    path('api/mobile/v1/vouchers/<int:pk>/',vmobv.voucher,name='mobile_voucher'), path('api/mobile/v1/batches/',vmobv.batches,name='mobile_batches'), path('api/mobile/v1/vouchers/delete/',vmobbin.vouchers_delete,name='mobile_vouchers_delete'), path('api/mobile/v1/batches/<int:pk>/delete/',vmobbin.batch_delete,name='mobile_batch_delete'), path('api/mobile/v1/bin/',vmobbin.bin_list,name='mobile_bin'),
     path('studio/portal/calls/',vpcall.portal_call_settings,name='portal_call_settings'), path('studio/portal/calls/live/',vpcall.portal_call_live,name='portal_call_live'), path('p/<slug:slug>/call/',vpcall.portal_call_page,name='portal_call_page'), path('p/<slug:slug>/call/api/',vpcall.portal_call_api,name='portal_call_api'), path('p/<slug:slug>/call/voice/',vpcall.portal_call_voice,name='portal_call_voice'),
     path('studio/portal/',vs.portal_studio,name='portal_studio'), path('studio/portal/<int:pk>/',vs.portal_editor,name='portal_editor'),
     path('studio/portal/<int:pk>/action/',vs.portal_action,name='portal_action'), path('studio/portal/<int:pk>/export/',vs.portal_export,name='portal_export'),

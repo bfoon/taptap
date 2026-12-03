@@ -45,6 +45,37 @@ def why_not_deletable(voucher):
     return None
 
 
+def delete_preview(business, vouchers):
+    """What delete_vouchers would do with these vouchers — nothing is changed. Same rule (why_not_deletable), so
+    what the preview promises is what the delete does (a voucher used in between is still skipped then)."""
+    from .voucher_history import channel
+    go, kept = [], []
+    for v in vouchers:
+        why = why_not_deletable(v)
+        if why:
+            kept.append((v, why))
+        else:
+            go.append(v)
+    ids = [v.pk for v in go]
+    sales = [s for s in VoucherSale.objects.filter(voucher_id__in=ids).values_list('amount', flat=True)] if ids else []
+    routers = {}
+    for v in go:
+        if v.router_id and v.router is not None:
+            routers.setdefault(v.router_id, [v.router, 0])[1] += 1
+    return {
+        'delete': len(go),
+        'codes': [v.code for v in go[:12]],
+        'kept': [{'code': v.code, 'why': why} for v, why in kept[:12]],
+        'kept_count': len(kept),
+        'kept_used': sum(1 for _v, why in kept if 'used' in why),
+        'sold': len(sales),
+        'sales_amount': round(float(sum(sales)), 2) if sales else 0,
+        'with_agents': sum(1 for v in go if v.agent_id),
+        'routers': [{'name': r.name, 'count': n, 'via': channel(r)} for r, n in sorted(routers.values(), key=lambda x: x[0].name)],
+        'no_router': sum(1 for v in go if not v.router_id),
+    }
+
+
 def deleted_codes(business):
     """Upper-case codes of this business's vouchers in the bin."""
     return {c.upper() for c in Voucher.all_objects.binned().filter(business=business).values_list('code', flat=True)}

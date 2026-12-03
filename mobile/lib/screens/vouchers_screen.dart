@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../app/api.dart';
@@ -11,10 +12,12 @@ import '../data/sync_engine.dart';
 import '../widgets/common.dart';
 import '../widgets/voucher_widgets.dart';
 import 'new_vouchers_screen.dart';
+import 'voucher_delete.dart';
 import 'voucher_detail_screen.dart';
 
 /// Vouchers — the website's Vouchers and Batches pages on the phone: find any voucher, see where it stands,
-/// make new ones. What a person may do follows their TapTap role (server: core/views_mobile_vouchers.py).
+/// make new ones, delete unused ones (hold a voucher to choose several; hold a batch) and look in the bin.
+/// What a person may do follows their TapTap role (server: core/views_mobile_vouchers.py, views_mobile_bin.py).
 class VouchersScreen extends StatefulWidget {
   const VouchersScreen({super.key});
   @override
@@ -41,6 +44,11 @@ class _VouchersScreenState extends State<VouchersScreen> {
       appBar: AppBar(
         title: const Text('Vouchers'),
         actions: [
+          IconButton(
+            tooltip: 'Bin',
+            icon: const Icon(Icons.delete_sweep_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BinScreen())),
+          ),
           if (app.canDo('vouchers_create'))
             Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -70,8 +78,8 @@ class _VouchersScreenState extends State<VouchersScreen> {
         ),
         Expanded(
           child: IndexedStack(index: _batches ? 1 : 0, children: [
-            VoucherList(key: _list),
-            BatchList(key: _batchList),
+            VoucherList(key: _list, onDeleted: () => _batchList.currentState?.reload()),
+            BatchList(key: _batchList, onDeleted: () => _list.currentState?.reload()),
           ]),
         ),
       ]),
@@ -79,17 +87,41 @@ class _VouchersScreenState extends State<VouchersScreen> {
   }
 }
 
-/// One batch's vouchers (from Batches, a push, or after making a batch).
-void openBatch(BuildContext context, int id, String title) {
-  Navigator.of(context).push(MaterialPageRoute(
-    builder: (_) => Scaffold(appBar: AppBar(title: Text(title)), body: VoucherList(batchId: id)),
-  ));
+/// One batch's vouchers (from Batches, a push, or after making a batch). Resolves to true when the batch's vouchers
+/// were deleted from there (the batch list then reloads).
+Future<bool> openBatch(BuildContext context, int id, String title) async {
+  final gone = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => _BatchScreen(id: id, title: title)));
+  return gone == true;
+}
+
+class _BatchScreen extends StatelessWidget {
+  const _BatchScreen({required this.id, required this.title});
+  final int id;
+  final String title;
+
+  Future<void> _delete(BuildContext context) async {
+    final d = await deleteBatch(context, id, title);
+    if (d != null && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppState>();
+    return Scaffold(
+      appBar: AppBar(title: Text(title), actions: [
+        if (app.canDo('vouchers_manage'))
+          IconButton(tooltip: 'Delete batch', icon: const Icon(Icons.delete_outline), onPressed: () => _delete(context)),
+      ]),
+      body: VoucherList(batchId: id),
+    );
+  }
 }
 
 /// A searchable, filterable, endless list of vouchers — the whole business, or one batch.
 class VoucherList extends StatefulWidget {
-  const VoucherList({super.key, this.batchId});
+  const VoucherList({super.key, this.batchId, this.onDeleted});
   final int? batchId;
+  final VoidCallback? onDeleted;
   @override
   State<VoucherList> createState() => VoucherListState();
 }
@@ -108,6 +140,7 @@ class VoucherListState extends State<VoucherList> {
   String? _err;
   int _seq = 0;
   StreamSubscription<String>? _saved;
+  final Set<int> _picked = {};                       // chosen to delete (hold a voucher to start)
 
   /// The query for page [page] with the current search, tab and plan.
   Map<String, String> _query(int page) => {
@@ -229,6 +262,41 @@ class VoucherListState extends State<VoucherList> {
     }
   }
 
+  bool get _choosing => _picked.isNotEmpty;
+
+  void _pick(Map<String, dynamic> row) {
+    final id = toI(row['id']);
+    if (row['deletable'] == false) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('${row['code']} has been used — used vouchers are real history and stay.'),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() => _picked.contains(id) ? _picked.remove(id) : _picked.add(id));
+  }
+
+  void _pickAll() {
+    setState(() {
+      for (final r in _rows) {
+        if (r['deletable'] != false && _picked.length < 1000) _picked.add(toI(r['id']));
+      }
+    });
+  }
+
+  Future<void> _deletePicked() async {
+    final d = await deleteVouchers(context, _picked.toList());
+    if (d == null || !mounted) return;
+    final gone = ((d['ids'] as List?) ?? const []).map(toI).toSet();
+    setState(() {
+      _rows.removeWhere((r) => gone.contains(toI(r['id'])));
+      _picked.clear();
+    });
+    widget.onDeleted?.call();
+    reload();                                        // the tab counts and the saved page follow
+  }
+
   Future<void> _open(Map<String, dynamic> row) async {
     final after = await openVoucher(context, toI(row['id']));
     if (!mounted || after == null) return;
@@ -245,6 +313,55 @@ class VoucherListState extends State<VoucherList> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final manage = context.watch<AppState>().canDo('vouchers_manage');
+    return PopScope(
+      canPop: !_choosing,                              // Back first ends choosing
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _choosing) setState(_picked.clear);
+      },
+      child: Stack(children: [
+        _list(context, manage),
+        if (_choosing)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: SafeArea(
+              child: Material(
+                elevation: 8,
+                color: cs.inverseSurface,
+                borderRadius: BorderRadius.circular(22),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
+                  child: Row(children: [
+                    IconButton(
+                      tooltip: 'Stop choosing',
+                      icon: Icon(Icons.close, color: cs.onInverseSurface),
+                      onPressed: () => setState(_picked.clear),
+                    ),
+                    Expanded(
+                      child: Text('${_picked.length} chosen',
+                          style: TextStyle(color: cs.onInverseSurface, fontWeight: FontWeight.w800, fontSize: 15)),
+                    ),
+                    TextButton(onPressed: _pickAll, child: const Text('All unused')),
+                    const SizedBox(width: 4),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: cs.error, foregroundColor: cs.onError),
+                      onPressed: _deletePicked,
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                      label: const Text('Delete'),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _list(BuildContext context, bool manage) {
     final cur = context.read<AppState>().currency;
     final cs = Theme.of(context).colorScheme;
     return RefreshIndicator(
@@ -332,8 +449,20 @@ class VoucherListState extends State<VoucherList> {
                   Text(_q.text.isEmpty && _state.isEmpty && _plan.isEmpty ? 'Tap New to make your first batch.' : 'Try another search or tab.'),
                 ]),
               ),
+            if (manage && _rows.isNotEmpty && !_choosing)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('Hold a voucher to choose several — to delete unused ones.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+              ),
             for (final r in _rows) ...[
-              VoucherTile(v: r, currency: cur, onTap: () => _open(r)),
+              VoucherTile(
+                v: r,
+                currency: cur,
+                selected: _choosing ? _picked.contains(toI(r['id'])) : null,
+                onTap: () => _choosing ? _pick(r) : _open(r),
+                onLongPress: manage ? () => _pick(r) : null,
+              ),
               const SizedBox(height: 8),
             ],
             if (_more)
@@ -354,7 +483,8 @@ class VoucherListState extends State<VoucherList> {
 
 /// Batches, newest first, with how many are still in stock.
 class BatchList extends StatefulWidget {
-  const BatchList({super.key});
+  const BatchList({super.key, this.onDeleted});
+  final VoidCallback? onDeleted;
   @override
   State<BatchList> createState() => BatchListState();
 }
@@ -395,6 +525,51 @@ class BatchListState extends State<BatchList> {
 
   Future<void> reload() => _load();
 
+  Future<void> _open(Map<String, dynamic> b) async {
+    if (await openBatch(context, toI(b['id']), '${b['name']}')) {
+      widget.onDeleted?.call();
+      reload();
+    }
+  }
+
+  /// Hold a batch: what can be done with it — for now, delete its unused vouchers.
+  Future<void> _actions(Map<String, dynamic> b) async {
+    if (!context.read<AppState>().canDo('vouchers_manage')) return;
+    HapticFeedback.selectionClick();
+    final n = toI(b['deletable']);
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.list_alt),
+            title: Text('Open ${b['name']}'),
+            onTap: () => Navigator.pop(ctx, 'open'),
+          ),
+          ListTile(
+            leading: Icon(Icons.delete_outline, color: Theme.of(ctx).colorScheme.error),
+            title: const Text('Delete batch…'),
+            subtitle: Text(n == 0 && b.containsKey('deletable')
+                ? 'Every voucher has been used — nothing to delete'
+                : 'Its unused vouchers go to the bin; used ones stay'),
+            enabled: !(n == 0 && b.containsKey('deletable')),
+            onTap: () => Navigator.pop(ctx, 'delete'),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    if (pick == 'open') return _open(b);
+    if (pick == 'delete') {
+      final d = await deleteBatch(context, toI(b['id']), '${b['name']}');
+      if (d != null && mounted) {
+        widget.onDeleted?.call();
+        reload();
+      }
+    }
+  }
+
   Future<void> _load({bool reset = true}) async {
     if (reset) _page = 1;
     final page = _page;
@@ -433,7 +608,7 @@ class BatchListState extends State<BatchList> {
           ],
           if (_loaded && _err == null && _rows.isEmpty) const EmptyNote('No batches yet.'),
           for (final b in _rows) ...[
-            BatchSummary(batch: b, currency: cur, onTap: () => openBatch(context, toI(b['id']), '${b['name']}')),
+            BatchSummary(batch: b, currency: cur, onTap: () => _open(b), onLongPress: () => _actions(b)),
             const SizedBox(height: 10),
           ],
           if (_more)

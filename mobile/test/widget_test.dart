@@ -230,4 +230,45 @@ void main() {
     expect(find.text('D100 · Collection complete'), findsOneWidget);
     expect(find.text('Send to Musa Shop on WhatsApp'), findsOneWidget);
   });
+
+  // ── 1.10: deleting vouchers and batches, calls that stay up ──
+  test('a native crash names its library, not the C library that passed it on', () {
+    const tomb = 'Abort message: check failed\n/apex/com.android.runtime/lib64/bionic/libc.so\nabort\n'
+        '/data/app/~~x/gm.easysolutions.taptap_app/lib/arm64/libjingle_peerconnection_so.so\nwebrtc::PeerConnection::Close';
+    expect(Health.nativeWhere(tomb), 'libjingle_peerconnection_so.so');
+    expect(Health.nativeWhere('signal 11 in libc.so only'), '');
+    expect(Health.nativeWhere(''), '');
+  });
+
+  testWidgets('choosing vouchers: a used one is locked, a chosen one is ticked', (tester) async {
+    Widget tile(Map<String, dynamic> v, bool? selected) => MaterialApp(
+        home: Scaffold(body: VoucherTile(v: v, currency: 'D', selected: selected, onTap: () {})));
+    const row = {'id': 1, 'code': 'ABCD1234', 'plan': 'Day', 'price': 25, 'state': 'stock', 'state_label': 'In stock'};
+    await tester.pumpWidget(tile({...row, 'deletable': true}, true));
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    await tester.pumpWidget(tile({...row, 'deletable': false, 'state': 'used', 'state_label': 'Used'}, false));
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+    await tester.pumpWidget(tile({...row, 'deletable': true}, null));      // not choosing: the plain row
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+  });
+
+  testWidgets('a big delete needs the button held, not tapped', (tester) async {
+    var done = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: Center(child: HoldToConfirm(label: 'Hold to move 40 to the bin', color: Colors.red, onConfirmed: () => done++))),
+    ));
+    await tester.tap(find.text('Hold to move 40 to the bin'));
+    await tester.pumpAndSettle();
+    expect(done, 0);                                    // a tap does nothing
+    final g = await tester.startGesture(tester.getCenter(find.text('Hold to move 40 to the bin')));
+    for (var i = 0; i < 14; i++) {
+      await tester.pump(const Duration(milliseconds: 100));   // held for 1.4 s, frame by frame
+    }
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(done, 1);
+  });
+
 }

@@ -36,6 +36,8 @@ enum CallPhase { starting, ringing, connecting, live, reconnecting, ended }
 ///     connection close and are disposed (a renderer drawing from a track being torn down crashes in native code);
 ///     the views themselves are disposed only after all of that ([dispose])
 ///   * the steps of the call go to lib/app/health.dart: if the app stops mid-call, the next start reports where
+///   * the call-in-progress service starts only once the microphone is on, and the screen goes dark while a voice call
+///     is held at the ear — a cheek can no longer press Hang up ([_earCheck], lib/calls/call_service.dart)
 ///   * while live, the line is measured every 2 s ([quality]: round trip, lost audio, relay or direct) — shown as
 ///     signal bars on the call screen and sent with the call's report at the end
 class CallEngine extends ChangeNotifier {
@@ -133,6 +135,7 @@ class CallEngine extends ChangeNotifier {
       await _getMic();
       if (_ended) return _release();
       Health.callStep('microphone on');
+      unawaited(CallService.keep(name: peerName, video: video));   // the call keeps running off screen from here
       if (caller) {
         await _startCaller();
       } else {
@@ -798,6 +801,7 @@ class CallEngine extends ChangeNotifier {
           if (_views) localView.srcObject = cam;
           camOn = true;
           Health.callStep('camera on');
+          unawaited(CallService.keep(video: true));        // the call service now keeps the camera too
           if (!speakerOn) await toggleSpeaker();          // a video call is held away from the ear
         } catch (e) {
           error = _mediaError(e);
@@ -843,6 +847,7 @@ class CallEngine extends ChangeNotifier {
       t?.cancel();
     }
     final summary = <String, dynamic>{..._stats(), 'end': why, 'remote': remote, 'caller': caller};
+    unawaited(CallService.atEar(false));
     await _release();
     WakelockPlus.disable().catchError((_) {});
     unawaited(CallService.end());
@@ -943,8 +948,22 @@ class CallEngine extends ChangeNotifier {
 
   bool get ended => _ended;
 
+  /// A voice call on the earpiece: the screen goes dark while the phone is at the ear, lights up when it is not.
+  /// Not with the speaker on, a camera on either side, or once the call has ended.
+  void _earCheck() {
+    final on = !_ended &&
+        !speakerOn &&
+        !video &&
+        !camOn &&
+        !remoteCam &&
+        !remoteScreen &&
+        (phase == CallPhase.ringing || phase == CallPhase.connecting || phase == CallPhase.live || phase == CallPhase.reconnecting);
+    unawaited(CallService.atEar(on));
+  }
+
   @override
   void notifyListeners() {
+    _earCheck();                                       // every change of the call passes here (deduplicated there)
     if (!_disposed) super.notifyListeners();
   }
 

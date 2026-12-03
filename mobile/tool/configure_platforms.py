@@ -32,7 +32,8 @@ if man.exists():
     s = man.read_text()
     perms = ['INTERNET', 'RECORD_AUDIO', 'CAMERA', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT', 'ACCESS_NETWORK_STATE',
              'CHANGE_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'FOREGROUND_SERVICE', 'WAKE_LOCK', 'VIBRATE',
-             'FOREGROUND_SERVICE_PHONE_CALL', 'FOREGROUND_SERVICE_MICROPHONE', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']
+             'FOREGROUND_SERVICE_PHONE_CALL', 'FOREGROUND_SERVICE_MICROPHONE', 'FOREGROUND_SERVICE_CAMERA',
+             'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']
     add = ''.join(f'    <uses-permission android:name="android.permission.{p}"/>\n' for p in perms
                   if f'android.permission.{p}"' not in s)
     if add:
@@ -71,6 +72,13 @@ if man.exists():
                                         '    <meta-data android:name="com.google.firebase.messaging.default_notification_color"\n'
                                         '            android:resource="@color/taptap_brand"/>\n    </application>', 1)
         say('Android: TapTap notification icon')
+    if 'TapTapCallService' not in s:
+        # The "call in progress" service (MainActivity.kt: TapTapCallService). Not exported; microphone (+ camera for
+        # video); stops with the app's task — a call cannot outlive the app that runs it.
+        s = s.replace('</application>', '    <service android:name=".TapTapCallService" android:exported="false"\n'
+                                        '            android:foregroundServiceType="microphone|camera" android:stopWithTask="true"/>\n'
+                                        '    </application>', 1)
+        say('Android: TapTap call service (keeps a call and its microphone while TapTap is not on screen)')
     if 'default_notification_channel_id' not in s:
         # a push that names no channel (or one this phone does not have yet) still pops up
         s = s.replace('</application>', '    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"\n'
@@ -143,7 +151,8 @@ for act in acts[:1]:
 // Every kind of TapTap push has its own channel at high importance, so Android pops it up on the screen;
 // people can still change each one under Settings → Apps → TapTap → Notifications.
 // Also: the app's health (lib/app/health.dart) — a Java/Kotlin crash's stack trace is kept for the next start, and
-// Android's own record of why the app last stopped (native crash, freeze, killed for memory) is read back.
+// Android's own record of why the app last stopped (native crash with its tombstone, freeze, killed) is read back;
+// and calls (lib/calls/call_service.dart): the "call in progress" service, and the screen going dark at the ear.
 
 import android.Manifest
 import android.app.ActivityManager
@@ -151,9 +160,12 @@ import android.app.ApplicationExitInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -163,6 +175,7 @@ import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
@@ -178,6 +191,8 @@ class MainActivity : FlutterActivity() {{
     private var tone: ToneGenerator? = null
     // lib/calls/call_service.dart: the answer to "may TapTap use Nearby devices (a Bluetooth headset)?"
     private var nearbyAsk: MethodChannel.Result? = null
+    // lib/calls/call_engine.dart: the screen goes dark while the phone is at the ear (no cheek on "Hang up")
+    private var ear: PowerManager.WakeLock? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {{
         keepCrashes()
@@ -187,11 +202,15 @@ class MainActivity : FlutterActivity() {{
 
     override fun onDestroy() {{
         stopSounds()
+        atEar(false)
+        callEvents = null
         super.onDestroy()
     }}
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
+        // native → Dart: "Hang up" pressed on the call-in-progress notification (TapTapCallService)
+        callEvents = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "taptap/call")
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "taptap/notifications").setMethodCallHandler {{ call, result ->
             when (call.method) {{
                 "openSettings" -> {{
@@ -263,6 +282,11 @@ class MainActivity : FlutterActivity() {{
                 "exitReasons" -> result.success(exitReasons(call.argument<Number>("since")?.toLong() ?: 0L))
                 // lib/calls/call_service.dart: Android 12+ needs "Nearby devices" for a Bluetooth headset in calls
                 "nearbyForCalls" -> askNearby(result)
+                // lib/calls/call_service.dart: the call-in-progress notification on / off
+                "callKeep" -> result.success(callKeep(call.argument<Boolean>("on") ?: false,
+                    call.argument<String>("name") ?: "TapTap call", call.argument<Boolean>("video") ?: false))
+                // lib/calls/call_engine.dart: dark screen at the ear during a voice call
+                "atEar" -> result.success(atEar(call.argument<Boolean>("on") ?: false))
                 else -> result.notImplemented()
             }}
         }}
@@ -343,17 +367,20 @@ class MainActivity : FlutterActivity() {{
             for (info in am.getHistoricalProcessExitReasons(packageName, 0, 8)) {{
                 if (info.timestamp <= since) continue
                 var trace = ""
-                if (info.reason == ApplicationExitInfo.REASON_ANR) {{
+                val isNative = info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE
+                if (info.reason == ApplicationExitInfo.REASON_ANR || isNative) {{
                     try {{
                         info.traceInputStream?.use {{ s ->
-                            val buf = ByteArray(16000)
+                            val buf = ByteArray(if (isNative) 96000 else 16000)
                             var n = 0
                             while (n < buf.size) {{
                                 val r = s.read(buf, n, buf.size - n)
                                 if (r <= 0) break
                                 n += r
                             }}
-                            trace = String(buf, 0, n, Charsets.UTF_8)
+                            // ANR: a text dump. Native crash (Android 12+): the tombstone, a protobuf — its readable
+                            // strings (abort message, the libraries and functions on the crashing thread) are kept.
+                            trace = if (isNative) readable(buf, n) else String(buf, 0, n, Charsets.UTF_8)
                         }}
                     }} catch (e: Exception) {{
                     }}
@@ -367,6 +394,70 @@ class MainActivity : FlutterActivity() {{
         }} catch (e: Exception) {{
         }}
         return out
+    }}
+
+    private fun readable(bytes: ByteArray, n: Int): String {{
+        val out = LinkedHashSet<String>()
+        val run = StringBuilder()
+        for (i in 0 until n) {{
+            val c = bytes[i].toInt() and 0xff
+            if (c in 32..126) {{
+                run.append(c.toChar())
+            }} else {{
+                if (run.length >= 6) out.add(run.toString())
+                run.setLength(0)
+                if (out.size >= 240) break
+            }}
+        }}
+        if (run.length >= 6) out.add(run.toString())
+        return out.joinToString("\n").take(12000)
+    }}
+
+    // ── calls ──
+    // Never startForegroundService(): the app is on screen when a call starts, so a plain start is allowed, and the
+    // service makes itself a foreground service at once. Start and stop both reach it through onStartCommand, in
+    // order — a call that ends at once can never stop it before that (which closes the app on Android 8–14).
+    private fun callKeep(on: Boolean, name: String, video: Boolean): Boolean {{
+        val intent = Intent(this, TapTapCallService::class.java)
+        if (on) {{
+            intent.putExtra("name", name).putExtra("video", video)
+        }} else {{
+            intent.action = TapTapCallService.ACTION_STOP
+        }}
+        return try {{
+            startService(intent)
+            true
+        }} catch (e: Exception) {{
+            // not allowed to start from the background: when stopping, it was not running as a foreground service
+            if (!on) {{
+                try {{
+                    stopService(Intent(this, TapTapCallService::class.java))
+                }} catch (ignored: Exception) {{
+                }}
+            }}
+            false
+        }}
+    }}
+
+    private fun atEar(on: Boolean): Boolean {{
+        return try {{
+            if (on) {{
+                if (ear?.isHeld == true) return true
+                val pm = getSystemService(PowerManager::class.java) ?: return false
+                if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return false
+                val lock = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "taptap:call-at-ear")
+                lock.setReferenceCounted(false)
+                lock.acquire(4 * 60 * 60 * 1000L)
+                ear = lock
+            }} else {{
+                val lock = ear
+                ear = null
+                if (lock?.isHeld == true) lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+            }}
+            true
+        }} catch (e: Exception) {{
+            false
+        }}
     }}
 
     private fun askNearby(result: MethodChannel.Result) {{
@@ -423,6 +514,98 @@ class MainActivity : FlutterActivity() {{
 
     companion object {{
         private const val NEARBY_REQUEST = 4711
+        // the Flutter side of "taptap/call" while the app runs (TapTapCallService reports "Hang up" on it)
+        var callEvents: MethodChannel? = null
+    }}
+}}
+
+// The "call in progress" notification while a TapTap call is on (lib/calls/call_service.dart): a foreground service
+// of type microphone (+ camera on video), so Android keeps the call — and its microphone — while TapTap is not on
+// the screen. Started with startService and made a foreground service at once, in onStartCommand; stopped the same
+// way (ACTION_STOP), so start and stop can never cross. If Android refuses the foreground part, it just stops.
+class TapTapCallService : Service() {{
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {{
+        when (intent?.action) {{
+            ACTION_HANGUP -> {{
+                try {{
+                    MainActivity.callEvents?.invokeMethod("hangup", null)
+                }} catch (e: Exception) {{
+                }}
+                stop(startId)
+            }}
+            ACTION_STOP -> stop(startId)
+            else -> {{
+                if (intent == null || !promote(intent.getStringExtra("name") ?: "TapTap call", intent.getBooleanExtra("video", false))) {{
+                    stop(startId)
+                }}
+            }}
+        }}
+        return START_NOT_STICKY
+    }}
+
+    private fun stop(startId: Int) {{
+        try {{
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        }} catch (e: Exception) {{
+        }}
+        stopSelfResult(startId)          // a newer start (the next call) keeps it running
+    }}
+
+    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    private fun promote(name: String, video: Boolean): Boolean {{
+        return try {{
+            val note = notification(name, video)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {{
+                var type = 0
+                if (granted(Manifest.permission.RECORD_AUDIO)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                if (video && granted(Manifest.permission.CAMERA)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                if (type == 0) return false
+                startForeground(NOTE_ID, note, type)
+            }} else {{
+                startForeground(NOTE_ID, note)
+            }}
+            true
+        }} catch (e: Throwable) {{
+            Log.w("TapTapCall", "call notification refused", e)
+            false
+        }}
+    }}
+
+    private fun notification(name: String, video: Boolean): Notification {{
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager != null && manager.getNotificationChannel(CHANNEL) == null) {{
+            val ch = NotificationChannel(CHANNEL, "Call in progress", NotificationManager.IMPORTANCE_LOW)
+            ch.description = "Shown while a TapTap call is on"
+            ch.setSound(null, null)
+            manager.createNotificationChannel(ch)
+        }}
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val open = packageManager.getLaunchIntentForPackage(packageName)
+        open?.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        val hangup = PendingIntent.getService(this, 2, Intent(this, TapTapCallService::class.java).setAction(ACTION_HANGUP), flags)
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+        var icon = resources.getIdentifier("ic_stat_taptap", "drawable", packageName)
+        if (icon == 0) icon = android.R.drawable.sym_call_outgoing
+        b.setContentTitle(name)
+            .setContentText(if (video) "TapTap video call · tap to return" else "TapTap call · tap to return")
+            .setSmallIcon(icon)
+            .setOngoing(true)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setCategory(Notification.CATEGORY_CALL)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Hang up", hangup)
+        if (open != null) b.setContentIntent(PendingIntent.getActivity(this, 1, open, flags))
+        return b.build()
+    }}
+
+    companion object {{
+        const val ACTION_STOP = "taptap.call.STOP"
+        const val ACTION_HANGUP = "taptap.call.HANGUP"
+        private const val CHANNEL = "tt_call_ongoing"
+        private const val NOTE_ID = 7311
     }}
 }}
 

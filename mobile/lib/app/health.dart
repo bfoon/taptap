@@ -216,18 +216,26 @@ class Health {
         'crash native' => 'native',
         'anr' => 'anr',
         'crash' => javaCrash == null ? 'crash' : '',             // already reported with its stack trace
-        'low memory' || 'excessive resources' || 'freezer' || 'signaled' => duringCall(t) ? 'killed' : '',
+        // during a call, every other way the app stopped is reported too — nothing is left unexplained
+        'low memory' || 'excessive resources' || 'freezer' || 'signaled' || 'exit self' || 'dependency died' || 'other' ||
+        'unknown' || 'permission change' || 'initialization failure' =>
+          duringCall(t) ? 'killed' : '',
+        'user requested' || 'user stopped' => duringCall(t) ? 'killed' : '',      // titled apart below
         _ => '',
       };
       if (kind.isEmpty) continue;
       final desc = '${e['description'] ?? ''}'.trim();
+      final where = kind == 'native' ? nativeWhere('${e['trace'] ?? ''}') : '';
       _add({
         'kind': kind,
         'at': t,
         'title': switch (kind) {
-          'native' => 'Native crash${(e['status'] ?? 0) != 0 ? ' (signal ${e['status']})' : ''}${desc.isEmpty ? '' : ': $desc'}',
+          'native' => 'Native crash${(e['status'] ?? 0) != 0 ? ' (signal ${e['status']})' : ''}'
+              '${where.isEmpty ? '' : ' in $where'}${desc.isEmpty ? '' : ': $desc'}',
           'anr' => 'App not responding${desc.isEmpty ? '' : ': $desc'}',
-          'killed' => 'Closed by Android during a call: $reason${desc.isEmpty ? '' : ' ($desc)'}',
+          'killed' => reason.startsWith('user')
+              ? 'Closed from the phone during a call ($reason — swiped away or Force stop)'
+              : 'Closed by Android during a call: $reason${desc.isEmpty ? '' : ' ($desc)'}',
           _ => 'Crash${desc.isEmpty ? '' : ': $desc'}',
         },
         'detail': '${e['trace'] ?? ''}',
@@ -255,6 +263,18 @@ class Health {
         if (c != null) 'video': c['video'],
         if (c?['stats'] is Map) ...(c!['stats'] as Map).cast<String, dynamic>(),
       };
+
+  /// The library a native crash happened in, from its tombstone's readable strings (Android 12+): the first app or
+  /// plugin library on the crashing thread — not the C library or Android's runtime, which only pass the crash on.
+  @visibleForTesting
+  static String nativeWhere(String trace) {
+    const plumbing = {'libc.so', 'libart.so', 'libbase.so', 'liblog.so', 'libutils.so', 'libc++.so', 'libdl.so', 'libm.so'};
+    for (final m in RegExp(r'lib[\w\-.+]*\.so').allMatches(trace)) {
+      final lib = m.group(0)!;
+      if (!plumbing.contains(lib)) return lib;
+    }
+    return '';
+  }
 
   /// ApplicationExitInfo.REASON_* in words.
   @visibleForTesting

@@ -56,22 +56,37 @@ String voucherLine(Map<String, dynamic> v) {
 }
 
 class VoucherTile extends StatelessWidget {
-  const VoucherTile({super.key, required this.v, required this.currency, this.onTap});
+  const VoucherTile({super.key, required this.v, required this.currency, this.onTap, this.onLongPress, this.selected});
   final Map<String, dynamic> v;
   final String currency;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  /// While choosing vouchers (to delete them): ticked or not. Null when not choosing.
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final serial = '${v['serial'] ?? ''}';
+    final choosing = selected != null;
+    final locked = choosing && v['deletable'] == false;       // used: real history, never deleted
     return Card(
+      color: selected == true ? cs.primaryContainer : null,
       child: InkWell(
         borderRadius: BorderRadius.circular(22),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+          padding: EdgeInsets.fromLTRB(choosing ? 6 : 16, 12, 10, 12),
           child: Row(children: [
+            if (choosing)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: locked
+                    ? Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.lock_outline, size: 22, color: cs.onSurfaceVariant))
+                    : Checkbox(value: selected, onChanged: onTap == null ? null : (_) => onTap!()),
+              ),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
@@ -90,7 +105,7 @@ class VoucherTile extends StatelessWidget {
                   Text(voucherLine(v), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
               ]),
             ),
-            if (onTap != null) Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+            if (onTap != null && !choosing) Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
           ]),
         ),
       ),
@@ -100,10 +115,11 @@ class VoucherTile extends StatelessWidget {
 
 /// A batch: plan, holder, how many are left, and a bar of how much of it is sold or used.
 class BatchSummary extends StatelessWidget {
-  const BatchSummary({super.key, required this.batch, required this.currency, this.onTap});
+  const BatchSummary({super.key, required this.batch, required this.currency, this.onTap, this.onLongPress});
   final Map<String, dynamic> batch;
   final String currency;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +133,7 @@ class BatchSummary extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(22),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

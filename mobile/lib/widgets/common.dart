@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class SectionCard extends StatelessWidget {
   const SectionCard({super.key, required this.title, required this.child, this.trailing});
@@ -147,5 +148,89 @@ class Avatar extends StatelessWidget {
           ),
         ),
     ]);
+  }
+}
+
+/// A button you hold for a moment: nothing happens on a stray tap in a pocket or a crowded shop — money collected
+/// from an agent (screens/agents_screen.dart), vouchers moved to the bin (screens/voucher_delete.dart).
+/// [color]: the fill (the app's colour when not given).
+class HoldToConfirm extends StatefulWidget {
+  const HoldToConfirm({super.key, required this.label, required this.onConfirmed, this.enabled = true, this.busy = false, this.color});
+  final String label;
+  final VoidCallback onConfirmed;
+  final bool enabled, busy;
+  final Color? color;
+  @override
+  State<HoldToConfirm> createState() => _HoldToConfirmState();
+}
+
+class _HoldToConfirmState extends State<HoldToConfirm> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed) {
+        HapticFeedback.mediumImpact();
+        widget.onConfirmed();
+        _c.value = 0;
+      }
+    });
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _down() {
+    if (!widget.enabled || widget.busy) return;
+    HapticFeedback.selectionClick();
+    _c.forward();
+  }
+
+  void _up() {
+    if (_c.status != AnimationStatus.completed) _c.reverse();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final fill = widget.color ?? cs.primary;
+    final on = widget.enabled && !widget.busy;
+    return Semantics(
+      button: true,
+      enabled: on,
+      label: widget.label,
+      onLongPress: on ? widget.onConfirmed : null,
+      child: GestureDetector(
+        onTapDown: (_) => _down(),
+        onTapUp: (_) => _up(),
+        onTapCancel: _up,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: SizedBox(
+            height: 56,
+            child: Stack(fit: StackFit.expand, children: [
+              ColoredBox(color: on ? fill.withValues(alpha: .25) : cs.surfaceContainerHighest),
+              AnimatedBuilder(
+                animation: _c,
+                builder: (_, __) => FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: _c.value,
+                  child: ColoredBox(color: fill),
+                ),
+              ),
+              Center(
+                child: widget.busy
+                    ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: cs.onPrimary))
+                    : Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.touch_app_outlined, color: on ? cs.onSurface : cs.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        Text(widget.label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: on ? cs.onSurface : cs.onSurfaceVariant)),
+                      ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }

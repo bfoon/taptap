@@ -463,6 +463,7 @@ class Push {
     if (e is CallEventActionCallAccept) {
       final x = e.callKitParams.extra ?? {};
       final cid = '${x['cid'] ?? ''}';
+      CallService.answeredOnPhone();                   // its service is starting now: not stopped for a few seconds
       Health.crumb('phone call screen: answered');
       if (cid.isNotEmpty) onAccept?.call(cid, '${x['from'] ?? 'Call'}', x['video'] == true);
     } else if (e is CallEventActionCallEnded) {
@@ -496,10 +497,6 @@ class Push {
       }
     } catch (_) {}
     return null;
-  }
-
-  static void endCallUi() {
-    FlutterCallkitIncoming.endAllCalls().catchError((_) {});
   }
 
   /// In-app ringing: the phone's ringtone (looped) and a buzz while the incoming-call screen is up.

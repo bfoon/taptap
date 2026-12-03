@@ -11,6 +11,7 @@ Same rules as the website, through the same code, so the phone can never do more
     POST vouchers/new/             kind=batch  → core/voucher_make.make_batch (= website Generate)
                                    kind=single → one voucher for one customer (= website Single voucher)
     GET  batches/                  batches with how many are left                             vouchers.view
+    …/delete/ and bin/             deleting several vouchers or a batch, and the bin: core/views_mobile_bin.py
 
 Actions go through core/voucher_history.py and core/voucher_bin.py — router updates, history and tracking alerts
 happen exactly as when the buttons are pressed on the website. Members (username + password logins) are left out:
@@ -82,7 +83,8 @@ def _row(v, now):
             'state_label': label, 'ends_at': vh.ends_at(v), 'used_at': v.used_at, 'sold_at': v.sold_at, 'created_at': v.created_at,
             'batch': v.batch.name if v.batch_id and v.batch else '', 'batch_id': v.batch_id,
             'holder': v.agent.name if v.agent_id and v.agent else 'Shop', 'customer': v.customer_name or v.customer_phone,
-            'router': v.router.name if v.router_id and v.router else ''}
+            'router': v.router.name if v.router_id and v.router else '',
+            'deletable': v.used_at is None and v.deleted_at is None}      # the bin's rule (core/voucher_bin.py)
 
 
 @_signed_in
@@ -293,7 +295,8 @@ def _batch_row(b, x):
     return {'id': x.pk, 'name': x.name, 'plan': x.plan.name if x.plan_id and x.plan else '', 'price': x.plan.price if x.plan_id and x.plan else 0,
             'count': x.actual, 'left': x.left, 'used': x.used, 'holder': x.agent.name if x.agent_id and x.agent else 'Shop',
             'settlement': x.get_settlement_display() if x.agent_id else '', 'created_at': x.created_at, 'by': x.created_by_label,
-            'note': x.note, 'print_url': f'/studio/vouchers/print/?batch={x.pk}'}
+            'note': x.note, 'print_url': f'/studio/vouchers/print/?batch={x.pk}',
+            'deletable': max(0, x.actual - x.used)}          # unused vouchers a batch delete would move to the bin
 
 
 @_signed_in

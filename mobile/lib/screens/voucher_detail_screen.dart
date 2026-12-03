@@ -9,6 +9,7 @@ import '../app/state.dart';
 import '../data/store.dart';
 import '../widgets/common.dart';
 import '../widgets/voucher_widgets.dart';
+import 'voucher_delete.dart';
 import 'voucher_fix_sheet.dart';
 import 'vouchers_screen.dart';
 
@@ -234,17 +235,13 @@ class _VoucherDetailScreenState extends State<VoucherDetailScreen> {
     if (r != null) _act('reset_devices', reason: r);
   }
 
+  /// The same sheet as deleting several (screens/voucher_delete.dart): what happens first — its sale leaving finance,
+  /// how its router is told — then the reason.
   Future<void> _delete(Map<String, dynamic> v) async {
-    final r = await _reason(
-      title: 'Delete ${v['code']}',
-      text: 'It moves to the bin with your reason and comes off the router. Its code is never issued again. '
-          'A sale on it is taken out of finance.',
-      button: 'Move to the bin',
-      required: true,
-      danger: true,
-      quick: const ['Printed by mistake', 'Damaged card', 'Duplicate'],
-    );
-    if (r != null) _act('delete', reason: r);
+    final d = await deleteVouchers(context, [widget.id]);
+    if (d == null || !mounted || toI(d['deleted']) == 0) return;
+    Store.I.remove(_path);
+    Navigator.of(context).pop(<String, dynamic>{'deleted': true, 'id': widget.id});
   }
 
   // ── sharing ──

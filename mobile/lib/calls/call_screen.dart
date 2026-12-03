@@ -13,6 +13,20 @@ import '../push/push.dart';
 import 'call_engine.dart';
 import 'call_service.dart';
 
+/// Closes the screen [context] belongs to — never whatever is on top of it. Navigator.pop() closes the TOP screen:
+/// when a call screen opened over the ringing screen (answered on the phone's call screen), the ringing screen's
+/// "ring stopped" check popped the call that had just been answered.
+void closeOwnScreen(BuildContext context) {
+  final route = ModalRoute.of(context);
+  if (route == null) return;
+  final nav = Navigator.of(context);
+  if (route.isCurrent) {
+    nav.pop();
+  } else if (route.isActive) {
+    nav.removeRoute(route);
+  }
+}
+
 /// Opens a call screen (outgoing from a conversation, or joining a ringing call).
 ///
 /// One call at a time: a second "answer" for a call that is already open (the phone's call screen and the app's
@@ -33,7 +47,7 @@ Future<void> openCall(BuildContext context, CallEngine engine) async {
     Health.error(e, st, where: 'openCall');
   } finally {
     app.activeCall = null;
-    Push.endCallUi();
+    CallService.tidy();                               // what the phone's call screen may still show
     unawaited(Health.flush());                         // how the call went (and anything else waiting)
   }
 }
@@ -63,7 +77,7 @@ class _CallScreenState extends State<CallScreen> {
       _closing = true;
       HapticFeedback.mediumImpact();
       Timer(const Duration(milliseconds: 1800), () {
-        if (mounted) Navigator.of(context).pop();
+        if (mounted) closeOwnScreen(context);
       });
     }
   }
@@ -176,7 +190,10 @@ class _CallScreenState extends State<CallScreen> {
                     _Btn(icon: Icons.volume_up, label: 'Speaker', on: e.speakerOn, onTap: e.toggleSpeaker),
                     _Btn(icon: e.camOn ? Icons.videocam : Icons.videocam_off, label: 'Camera', on: e.camOn, onTap: e.toggleCamera),
                     if (e.camOn) _Btn(icon: Icons.cameraswitch, label: 'Flip', onTap: e.flipCamera),
-                    _Btn(icon: Icons.call_end, label: e.liveAt == null && e.caller ? 'Cancel' : 'End', danger: true, onTap: () => e.hangup()),
+                    _Btn(icon: Icons.call_end, label: e.liveAt == null && e.caller ? 'Cancel' : 'End', danger: true, onTap: () {
+                      Health.callStep('end pressed');            // the call's report tells a press from a drop
+                      e.hangup();
+                    }),
                   ]),
                 ),
             ]),
@@ -298,7 +315,7 @@ class _IncomingCallScreenState extends State<IncomingCallScreen> {
     _closed = true;
     _check?.cancel();
     Push.ringtone(false);
-    Navigator.of(context).pop();
+    closeOwnScreen(context);
   }
 
   @override
