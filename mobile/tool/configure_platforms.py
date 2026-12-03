@@ -410,7 +410,7 @@ class MainActivity : FlutterActivity() {{
             }}
         }}
         if (run.length >= 6) out.add(run.toString())
-        return out.joinToString("\n").take(12000)
+        return out.joinToString("\\n").take(12000)
     }}
 
     // ── calls ──
