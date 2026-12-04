@@ -188,6 +188,8 @@ CELERY_TASK_ROUTES['core.tasks.forget_mac_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.push_members_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.instant_router_task'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.plan_rollout_task'] = {'queue': 'vouchers'}
+# Internet lines › Automatic main line (core/line_speed.py): due speed tests and a fresh look every 10 minutes.
+CELERY_BEAT_SCHEDULE['taptap-line-auto'] = {'task': 'core.tasks.line_auto_task', 'schedule': 600.0, 'options': {'expires': 300}}
 
 # Ready to browse (core/voucher_ready.py): vouchers whose push failed are retried every few seconds instead of
 # waiting for the next full sync; the login page waits at most READY_API_WAIT s for a Direct API / Tunnel push.

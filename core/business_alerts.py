@@ -257,10 +257,40 @@ def _fup_slowed(business, rule, now):
     return n >= th, str(n), f'{n} customers slowed by fair usage', f'{n} customers are on reduced speed (alert at {th}).', '/security/fair-usage/slowed/'
 
 
+def _sales_drop(business, rule, now):
+    """A router sells clearly less than it usually does at this time of day (core/sales_watch.py)."""
+    from .sales_watch import describe, drops
+    p = rule.params
+    h_from, h_to = p.get('open_from'), p.get('open_to')
+    hr = timezone.localtime(now).hour
+    if h_from not in (None, '') and h_to not in (None, ''):
+        a, b = _int(h_from, 0, 0, 23), _int(h_to, 23, 0, 24)
+        if not (a <= hr < b if a <= b else (hr >= a or hr < b)):
+            return False, '', '', '', ''        # outside opening hours: no alarm
+    found = drops(business, p, now)
+    if not found:
+        return False, '', '', '', ''
+    cur = business.currency or ''
+    ids = ','.join(str(d['router_id']) for d in sorted(found, key=lambda d: d['router_id']))
+    if len(found) == 1:
+        d = found[0]
+        title = f'Sales down on {d["router"]}: {d["now"]} in {d["hours"]} h (usually {d["usual"]:g})'
+        link = f'/routers/{d["router_id"]}/control/'
+    else:
+        title = f'Sales down on {len(found)} routers'
+        link = '/sales/today/'
+    body = ' '.join(describe(d, cur) for d in found[:3])
+    why = found[0].get('why') or []
+    if why:
+        body += ' ' + why[0]
+    return True, ids, title, body, link
+
+
 CHECKS = {'stock_low': lambda b, r, n: _stock(b, r, n), 'stock_restocked': lambda b, r, n: _stock(b, r, n, restock=True),
           'no_sales': _no_sales, 'daily_revenue': _daily_revenue, 'router_offline': _router_offline, 'online_high': _online_high,
           'agent_debt': _agent_debt, 'members_expiring': _members_expiring, 'fup_slowed': _fup_slowed,
-          'agent_stock_low': _agent_stock_low, 'agent_collection_due': _agent_collection_due, 'agent_collected': _agent_collected}
+          'agent_stock_low': _agent_stock_low, 'agent_collection_due': _agent_collection_due, 'agent_collected': _agent_collected,
+          'sales_drop': _sales_drop}
 
 
 def quiet_now(rule, now):
@@ -310,7 +340,7 @@ def evaluate(business, now=None, force=False):
             rule.save(update_fields=list(dict.fromkeys(fields + ['last_value', 'firing'])))
             continue
         if ok:
-            changed = rule.kind in ('router_offline', 'members_expiring', 'agent_stock_low', 'agent_collection_due') and value and \
+            changed = rule.kind in ('router_offline', 'members_expiring', 'agent_stock_low', 'agent_collection_due', 'sales_drop') and value and \
                 (not rule.last_value or not set(value.split(',')) <= set(rule.last_value.split(',')))
             due = rule.repeat_hours and rule.last_fired_at and now - rule.last_fired_at >= timedelta(hours=rule.repeat_hours)
             if title and (not rule.firing or changed or due):
@@ -350,6 +380,7 @@ PRESETS = [
     ('stock_restocked', 'Stock is back', {'threshold': 20}, 'info', 0),
     ('router_offline', 'Router offline 5 min', {'minutes': 5}, 'danger', 1),
     ('no_sales', 'No sale for 3 hours (08:00–22:00)', {'hours': 3, 'open_from': 8, 'open_to': 22}, 'warning', 0),
+    ('sales_drop', 'Sales fell on a router (3 h, 50% below usual)', {'hours': 3, 'drop': 50, 'open_from': 8, 'open_to': 22}, 'warning', 0),
     ('agent_stock_low', 'Agent has fewer than 10 vouchers', {'threshold': 10}, 'warning', 12),
     ('agent_collection_due', 'Agent cash not handed in for 7 days', {'days': 7}, 'warning', 24),
     ('agent_collected', 'Agent handed in cash', {}, 'info', 0),

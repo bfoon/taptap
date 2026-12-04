@@ -333,7 +333,8 @@ def event_rule_save(request):
     USES = {'stock_low': ('threshold',), 'stock_restocked': ('threshold',), 'no_sales': ('hours', 'open_from', 'open_to'),
             'daily_revenue': ('amount',), 'router_offline': ('minutes',), 'online_high': ('threshold',), 'agent_debt': ('amount',),
             'members_expiring': ('hours',), 'fup_slowed': ('threshold',), 'agent_stock_low': ('threshold',),
-            'agent_collection_due': ('days', 'amount'), 'agent_collected': ('amount',)}
+            'agent_collection_due': ('days', 'amount'), 'agent_collected': ('amount',),
+            'sales_drop': ('hours', 'drop', 'open_from', 'open_to')}
     for k in USES.get(kind, ()):
         v = num(k)
         if v not in (None, ''):
@@ -342,7 +343,7 @@ def event_rule_save(request):
     if chosen and p.get('plans_all') != 'on':   # several plans (empty or "All plans" = every plan)
         known = set(business.plans.values_list('name', flat=True))
         params['plans'] = [n[:120] for n in chosen if n in known]
-    if kind in ('stock_low', 'stock_restocked') and p.get('router', '').isdigit() and business.routers.filter(pk=int(p['router'])).exists():
+    if kind in ('stock_low', 'stock_restocked', 'sales_drop') and p.get('router', '').isdigit() and business.routers.filter(pk=int(p['router'])).exists():
         params['router'] = int(p['router'])
     picked = [int(x) for x in p.getlist('agents') if str(x).isdigit()] if kind.startswith('agent_') else []
     if picked and p.get('agents_all') != 'on':   # several agents (empty or "All agents" = every agent, now and later)

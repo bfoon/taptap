@@ -14,7 +14,9 @@ import 'chat_screens.dart';
 import 'complaints_screen.dart';
 import 'fit_screen.dart';
 import 'more_screen.dart';
+import 'router_lines_screen.dart';
 import 'router_schedules_screen.dart';
+import 'routers_screen.dart';
 import 'today_screen.dart';
 import 'voucher_detail_screen.dart';
 import 'vouchers_screen.dart';
@@ -142,7 +144,15 @@ class _ShellState extends State<Shell> {
     final b = RegExp(r'^/batches/(\d+)/').firstMatch(link);
     final sched = RegExp(r'^/routers/schedules/(?:\?router=(\d+))?').firstMatch(link);
     final agent = RegExp(r'^/finance/agents/(\d+)/').firstMatch(link);
-    if (ctx != null && app.canDo('agents') && agent != null) {
+    final lines = RegExp(r'^/routers/(\d+)/internet/').firstMatch(link);
+    final router = RegExp(r'^/routers/(\d+)/').firstMatch(link);
+    if (ctx != null && app.canDo('routers') && lines != null) {
+      // the main line changed by itself, a line advice: Speed & main line of that router
+      openRouterLines(ctx, routerId: int.parse(lines.group(1)!), routerName: 'Router');
+    } else if (ctx != null && app.canDo('routers') && router != null && sched == null) {
+      // a router selling less than usual, a router page: that router's tab
+      Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => RoutersScreen(initialRouter: int.parse(router.group(1)!))));
+    } else if (ctx != null && app.canDo('agents') && agent != null) {
       openAgent(ctx, int.parse(agent.group(1)!), 'Agent');          // an alert about an agent: their page in the app
     } else if (ctx != null && app.canDo('routers') && sched != null) {
       // a scheduled restart / shutdown: its heads-up (with Skip) or how it went

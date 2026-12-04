@@ -14,7 +14,9 @@ class NetTest(models.Model):
              # Speed per device (core/device_lanes.py)
              ('lanes', 'Speed per device'), ('lanefix', 'Speed per device fix'),
              # the Connection lab in two small steps (core/conn_lab.py)
-             ('labq', 'Connection lab'), ('labd', 'Connection lab (details)')]
+             ('labq', 'Connection lab'), ('labd', 'Connection lab (details)'),
+             # each internet line's own speed, and TapTap ↔ router (core/line_speed.py)
+             ('wanspeed', 'Line speed'), ('reach', 'TapTap ↔ router')]
     STATUS = [('running', 'Running'), ('waiting', 'Waiting for the router'), ('done', 'Done'), ('failed', 'Failed')]
     business = models.ForeignKey('core.Business', on_delete=models.CASCADE, related_name='net_tests')
     router = models.ForeignKey('core.Router', on_delete=models.CASCADE, related_name='net_tests')

@@ -381,3 +381,24 @@ def plan_rollout_task(change_id, only_failed=False):
     """A plan's new devices / speed sent to the router profile on each of its routers (core/plan_edit.py)."""
     from .plan_edit import run_rollout
     return run_rollout(change_id, only_failed)
+
+
+@shared_task(ignore_result=True)
+def line_speed_task(test_ids):
+    """Speed tests of a Direct API / Tunnel router's internet lines, one after the other (core/line_speed.py)."""
+    from .line_speed import run_batch
+    return run_batch(test_ids)
+
+
+@shared_task(ignore_result=True)
+def line_auto_router_task(router_id, why='test'):
+    """Automatic main line: make the fastest working line main when it is clearly faster (core/line_speed.py)."""
+    from .line_speed import auto_router
+    auto_router(router_id, why)
+
+
+@shared_task(ignore_result=True)
+def line_auto_task():
+    """Every 10 minutes: Automatic routers get their due speed tests and a fresh look (core/line_speed.py)."""
+    from .line_speed import periodic
+    periodic()

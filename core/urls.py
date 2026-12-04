@@ -17,6 +17,7 @@ from . import views_mobile as vmob
 from . import views_mobile_vouchers as vmobv
 from . import views_mobile_bin as vmobbin
 from . import views_mobile_routers as vmobr
+from . import views_mobile_lines as vmoblines
 from . import views_mobile_cash as vmobcash
 from . import views_mobile_reports as vmobrep
 from . import views_instant as vinstant
@@ -120,6 +121,10 @@ urlpatterns = [
     path('api/mobile/v1/reports/',vmobrep.reports,name='mobile_reports'),
     path('api/mobile/v1/routers/',vmobr.routers,name='mobile_routers'), path('api/mobile/v1/routers/<int:pk>/',vmobr.router,name='mobile_router'),
     path('api/mobile/v1/routers/<int:pk>/move/',vmobr.router_move,name='mobile_router_move'),
+    path('api/mobile/v1/routers/<int:pk>/lines/',vmoblines.lines,name='mobile_router_lines'),
+    path('api/mobile/v1/routers/<int:pk>/lines/live/',vmoblines.lines_live,name='mobile_router_lines_live'),
+    path('api/mobile/v1/routers/<int:pk>/lines/tests/',vmoblines.lines_tests,name='mobile_router_lines_tests'),
+    path('api/mobile/v1/routers/<int:pk>/lines/main/',vmoblines.lines_main,name='mobile_router_lines_main'),
     path('api/mobile/v1/schedules/',vrsched.mobile,name='mobile_router_schedules'),
     path('routers/schedules/',vrsched.router_schedules,name='router_schedules'), path('routers/schedules/save/',vrsched.router_schedule_save,name='router_schedule_save'),
     path('routers/schedules/action/',vrsched.router_schedule_action,name='router_schedule_action'),

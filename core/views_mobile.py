@@ -429,6 +429,13 @@ def home(request):
         pulse['complaints'] = len({norm_code(c) for c in VoucherReport.objects.filter(business=b, status='open').values_list('code', flat=True)})
     out['pulse'] = pulse
     out['calls'] = _customer_calls(b, limit=4, today=True)
+    try:        # routers down, routers selling less than usual: bands at the top of Today (core/views_mobile_lines.py)
+        from .views_mobile_lines import attention
+        out['attention'] = attention(b, perms)
+    except Exception:
+        import logging
+        logging.getLogger('taptap.mobile').exception('home attention for business %s', b.pk)
+        out['attention'] = []
     return JsonResponse(clean(out))
 
 

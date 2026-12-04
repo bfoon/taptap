@@ -1,9 +1,9 @@
-**TapTap 1.10 — delete vouchers and batches, and calls that stay up**
+**TapTap 1.11 — your internet lines, live, and a heads-up when something is wrong**
 
-- **Delete vouchers on the phone, like on the website.** Hold a voucher to choose several (or tap **All unused**), then **Delete**. Before anything happens TapTap shows exactly what will: how many go to the bin, which stay (used vouchers are history), the money taken out of finance for sold ones, and how each router is told. Big deletes are confirmed by holding the button.
-- **Delete a batch**: hold it in Batches, or the bin icon on the batch's page. Its unused vouchers go; used ones keep the batch.
-- **The bin** (icon at the top of Vouchers): who deleted what, when and why — and whether each code is off its router yet.
-- **Calls no longer end themselves at your ear.** The screen goes dark while you hold the phone to your ear, so your cheek cannot press End.
-- **No more closing at the start or end of a call.** The "call in progress" notification is now TapTap's own and can never be stopped before Android has started it — the moment the app used to close.
-- Answering on the phone's call screen while TapTap was also ringing no longer drops the call you just answered.
-- If the app ever closes in a call again, TapTap now learns which part crashed (and whether the phone closed it), so it can be fixed fast.
+- **See each internet line's speed.** On a router's page, the new **Internet lines** card shows the download and upload of every line right now — with two gateways you see two speeds. Tap **Speed & main line** for the full view: a 3-minute speed graph per line, how full each line is, and its tested speed.
+- **Speed tests.** Test each line on its own from the router to the internet (TapTap makes sure the test really went through that line), and test the road between TapTap and the router. A strip at the top shows every hop: this phone → TapTap → router → internet.
+- **Choose the main line.** Make any line the main one: TapTap shows what will happen first, and the router keeps a safety timer. Or switch on **Automatic**: TapTap keeps the fastest working line as main, and the router moves customers to the backup by itself the moment the main line fails.
+- **A slow line cannot be main.** A line that is down, not tested, losing pings or much slower than another line is refused — TapTap says why and what to do instead.
+- **Advice** for each router's lines: a faster line waiting as backup, a line nearly full, a line losing pings, speeds that are old.
+- **Router down? You see it first.** A red band at the top of Today names the router, how long it has been offline and what to check.
+- **Sales fell on a router?** TapTap compares each router's last 3 hours with the same hours of the last 7 days. When it sells clearly less than usual you get a notification and an amber band on Today — with what may explain it (offline, nobody connected, no vouchers left, slow internet).

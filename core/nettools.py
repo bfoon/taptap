@@ -40,11 +40,14 @@ KINDS = {
     'lanepin': 'Line switch', 'laneoff': 'Line release', 'dhcp': 'DHCP lease', 'dhcpset': 'DHCP lease change',
     'lanes': 'Speed per device', 'lanefix': 'Speed per device fix',
     'labq': 'Connection lab', 'labd': 'Connection lab (details)',
+    # each internet line's own speed, and TapTap ↔ router (core/line_speed.py) — started from Internet lines / the app
+    'wanspeed': 'Line speed', 'reach': 'TapTap ↔ router',
 }
 DROPS_LINES = 60                 # the latest hotspot sign-outs read from the router's log
 PATH_KINDS = ('whoami', 'hops')       # core/pathtrace.py
 LAB_KINDS = ('client', 'cspeed', 'slowscan', 'lane', 'lanepin', 'laneoff', 'dhcp', 'dhcpset',
              'lanes', 'lanefix', 'labq', 'labd')   # core/conn_lab.py (lanes: core/device_lanes.py)
+LINE_KINDS = ('wanspeed', 'reach')    # core/line_speed.py
 
 CHECK_IPS = ('1.1.1.1', '8.8.8.8')
 CHECK_NAME = 'google.com'
@@ -115,7 +118,7 @@ def is_ip(v):
 
 def clean_params(kind, data):
     """Validated parameters for one test (raises ValueError with a readable message)."""
-    if kind not in KINDS or kind == 'mypath' or kind in LAB_KINDS:      # lab tests are built by core/views_flow.py only
+    if kind not in KINDS or kind == 'mypath' or kind in LAB_KINDS or kind in LINE_KINDS:   # built by core/views_flow.py / core/line_speed.py only
         raise ValueError('Unknown test.')
     if kind in PATH_KINDS:
         from .pathtrace import clean
@@ -654,6 +657,9 @@ def summary(test):
     if test.kind in LAB_KINDS:
         from .conn_lab import summary as lab_summary
         return lab_summary(test)
+    if test.kind in LINE_KINDS:
+        from .line_speed import summary as line_summary
+        return line_summary(test)
     if test.kind in ('doctor', 'drops', 'blinks'):
         return r.get('title', '')
     if test.kind == 'ping':
@@ -711,6 +717,9 @@ def link_body(cmd, url, check, nonce_value):
     elif kind in LAB_KINDS:
         from .conn_lab import link_body as lab_body
         body = lab_body(kind, p, rs)
+    elif kind in LINE_KINDS:
+        from .line_speed import link_body as line_body
+        body = line_body(kind, p, rs, url)
     elif kind == 'ping':
         body = (_resolve(rs, target) + ':if ([:len $ip] > 0) do={ :set out ("ip=" . $ip . "\\n"); '
                 f':for i from=1 to={int(p["count"])} do={{ ' + _ping_snippet('$ip', 1, p['size'], 'r=') + ':delay 400ms } }; ')
@@ -899,6 +908,10 @@ def receive_link(cmd, body):
         if t.kind in LAB_KINDS:
             from .conn_lab import parse_link as lab_parse
             res = lab_parse(t.router, t.kind, t.params, _lines(body))
+        elif t.kind in LINE_KINDS:
+            from .line_speed import parse_link as line_parse
+            res = line_parse(t, _lines(body))
+            res['failed'] = not res.get('ok')
         else:
             res = parse_link(t.kind, t.params, body)
     except Exception as exc:  # noqa: BLE001 — the router must not be told "error" and retry for 6 minutes
@@ -915,6 +928,13 @@ def receive_link(cmd, body):
     failed = bool(res.pop('failed', False))
     t.result, t.status, t.finished_at = res, ('failed' if failed else 'done'), timezone.now()
     t.save(update_fields=['result', 'status', 'finished_at'])
+    if t.kind in LINE_KINDS:
+        try:
+            from .line_speed import after_link
+            after_link(t)
+        except Exception:
+            import logging
+            logging.getLogger('taptap.nettools').exception('line speed after test %s', t.pk)
     return t
 
 

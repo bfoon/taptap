@@ -17,6 +17,7 @@ class EventRule(models.Model):
         ('agent_collected', 'An agent handed in cash'),
         ('members_expiring', 'Members are about to expire'),
         ('fup_slowed', 'Customers slowed by fair usage'),
+        ('sales_drop', 'Sales on a router fell below usual'),
     ]
     LEVELS = [('info', 'Info'), ('warning', 'Warning'), ('danger', 'Urgent')]
     business = models.ForeignKey('core.Business', on_delete=models.CASCADE, related_name='event_rules')

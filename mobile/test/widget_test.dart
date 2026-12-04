@@ -11,6 +11,8 @@ import 'package:taptap_app/app/version.dart';
 import 'package:taptap_app/calls/call_screen.dart';
 import 'package:taptap_app/screens/agents_screen.dart';
 import 'package:taptap_app/screens/notifications_screen.dart';
+import 'package:taptap_app/screens/router_lines_screen.dart';
+import 'package:taptap_app/widgets/attention_band.dart';
 import 'package:taptap_app/widgets/common.dart';
 import 'package:taptap_app/widgets/push_banner.dart';
 import 'package:taptap_app/widgets/voucher_widgets.dart';
@@ -271,4 +273,112 @@ void main() {
     expect(done, 1);
   });
 
+  group('internet lines', () {
+    test('speeds as people read them', () {
+      expect(mbpsText(null), '–');
+      expect(mbpsText(3.14159), '3.1');
+      expect(mbpsText(42.6), '43');
+      expect(mbpsText('8'), '8.0');
+    });
+  });
+
+  testWidgets('a line shows its speed now, its test and why it cannot be main', (tester) async {
+    var tests = 0, mains = 0;
+    Widget tile(Map<String, dynamic> line) => MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: LineSpeedTile(
+                line: line,
+                color: Colors.blue,
+                history: const [1, 4, 2, 8],
+                canChooseMain: true,
+                onTest: () => tests++,
+                onMain: () => mains++,
+              ),
+            ),
+          ),
+        );
+    final slow = {
+      'interface': 'ether5', 'label': 'QCell', 'up': true, 'role': 'backup', 'rx_mbps': 1.5, 'tx_mbps': 0.2, 'capacity': 4,
+      'test': {'mbps': 4, 'ms': 80, 'loss': 0, 'ago': '2 h ago'},
+      'verdict': {'state': 'slow', 'can_main': false, 'text': 'QCell does 4.0 Mbit/s; Starlink does 60 Mbit/s — 15.0× more.'},
+    };
+    await tester.pumpWidget(tile(slow));
+    expect(find.text('BACKUP'), findsOneWidget);
+    expect(find.text('1.5'), findsOneWidget);
+    expect(find.text('4.0 Mbit/s tested'), findsOneWidget);
+    expect(find.textContaining('15.0× more'), findsOneWidget);
+    expect(find.text('38% of its 4.0 Mbit/s in use'), findsOneWidget);
+    await tester.tap(find.text('Test'));
+    expect(tests, 1);
+    expect(find.text('Make main'), findsOneWidget);                     // shown, the server says why it cannot
+    final untested = {
+      'interface': 'ether3', 'label': 'Africell', 'up': true, 'role': 'spare', 'rx_mbps': 0, 'tx_mbps': 0,
+      'verdict': {'state': 'untested', 'can_main': false, 'text': 'Africell has not been tested yet.'},
+    };
+    await tester.pumpWidget(tile(untested));
+    expect(find.text('Test & make main'), findsOneWidget);
+    await tester.tap(find.text('Test & make main'));
+    expect(mains, 1);
+    final main = {...slow, 'role': 'main', 'carrying': true};
+    await tester.pumpWidget(tile(main));
+    expect(find.text('MAIN'), findsOneWidget);
+    expect(find.text('Make main'), findsNothing);                        // it already carries everyone
+  });
+
+  testWidgets('advice has its one action', (tester) async {
+    var done = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AdviceTile(
+          item: const {'tone': 'warn', 'icon': 'speed', 'title': 'QCell is 3× faster than your main line', 'text': 'Make QCell the main line.',
+                       'action': {'kind': 'main', 'interface': 'ether5', 'label': 'Make QCell main'}},
+          onAction: () => done++,
+        ),
+      ),
+    ));
+    expect(find.text('QCell is 3× faster than your main line'), findsOneWidget);
+    await tester.tap(find.text('Make QCell main'));
+    expect(done, 1);
+  });
+
+  testWidgets('the road shows each hop as measured', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: RoadStrip(
+          phoneMs: 120,
+          reach: {'ok': true, 'api_ms': 45, 'mbps': 18.2},
+          routerName: 'Kerr',
+          carrying: {'label': 'Starlink', 'test': {'mbps': 60}},
+        ),
+      ),
+    ));
+    expect(find.text('120 ms'), findsOneWidget);
+    expect(find.text('45 ms · 18 Mbit/s'), findsOneWidget);
+    expect(find.text('60 Mbit/s'), findsOneWidget);
+  });
+
+  testWidgets('a router that is down gets a band with what to check', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AttentionBand(
+          item: const {
+            'kind': 'router_down', 'level': 'danger', 'router_id': 3, 'title': 'Beach is offline',
+            'text': 'TapTap cannot reach it for 25 min. Customers on it cannot log in or buy.',
+            'advice': ['Check that it has power (lights on).', 'Then its internet line.'],
+          },
+          onOpen: () => opened++,
+        ),
+      ),
+    ));
+    expect(find.text('Beach is offline'), findsOneWidget);
+    expect(find.text('→ Check that it has power (lights on).'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.expand_more));
+    await tester.pump();
+    expect(find.text('What to check'), findsOneWidget);
+    expect(find.text('Then its internet line.'), findsOneWidget);
+    await tester.tap(find.text('Beach is offline'));
+    expect(opened, 1);
+  });
 }

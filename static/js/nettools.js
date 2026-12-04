@@ -10,7 +10,7 @@
   var LABEL = { ping: 'Address to ping', trace: 'Trace the path to', dns: 'Name to look up', web: 'Website' };
   var CHIPS = { ping: ['8.8.8.8', '1.1.1.1', 'google.com'], trace: ['8.8.8.8', '1.1.1.1', 'facebook.com'],
                 dns: ['google.com', 'facebook.com', 'whatsapp.net', 'youtube.com'], web: ['google.com', 'facebook.com', 'youtube.com', 'web.whatsapp.com'] };
-  var ICON = { blinks: 'bi-lightning', drops: 'bi-person-dash', mypath: 'bi-bezier', whoami: 'bi-crosshair', hops: 'bi-diagram-2', doctor: 'bi-heart-pulse', ping: 'bi-broadcast', trace: 'bi-bezier2', dns: 'bi-signpost-split', web: 'bi-window', speed: 'bi-speedometer2' };
+  var ICON = { blinks: 'bi-lightning', drops: 'bi-person-dash', mypath: 'bi-bezier', whoami: 'bi-crosshair', hops: 'bi-diagram-2', doctor: 'bi-heart-pulse', ping: 'bi-broadcast', trace: 'bi-bezier2', dns: 'bi-signpost-split', web: 'bi-window', speed: 'bi-speedometer2', wanspeed: 'bi-signpost-split', reach: 'bi-arrow-left-right' };
   var devices = [].map.call(document.querySelectorAll('#ntSuggest option'), function (o) { return o.textContent && /^\d/.test(o.value) && !/^(8\.8\.8\.8|1\.1\.1\.1)$/.test(o.value) ? o.value : null; }).filter(Boolean).slice(0, 3);
   CHIPS.ping = CHIPS.ping.concat(devices);
 
@@ -156,7 +156,8 @@
   function draw(t) {
     if (t.kind === 'doctor') { drawDoctor(t); out.innerHTML = '<div class="nt-hint">Internet check result is shown at the top of the page.</div>'; return; }
     if (t.status === 'failed') { out.innerHTML = head(t, 'failed', 'bad') + '<p class="nt-note">' + esc((t.result || {}).error || 'The test failed.') + '</p>'; return; }
-    var fn = ({ ping: function () { drawPing(t.result, t); }, trace: drawTrace, dns: drawDns, web: drawWeb, speed: drawSpeed, drops: drawDrops, blinks: drawBlinks })[t.kind];
+    var fn = ({ ping: function () { drawPing(t.result, t); }, trace: drawTrace, dns: drawDns, web: drawWeb, speed: drawSpeed, drops: drawDrops, blinks: drawBlinks, wanspeed: drawSpeed })[t.kind];
+    if (!fn && t.kind === 'reach') { out.innerHTML = head(t, t.result && t.result.ok ? 'ok' : 'failed', t.result && t.result.ok ? 'ok' : 'bad') + '<p class="nt-note">' + esc((t.result || {}).note || '') + '</p>'; return; }
     if (fn) fn(t);
   }
   // Why the internet blinks: the router's blink watch + its log, side by side (core/blink_watch.py)
@@ -270,7 +271,7 @@
     stopKeep();
     if (t.kind === 'mypath' || t.kind === 'whoami' || t.kind === 'hops') { mode('mine'); document.dispatchEvent(new CustomEvent('nt:show', { detail: t })); return; }
     if (t.kind === 'doctor') { mode('router'); drawDoctor(t); return; }
-    if (t.kind !== tool) show(t.kind);
+    if (t.kind !== tool && t.kind !== 'wanspeed' && t.kind !== 'reach') show(t.kind);   // Internet lines tests: no tab here
     if (t.target && LABEL[t.kind]) { target.value = t.target; remembered[t.kind] = t.target; }
     if (t.status === 'waiting') { out.innerHTML = head(t, 'waiting', 'warn') + '<p class="nt-note">' + esc((t.result && t.result.note) || 'Still waiting for the router.') + '</p>'; return; }
     draw(t);

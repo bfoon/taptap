@@ -10,9 +10,11 @@ import '../app/format.dart';
 import '../app/state.dart';
 import '../data/store.dart';
 import '../data/sync_engine.dart';
+import '../widgets/attention_band.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
 import '../widgets/quick_actions.dart';
+import 'routers_screen.dart';
 import 'sales_detail_screen.dart';
 
 /// The first page: today's sales, live — plus what needs you right now (complaints, missed customer calls, messages).
@@ -188,6 +190,19 @@ class _TodayScreenState extends State<TodayScreen> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
               sliver: SliverList.list(children: [
                 if (_err != null) ErrorCard(message: _err!, onRetry: _load),
+                // what needs you now: a router down, a router selling less than usual (core/views_mobile_lines.py)
+                if (_isToday)
+                  for (final a in asMaps(_home?['attention'])) ...[
+                    AttentionBand(
+                      key: ValueKey('band-${a['kind']}-${a['router_id']}'),
+                      item: a,
+                      onOpen: app.canDo('routers') && a['router_id'] != null
+                          ? () => Navigator.of(context)
+                              .push(MaterialPageRoute(builder: (_) => RoutersScreen(initialRouter: toI(a['router_id']))))
+                          : null,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                 if (!app.canDo('sales'))
                   const InfoCard(icon: Icons.lock_outline, title: 'Daily sales are not part of your role', text: 'Ask the owner if you need them.')
                 else ...[

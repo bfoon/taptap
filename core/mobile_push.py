@@ -474,6 +474,7 @@ ALERT_PERMS = {
     'router_offline': {'network.manage'}, 'router_schedule': {'network.manage'}, 'online_high': {'network.manage'}, 'fup_slowed': {'network.manage', 'vouchers.support'},
     'agent_debt': {'finance.agents', 'agents.view', 'finance.collect'}, 'agent_stock_low': {'finance.agents', 'agents.view', 'vouchers.create'},
     'agent_collection_due': {'finance.agents', 'finance.collect'}, 'agent_collected': {'finance.agents', 'finance.collect'},
+    'sales_drop': {'sales.daily', 'reports.view', 'network.manage'}, 'line_main': {'network.manage'},
 }
 
 

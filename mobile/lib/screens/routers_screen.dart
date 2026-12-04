@@ -11,6 +11,7 @@ import '../data/store.dart';
 import '../data/sync_engine.dart';
 import '../widgets/common.dart';
 import 'quick_sell.dart';
+import 'router_lines_screen.dart';
 import 'router_move_sheet.dart';
 import 'router_schedules_screen.dart';
 
@@ -559,6 +560,9 @@ class _RouterTabState extends State<RouterTab> {
           if (widget.can['move'] == true)
             _ActionButton(icon: Icons.drive_file_move_outline, label: 'Move', busy: false, onTap: _move),
         ]),
+        const SizedBox(height: 14),
+        // each internet line's speed now; opens Speed & main line (router_lines_screen.dart)
+        LinesCard(key: ValueKey('lines$_id'), routerId: _id, routerName: _name),
         const SizedBox(height: 14),
         SectionCard(
           title: 'People online',
