@@ -1,0 +1,98 @@
+{% load taptap_extras %}{# Finance › Shops (core/finance_shops.py): the business selling itself, place by place. #}
+{% with c=current_business.currency sh=shops pq=period.as_dict %}
+<div class="kpi-row">
+  <div class="kpi hero"><small>Shop sales</small><strong>{{ sh.amount|money:c }}</strong>{{ sh.change|delta }} <em>{{ sh.n }} sale{{ sh.n|pluralize }}{% if sh.n %} · avg {{ sh.avg|money:c }}{% endif %}</em></div>
+  <div class="kpi"><small>The shop vs agents</small><strong>{{ sh.own_share|floatformat:0 }}%</strong><em>of all sales · agents sold {{ sh.agents_amount|money:c }}</em>
+    <div class="sh-split" role="img" aria-label="The shop {{ sh.own_share|floatformat:0 }}% of sales, agents the rest"><i style="width:{{ sh.own_share }}%"></i></div></div>
+  <div class="kpi"><small>How the shop was paid</small>
+    {% for m in sh.methods|slice:':3' %}<div class="sh-mrow"><span>{{ m.label }}</span><b>{{ m.amount|money:c }}</b></div>{% empty %}<strong>—</strong><em>No shop sales yet</em>{% endfor %}</div>
+  <div class="kpi"><small>Unsold in the shop</small><strong>{{ sh.stock_n }}</strong><em>worth {{ sh.stock_v|money:c }}{% if sh.days_left is not None %} · {% if sh.days_left < 1 %}runs out today{% else %}≈ {{ sh.days_left|floatformat:0 }} day{{ sh.days_left|floatformat:0|pluralize }} at this pace{% endif %}{% endif %}</em></div>
+  <div class="kpi"><small>Best shop</small>{% if sh.best %}<strong class="sh-best">{{ sh.best.name }}</strong><em>{{ sh.best.amount|money:c }} · {{ sh.best.share|floatformat:0 }}% of shop sales</em>{% else %}<strong>—</strong><em>No shop sales in this period</em>{% endif %}</div>
+</div>
+
+<div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mt-4 mb-2">
+  <div><h3 class="sh-h">Your shops</h3><p class="text-secondary small m-0">Each router is a shop: what <b>you</b> sold there in {{ period.label }} (agents have their own tab). Pick one for its detail.</p></div>
+</div>
+<div class="sh-grid">
+{% for x in sh.cards %}
+  <a class="sh-card{% if shop and shop.key == x.key %} on{% endif %}" href="?tab=shops&range={{ period.preset }}&start={{ pq.start }}&end={{ pq.end }}&shop={{ x.key }}#shop" aria-label="{{ x.name }}: {{ x.amount|money:c }}">
+    <header><span class="sh-dot {% if x.online %}on{% elif x.online is None %}none{% else %}off{% endif %}" title="{% if x.online is None %}Sales with no router{% else %}{{ x.status }}{% endif %}"></span><b>{{ x.name }}</b>{{ x.change|delta }}</header>
+    <div class="sh-amt"><strong>{{ x.amount|money:c }}</strong><span>{{ x.n }} sale{{ x.n|pluralize }}{% if x.n %} · avg {{ x.avg|money:c }}{% endif %}</span></div>
+    {% if x.spark_points %}<svg class="sh-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ x.spark_points }}" vector-effect="non-scaling-stroke"/></svg>{% else %}<div class="sh-spark"></div>{% endif %}
+    <dl>
+      <div><dt>Best plan</dt><dd>{{ x.top_plan|default:'—' }}{% if x.top_plan_n %} <small>×{{ x.top_plan_n }}</small>{% endif %}</dd></div>
+      <div><dt>Busiest hour</dt><dd>{% if x.best_hour is not None %}{{ x.best_hour|stringformat:'02d' }}:00{% else %}—{% endif %}</dd></div>
+      <div><dt>Unsold</dt><dd class="{% if x.days_left is not None and x.days_left < 3 or not x.stock_n and x.n %}low{% endif %}">{{ x.stock_n }}{% if x.days_left is not None %} <small>≈ {{ x.days_left|floatformat:0 }} d</small>{% elif not x.stock_n and x.n %} <small>none left</small>{% endif %}</dd></div>
+      <div><dt>Agents here</dt><dd>{{ x.agents_amount|money:c }}</dd></div>
+    </dl>
+    {% if x.sellers %}<p class="sh-who"><i class="bi bi-person-badge"></i> {{ x.sellers|join:', ' }}</p>{% endif %}
+    <div class="sh-share" title="{{ x.share|floatformat:0 }}% of all shop sales"><i style="width:{{ x.share }}%"></i></div>
+  </a>
+{% empty %}
+  <div class="panel text-center py-5" style="grid-column:1/-1"><i class="bi bi-shop fs-1 text-primary"></i><h3 class="mt-2">No shops yet</h3><p>Add a router and its sales show here, shop by shop.</p></div>
+{% endfor %}
+</div>
+
+{% if shop %}{% with x=shop %}
+<section class="panel sh-detail mt-4" id="shop" aria-labelledby="shopTitle">
+  <div class="panel-head flex-wrap gap-2"><div><h3 id="shopTitle"><i class="bi bi-shop"></i> {{ x.name }}{% if x.online is not None %} <span class="sh-state {% if x.online %}on{% endif %}">{% if x.online %}Online{% else %}{{ x.router.status }}{% endif %}</span>{% endif %}</h3>
+      <p>The shop’s own sales in {{ period.label }}, against the {{ period.days }} day{{ period.days|pluralize }} before.</p></div>
+    <div class="d-flex gap-2 flex-wrap">
+      <a class="btn btn-sm btn-light" href="?tab=sales&range={{ period.preset }}&start={{ pq.start }}&end={{ pq.end }}&agent=shop&router={{ x.key }}"><i class="bi bi-list-ul"></i> All {{ x.n }} sale{{ x.n|pluralize }}</a>
+      {% if x.router %}<a class="btn btn-sm btn-light" href="{% url 'wan_designer' x.router.id %}"><i class="bi bi-speedometer2"></i> Internet lines</a>{% endif %}
+    </div></div>
+  <div class="sh-mini">
+    <div><small>Sales</small><b>{{ x.amount|money:c }}</b>{{ x.change|delta }}</div>
+    <div><small>Sales made</small><b>{{ x.n }}</b><em>avg {{ x.avg|money:c }}</em></div>
+    <div><small>Of all shop sales</small><b>{{ x.share|floatformat:0 }}%</b></div>
+    <div><small>Unsold here</small><b>{{ x.stock_n }}</b><em>{{ x.stock_v|money:c }}{% if x.days_left is not None %} · ≈ {{ x.days_left|floatformat:0 }} d{% endif %}</em></div>
+    <div><small>Agents sold here</small><b>{{ x.agents_amount|money:c }}</b><em>{{ x.agents_n }} sale{{ x.agents_n|pluralize }}</em></div>
+  </div>
+
+  <div class="row g-3 mt-1">
+    <div class="col-xl-8"><div class="chart-panel h-100"><header><div><h3>Sales, now and before</h3><p>Per {{ period.bucket }} · the dashed line is the {{ period.days }} day{{ period.days|pluralize }} before</p></div></header>
+      <div class="chart-box"><canvas id="shopChart" aria-label="Sales per {{ period.bucket }} at {{ x.name }}, this period and the one before"></canvas></div></div></div>
+    <div class="col-xl-4"><div class="chart-panel h-100"><header><div><h3>How it was paid</h3><p>The shop’s sales here</p></div></header>
+      {% for m in x.methods %}<div class="sh-bar"><span>{{ m.label }}</span><b>{{ m.amount|money:c }}</b><div><i class="pay-{{ m.key }}" style="width:{{ m.pct }}%"></i></div><small>{{ m.n }} sale{{ m.n|pluralize }} · {{ m.pct|floatformat:0 }}%</small></div>
+      {% empty %}<p class="text-secondary small">No sales here in this period.</p>{% endfor %}
+      <h3 class="mt-3">Who sold</h3><p class="text-secondary small mb-2">Who recorded the sale, else who made the voucher</p>
+      {% for p in x.sellers|slice:':6' %}<div class="sh-bar"><span>{{ p.name }}{% if p.role %} <small class="text-secondary">· {{ p.role }}</small>{% endif %}</span><b>{{ p.amount|money:c }}</b><div><i style="width:{{ p.pct }}%"></i></div><small>{{ p.n }} sale{{ p.n|pluralize }}</small></div>
+      {% empty %}<p class="text-secondary small">—</p>{% endfor %}
+    </div></div>
+  </div>
+
+  <div class="row g-3 mt-1">
+    <div class="col-xl-7"><div class="chart-panel h-100"><header><div><h3>When it sells</h3><p>Sales by day and hour, {{ x.heat_note }}{% if x.heat.busiest %} · busiest: <b>{{ x.heat.busiest.day }} {{ x.heat.busiest.hour|stringformat:'02d' }}:00</b> ({{ x.heat.busiest.n }}){% endif %}</p></div></header>
+      {% if x.heat.total %}<div class="heat-scroll" tabindex="0" role="region" aria-label="Sales by weekday and hour"><div class="sh-heat">
+        <span></span>{% for h in x.heat.rows.0.hours %}<span class="hh">{% if h.h|divisibleby:3 %}{{ h.h }}{% endif %}</span>{% endfor %}
+        {% for row in x.heat.rows %}<span class="dd">{{ row.day }}</span>{% for h in row.hours %}<i class="l{{ h.level }}" title="{{ row.day }} {{ h.h|stringformat:'02d' }}:00 — {{ h.n }} sale{{ h.n|pluralize }}"></i>{% endfor %}{% endfor %}
+      </div></div>
+      <div class="heat-legend">fewer <i class="sh-l1"></i><i class="sh-l2"></i><i class="sh-l3"></i><i class="sh-l4"></i><i class="sh-l5"></i> more
+        {% if x.heat.quiet %}<span class="ms-auto">No sales at {% for h in x.heat.quiet %}{{ h|stringformat:'02d' }}:00{% if not forloop.last %}, {% endif %}{% endfor %} — a quiet hour for a break or a promotion.</span>{% endif %}</div>
+      {% else %}<p class="text-secondary small">No sales here yet to show when it sells.</p>{% endif %}
+    </div></div>
+    <div class="col-xl-5"><div class="chart-panel h-100"><header><div><h3>Plans</h3><p>What sold, and what is left in the shop here</p></div></header>
+      <div class="table-responsive"><table class="table table-money align-middle mb-0"><thead><tr><th>Plan</th><th class="num">Sold</th><th class="num">Amount</th><th class="num">Unsold</th></tr></thead><tbody>
+      {% for p in x.plans %}<tr><td>{{ p.name }}<div class="sh-thin"><i style="width:{{ p.share }}%"></i></div></td><td class="num">{{ p.n }}</td><td class="num"><b>{{ p.amount|money:c }}</b></td>
+        <td class="num {% if p.days_left is not None and p.days_left < 3 or not p.stock and p.n %}text-danger fw-bold{% endif %}">{{ p.stock }}{% if p.days_left is not None %}<small class="d-block text-secondary">≈ {{ p.days_left|floatformat:0 }} d</small>{% elif not p.stock and p.n %}<small class="d-block text-danger">none left</small>{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="4" class="empty-table">No plans sold here yet.</td></tr>{% endfor %}</tbody></table></div>
+    </div></div>
+  </div>
+
+  <div class="row g-3 mt-1">
+    <div class="col-xl-7"><div class="chart-panel h-100"><header><div><h3>Latest sales here</h3><p>The shop’s own, newest first</p></div></header>
+      <div class="table-responsive"><table class="table table-money align-middle mb-0"><thead><tr><th>When</th><th>Voucher</th><th>Plan</th><th>Sold by</th><th>Method</th><th class="num">Amount</th></tr></thead><tbody>
+      {% for s in x.recent %}<tr><td class="text-nowrap">{{ s.at|date:'d M H:i' }}</td><td>{% if s.code %}<code class="voucher-code">{% voucher_link s.code %}</code>{% else %}—{% endif %}</td><td>{{ s.plan }}</td><td>{{ s.who }}</td>
+        <td><span class="method-pill {{ s.method }}">{{ s.method_label }}</span></td><td class="num"><b>{{ s.amount|money:c }}</b></td></tr>
+      {% empty %}<tr><td colspan="6" class="empty-table">No sales here in this period.</td></tr>{% endfor %}</tbody></table></div>
+    </div></div>
+    <div class="col-xl-5"><div class="chart-panel h-100"><header><div><h3>Who made its vouchers</h3><p>Vouchers for this shop made in {{ period.label }}</p></div>
+      <a class="btn btn-sm btn-light text-nowrap" href="?tab=generated&range={{ period.preset }}&start={{ pq.start }}&end={{ pq.end }}">Generated by <i class="bi bi-arrow-right"></i></a></header>
+      {% for m in x.made %}<div class="sh-made"><span class="av">{{ m.name|slice:':1'|upper }}</span><div><b>{{ m.name }}</b>{% if m.role %}<small>{{ m.role }}</small>{% endif %}</div><span class="num"><b>{{ m.n }}</b><small>{{ m.value|money:c }}</small></span></div>
+      {% empty %}<p class="text-secondary small">No vouchers were made for this shop in this period.</p>{% endfor %}
+    </div></div>
+  </div>
+</section>
+{{ x.chart|json_script:"shopData" }}
+{% endwith %}{% elif sh.cards|length > 1 %}<p class="text-secondary small mt-3"><i class="bi bi-hand-index"></i> Pick a shop above for its detail: when it sells, its plans and stock, who sold.</p>{% endif %}
+{% endwith %}
