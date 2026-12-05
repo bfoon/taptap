@@ -436,6 +436,12 @@ def home(request):
         import logging
         logging.getLogger('taptap.mobile').exception('home attention for business %s', b.pk)
         out['attention'] = []
+    try:        # TapTap Community on Today: the latest news, lively posts, what is new for you (core/community.py)
+        from .views_mobile_community import home_block
+        out['community'] = home_block(request.user)
+    except Exception:
+        import logging
+        logging.getLogger('taptap.mobile').exception('home community')
     return JsonResponse(clean(out))
 
 

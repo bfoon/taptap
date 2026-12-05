@@ -177,9 +177,15 @@ class _MoreScreenState extends State<MoreScreen> {
           const SizedBox(height: 12),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.forum_outlined, color: Color(0xFF7C3AED)),
+              leading: Badge(
+                isLabelVisible: app.communityUnread > 0,
+                label: Text('${app.communityUnread}'),
+                child: const Icon(Icons.forum_outlined, color: Color(0xFF7C3AED)),
+              ),
               title: const Text('Community', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: const Text('Ask other owners, share tips and wins, vote on ideas, TapTap news'),
+              subtitle: Text(app.communityUnread > 0
+                  ? '${app.communityUnread} new for you — replies, mentions, answers'
+                  : 'Ask other owners, share tips and wins, vote on ideas, TapTap news'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => openCommunity(context),
             ),

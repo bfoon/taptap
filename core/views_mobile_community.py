@@ -26,7 +26,7 @@ def _data(request):
     """JSON body, or the form fields of a multipart request (a photo)."""
     if request.content_type and request.content_type.startswith('multipart/'):
         d = request.POST.dict()
-        d['mentions'] = request.POST.getlist('mentions')
+        d['mentions'] = [x for v in request.POST.getlist('mentions') for x in str(v).split(',') if x.strip()]
         return d
     return _body(request)
 
@@ -67,7 +67,9 @@ def _reply(x):
 def _me(request, actor):
     m = cm.member(request.user)
     lv = cm.level(m.points)
-    return {'name': cm.name_of(request.user), 'points': m.points, 'level': lv['name'], 'level_emoji': lv['emoji'], 'next': lv['next'],
+    nm = cm.name_of(request.user)
+    return {'id': request.user.pk, 'name': nm, 'initials': cm.initials(nm), 'color': cm.COLORS[request.user.pk % len(cm.COLORS)],
+            'points': m.points, 'level': lv['name'], 'level_emoji': lv['emoji'], 'next': lv['next'],
             'to_next': lv['to_next'], 'pct': lv['pct'], 'posts': m.posts, 'replies': m.replies, 'solved': m.solved, 'staff': actor.staff}
 
 
@@ -190,7 +192,65 @@ def people(request):
     return JsonResponse({'ok': True, 'people': cm.people_search(request.GET.get('q', ''), p)})
 
 
+@_signed_in
+@_safe
+def similar(request):
+    """Questions already asked that look like the title being typed."""
+    return JsonResponse({'ok': True, 'rows': cm.similar(request.GET.get('q', ''))})
+
+
+@_signed_in
+@_safe
+def member(request, uid):
+    """A person's community profile (their level, badges, numbers, latest posts); your own also has your settings."""
+    from django.contrib.auth.models import User
+    actor = cm.actor_of(request)
+    person = User.objects.filter(pk=uid, is_active=True).select_related('business').first()
+    if person is None:
+        return _err('This person is not in the community.', 404)
+    me = person.pk == request.user.pk
+    pm = cm.member(person)
+    if request.method == 'POST':
+        if not me:
+            return _err('You can only change your own profile.', 403)
+        d = _data(request)
+        if 'bio' in d:
+            pm.bio = str(d.get('bio') or '').strip()[:160]
+        for f in ('show_business', 'notify_replies', 'notify_announce', 'notify_digest'):
+            if f in d:
+                setattr(pm, f, d.get(f) in (True, 'true', '1', 1, 'on'))
+        pm.save(update_fields=['bio', 'show_business', 'notify_replies', 'notify_announce', 'notify_digest'])
+    info = cm._people([person.pk]).get(person.pk)
+    lv = cm.level(pm.points)
+    rows, _, _ = cm.feed(request.user, 'new', author=person, staff=actor.staff)
+    biz = getattr(person, 'business', None)
+    out = {'ok': True, 'me': me, 'id': person.pk, 'name': info['name'], 'initials': info['initials'], 'color': info['color'],
+           'badges': [b[0] for b in info['badges']], 'bio': pm.bio, 'joined': pm.joined_at,
+           'business': biz.business_name if biz is not None and pm.show_business else '',
+           'level': lv['name'], 'level_emoji': lv['emoji'], 'points': pm.points, 'next': lv['next'], 'to_next': lv['to_next'], 'pct': lv['pct'],
+           'posts': pm.posts, 'replies': pm.replies, 'solved': pm.solved, 'reactions': pm.reactions_got,
+           'recent': [_card(c) for c in cm.cards(rows[:10], request.user)]}
+    if me:
+        out['settings'] = {'show_business': pm.show_business, 'notify_replies': pm.notify_replies, 'notify_announce': pm.notify_announce,
+                           'notify_digest': pm.notify_digest}
+    return JsonResponse(clean(out))
+
+
+def home_block(user):
+    """For Today: the latest TapTap news, three lively posts, what is new for you and your level (cached reads)."""
+    t = cm.teaser(user) or {}
+    m = cm.member(user)
+    lv = cm.level(m.points)
+    news = t.get('news')
+    return {'unread': t.get('unread', 0), 'level': lv['name'], 'level_emoji': lv['emoji'], 'points': m.points, 'me': user.pk,
+            'news': {'id': news['pk'], 'title': news['title'], 'at': news['created_at']} if news else None,
+            'hot': [{'id': h['pk'], 'title': h['title'], 'replies': h['replies'], 'emoji': h['emoji'], 'kind': h['kind'],
+                     'solved': h['solved']} for h in t.get('hot', [])]}
+
+
 URLS = [
+    ('api/mobile/v1/community/similar/', similar, 'mobile_community_similar'),
+    ('api/mobile/v1/community/u/<int:uid>/', member, 'mobile_community_member'),
     ('api/mobile/v1/community/', feed, 'mobile_community'),
     ('api/mobile/v1/community/notices/', notices, 'mobile_community_notices'),
     ('api/mobile/v1/community/people/', people, 'mobile_community_people'),

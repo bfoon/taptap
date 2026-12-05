@@ -303,3 +303,36 @@ class Phone(Base):
         self.assertEqual(d['answer'], rid)
         self.assertEqual(self.client.post('/api/mobile/v1/community/', json.dumps({'space': 'news', 'title': 'x', 'body': 'y'}),
                                           content_type='application/json').status_code, 400)
+
+
+class PhoneMore(Base):
+    def test_home_block_similar_and_profile(self):
+        cm.create_post(self.actor(self.root, staff=True, role='TapTap team'), {'space': 'news', 'title': 'TapTap 1.12 is out', 'body': 'x'})
+        q = self.ask()
+        cm.reply(self.actor(self.lamin), q, {'body': 'Lease time'})
+        cache.delete('tt:cm:teaser')
+        self.client.force_login(self.awa)
+        home = self.client.get('/api/mobile/v1/home/').json()
+        self.assertEqual(home['community']['news']['title'], 'TapTap 1.12 is out')
+        self.assertEqual(home['community']['unread'], 1)
+        self.assertEqual(home['community']['hot'][0]['id'], q.pk)
+        rows = self.client.get('/api/mobile/v1/community/similar/?q=drop users night').json()['rows']
+        self.assertEqual(rows[0]['id'], q.pk)
+        me = self.client.get(f'/api/mobile/v1/community/u/{self.awa.pk}/').json()
+        self.assertEqual((me['me'], me['name'], me['recent'][0]['id']), (True, 'Awa', q.pk))
+        self.assertTrue(me['settings']['notify_replies'])
+        r = self.client.post(f'/api/mobile/v1/community/u/{self.awa.pk}/', json.dumps({'bio': 'Kotu, 3 hotspots', 'notify_replies': False}),
+                             content_type='application/json').json()
+        self.assertEqual((r['bio'], r['settings']['notify_replies']), ('Kotu, 3 hotspots', False))
+        other = self.client.get(f'/api/mobile/v1/community/u/{self.lamin.pk}/').json()
+        self.assertNotIn('settings', other)
+        self.assertEqual(self.client.post(f'/api/mobile/v1/community/u/{self.lamin.pk}/', json.dumps({'bio': 'x'}),
+                                          content_type='application/json').status_code, 403)
+        feed = self.client.get('/api/mobile/v1/community/').json()
+        self.assertEqual(feed['me']['id'], self.awa.pk)
+
+    def test_several_photos_from_the_phone(self):
+        self.client.force_login(self.awa)
+        r = self.client.post('/api/mobile/v1/community/', {'space': 'wins', 'kind': 'win', 'body': 'New mast', 'photos': [jpeg(), jpeg(), jpeg()]})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(CommunityImage.objects.filter(post_id=r.json()['id']).count(), 3)

@@ -129,6 +129,19 @@ class Api {
     });
   }
 
+  /// Several files under one field name (Community: up to 4 photos in one post).
+  Future<Map<String, dynamic>> uploadFiles(String path, Map<String, String> fields, List<File> files, {String field = 'photos'}) async {
+    return _wrap(() async {
+      final req = http.MultipartRequest('POST', url(path))
+        ..headers.addAll(headers)
+        ..fields.addAll(fields);
+      for (final f in files) {
+        req.files.add(await http.MultipartFile.fromPath(field, f.path));
+      }
+      return http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 120)));
+    });
+  }
+
   /// Raw bytes (a chat voice message or photo). Errors like [get]; status 410 means it has been deleted.
   Future<Uint8List> bytes(String path,
       {Map<String, String>? query, Duration timeout = const Duration(seconds: 30), String what = 'voice message'}) async {

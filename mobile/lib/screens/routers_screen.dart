@@ -10,6 +10,7 @@ import '../app/state.dart';
 import '../data/store.dart';
 import '../data/sync_engine.dart';
 import '../widgets/common.dart';
+import 'community_screen.dart';
 import 'quick_sell.dart';
 import 'router_lines_screen.dart';
 import 'router_move_sheet.dart';
@@ -487,6 +488,19 @@ class _RouterTabState extends State<RouterTab> {
     await widget.onChanged(quiet: false);
   }
 
+  /// What other owners need to help with this router — its model and RouterOS, what TapTap noticed; never its address.
+  String _askBody(Map<String, dynamic> r) {
+    final board = '${r['board'] ?? ''}';
+    final ros = '${r['ros'] ?? ''}';
+    final lines = <String>[
+      'Router: ${board.isEmpty ? 'MikroTik' : board}${ros.isEmpty ? '' : ', RouterOS $ros'} · ${r['mode'] ?? ''} · ${r['status'] ?? ''}',
+      for (final w in asMaps(r['warnings']).take(2)) 'TapTap says: ${w['text'] ?? ''}',
+      '',
+      'What happens: ',
+    ];
+    return lines.join('\n');
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -559,6 +573,12 @@ class _RouterTabState extends State<RouterTab> {
           ],
           if (widget.can['move'] == true)
             _ActionButton(icon: Icons.drive_file_move_outline, label: 'Move', busy: false, onTap: _move),
+          _ActionButton(
+            icon: Icons.forum_outlined,
+            label: 'Ask the community',
+            busy: false,
+            onTap: () => askCommunity(context, space: 'routers', body: _askBody(r)),
+          ),
         ]),
         const SizedBox(height: 14),
         // each internet line's speed now; opens Speed & main line (router_lines_screen.dart)

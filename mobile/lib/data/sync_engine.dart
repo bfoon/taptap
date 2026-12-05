@@ -21,6 +21,7 @@ class Pages {
   static const fit = '/fit/state/';
   static const schedules = '/api/mobile/v1/schedules/';   // router restart / shutdown schedules
   static const agents = '/api/mobile/v1/agents/';         // agents and their cash (screens/agents_screen.dart)
+  static const community = '/api/mobile/v1/community/';   // TapTap Community (screens/community_screen.dart)
   static String agent(int id) => '/api/mobile/v1/agents/$id/';
   static String thread(int id) => '/chat/t/$id/';
   static const chatList = 'local:chat';             // the conversation list, as the last chat check saw it

@@ -1,3 +1,15 @@
+**TapTap 1.13 — the Community, made for your thumb**
+
+- **On Today:** a Community card — the latest TapTap news, the liveliest posts, questions that need an answer, and *Ask a question*. The **More** tab shows a red number when someone replied to you.
+- **Double-tap a post to ❤️ it** (an idea gets your vote), **hold it** for every reaction. Swipe a reply to the right to answer it.
+- **Up to 4 photos** per post — straight from the camera or the gallery. Swipe through them; tap one to see it full screen and pinch to zoom.
+- **@mentions** while you reply: type @ and pick the person. Links open; a community link opens right in the app.
+- **TapTap news** at the top as cards you swipe, and the **top helpers of the month** with their medals 🥇🥈🥉.
+- **Writing is easier:** your draft waits if you close the sheet, quick starters for questions and tips, *Add today's sales* on a win, and questions already asked shown while you type yours.
+- **Ask the community** from a router's page (its model and RouterOS are filled in — never its address), and **Ask Fit** for a first idea while a question waits for answers.
+- **Profiles:** tap anyone's picture — their level, badges and posts. Yours has your settings (business name, notifications).
+- **Level up! 🎉** A little celebration when you reach the next level. The feed is kept on your phone: it shows at once, also offline, and loads more as you scroll.
+
 **TapTap 1.12 — the TapTap Community, in your pocket**
 
 - **Community** (More › Community): owners, agents, resellers and the TapTap team in one place. Ask a question, share a tip or a win, start a poll, suggest an idea — in spaces like *MikroTik & routers*, *Selling & growth*, *Market & partners* and *Wave & payments*.

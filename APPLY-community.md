@@ -1,7 +1,7 @@
 # TapTap Community — owners, agents, resellers and TapTap, in one place
 
 **Server: one migration (`0148_community`, also creates the 8 spaces), one Celery beat entry, no new settings.
-Phone app: 1.12.0 (build 14).**
+Phone app: 1.12.0 (build 14) brought the Community; 1.13.0 (build 15) makes it a phone-first experience (below).**
 
 ```bash
 python manage.py migrate core            # 0148: the community tables + the spaces
@@ -69,6 +69,39 @@ More › **Community**: the feed with tabs and spaces, your level, posts with re
 post page with replies (reply to a reply, react, *This solved it*, delete, report), writing a post (kinds, space,
 poll choices, a photo) and Community notifications. A community push opens the post. New Android channel
 `tt_community` (made by `tool/configure_platforms.py` in the build).
+
+## Phone app 1.13 — the Community made for the phone
+
+No new migration. Server: the phone's Today data (`/api/mobile/v1/home/`) now carries a small `community` block (news,
+three lively posts, your unread count and level — all cached reads), plus `/api/mobile/v1/community/similar/` and
+`/api/mobile/v1/community/u/<id>/` (a profile; your own also saves your settings). Several photos in one post:
+multipart field `photos`; mentions in a multipart reply: `mentions=1,2`.
+
+* **Today:** a Community card (TapTap news, lively posts, "needs an answer", *Ask a question*). The **More** tab and its
+  Community tile show a red count of what is new for you (also bumped by a community push while the app is open).
+* **Gestures:** double-tap a post → ❤️ with a heart burst (on an idea: your vote); hold → every reaction, big; swipe a
+  reply to the right → answer it; double-tap a reply → ❤️. Haptics throughout.
+* **Photos:** up to 4 per post from the camera or gallery (thumbnails, remove one), a swipeable strip with dots, tap →
+  full screen with pinch-to-zoom. Replies: one photo, camera or gallery.
+* **Text:** links open (a community link opens the post in the app), @mentions highlighted; while replying, type @ and
+  pick from suggestions (people in the conversation first).
+* **Feed:** TapTap news as swipeable cards, *Top helpers this month* with medals, search, infinite scroll, "You're all
+  caught up ✨". The first page of each tab is kept on the phone: on screen at once, also offline.
+* **Post page:** new replies arrive by themselves (every 20 s) with a "2 new replies ↓" button; *Copy link* for
+  WhatsApp; **Ask Fit** on a question nobody answered yet (opens Fit with the question).
+* **Writing:** the draft waits if you close the sheet ("Your draft is back · Start over"), quick starters per kind,
+  *Add today's sales* on a win (from the phone's saved day), questions already asked shown while typing a question,
+  poll open 1/3/7/30 days.
+* **Ask the community** from a router's page: board and RouterOS (and what TapTap noticed) filled in — never the
+  router's address or name.
+* **Profiles:** tap any picture or name — level with an animated bar, badges, numbers, latest posts. Your own: *About
+  me* and switches (business name, replies, TapTap news, Monday summary).
+* **Level up!** When your level goes up, a confetti celebration (once).
+* Notifications grouped into *New* and *Earlier*.
+
+Phone files: `mobile/lib/screens/community_screen.dart` (rewritten), `today_screen.dart`, `shell.dart`,
+`more_screen.dart`, `routers_screen.dart`, `mobile/lib/app/api.dart` (`uploadFiles`), `mobile/lib/app/state.dart`
+(`communityUnread`), `mobile/lib/data/sync_engine.dart` (`Pages.community`), version 1.13.0+15, `WHATS_NEW.md`.
 
 ## Files
 

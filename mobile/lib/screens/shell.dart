@@ -46,6 +46,7 @@ class _ShellState extends State<Shell> {
     };
     Push.onOpen = _openFromPush;
     Push.onBanner = _banner;
+    communityAskFit = askFit;          // "Ask Fit" on an unanswered community question (community_screen.dart)
     Push.onRing = app.ringFromPush;
     Push.onRingEnded = app.ringEnded;
     Push.register().then((_) => _afterRegister());
@@ -184,6 +185,7 @@ class _ShellState extends State<Shell> {
     final type = '${d['type'] ?? ''}';
     app.sync.nudge(type);                             // pull what it is about now, so the screen already shows it
     if (type == 'chat' && app.openThread != null && '${app.openThread}' == '${d['thread']}') return;
+    if (type == 'community') app.setCommunityUnread(app.communityUnread + 1);   // the More tab shows it at once
     IconData icon = Icons.notifications_active;
     Color? color;
     switch (type) {
@@ -279,7 +281,9 @@ class _ShellState extends State<Shell> {
                     selectedIcon: const Icon(Icons.chat_bubble),
                     label: 'Chat'),
                 AppTab.fit => const NavigationDestination(icon: Icon(Icons.auto_awesome_outlined), selectedIcon: Icon(Icons.auto_awesome), label: 'Fit'),
-                AppTab.more => const NavigationDestination(icon: Icon(Icons.menu), label: 'More'),
+                AppTab.more => NavigationDestination(
+                    icon: Badge(isLabelVisible: app.communityUnread > 0, label: Text('${app.communityUnread}'), child: const Icon(Icons.menu)),
+                    label: 'More'),
               },
           ],
         ),

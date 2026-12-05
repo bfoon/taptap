@@ -84,6 +84,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   String get currency => '${business['currency'] ?? 'D'}';
   Color get brand => hexColor(business['brand'] as String?);
   int get unread => threads.where((t) => t['muted'] != true).fold(0, (a, t) => a + toI(t['unread']));
+
+  /// What is new for you in TapTap Community (replies, mentions, answers) — from Today's home and the community pages.
+  int communityUnread = 0;
+  void setCommunityUnread(int n) {
+    if (n == communityUnread) return;
+    communityUnread = n;
+    notifyListeners();
+  }
   bool canDo(String k) => can[k] == true;
   bool get foreground => _foreground;
 
@@ -252,6 +260,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     me = null;
     threads = [];
     people = [];
+    communityUnread = 0;
     rings.clear();
     _pushRings.clear();
     _endedRings.clear();

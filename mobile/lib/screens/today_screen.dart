@@ -14,6 +14,7 @@ import '../widgets/attention_band.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
 import '../widgets/quick_actions.dart';
+import 'community_screen.dart';
 import 'routers_screen.dart';
 import 'sales_detail_screen.dart';
 
@@ -82,7 +83,10 @@ class _TodayScreenState extends State<TodayScreen> {
       }
     } else if (key == Pages.home && _isToday) {
       final d = Store.I.peekKey(key);
-      if (d != null) setState(() => _home = d);
+      if (d != null) {
+        setState(() => _home = d);
+        _communityCount(d);
+      }
     }
   }
 
@@ -122,6 +126,7 @@ class _TodayScreenState extends State<TodayScreen> {
       if (_isToday) {
         futures.add(Store.I.fetch(Pages.home).then((d) {
           if (day == _day) _home = d;
+          _communityCount(d);
         }));
       }
       await Future.wait(futures);
@@ -136,6 +141,12 @@ class _TodayScreenState extends State<TodayScreen> {
         setState(() {});                      // what did arrive (the other half) is shown
       }
     }
+  }
+
+  /// What is new for you in TapTap Community: the badge on More (and its tile).
+  void _communityCount(Map<String, dynamic> home) {
+    final c = home['community'];
+    if (c is Map && mounted) context.read<AppState>().setCommunityUnread(toI(c['unread']));
   }
 
   void _celebrate(Map sale) {
@@ -223,6 +234,10 @@ class _TodayScreenState extends State<TodayScreen> {
                 if (_isToday && _home != null) ...[
                   const SizedBox(height: 14),
                   _Pulse(home: _home!, app: app, goTab: widget.goTab),
+                ],
+                if (_isToday && _home?['community'] is Map) ...[
+                  const SizedBox(height: 14),
+                  CommunityTodayCard(block: (_home!['community'] as Map).cast<String, dynamic>()),
                 ],
                 if (_isToday && (_home?['calls'] as List? ?? []).isNotEmpty) ...[
                   const SizedBox(height: 14),
