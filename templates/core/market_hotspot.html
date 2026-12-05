@@ -1,0 +1,80 @@
+{% extends tt_base|default:'core/base.html' %}{% load static taptap_extras %}{% block title %}{% if mode == 'lease' %}Lease {{ lease.reference }}{% else %}Hotspot {{ l.code }}{% endif %} — TapTap{% endblock %}{% block heading %}Market{% endblock %}
+{% block extra_head %}<link href="{% static 'css/market.css' %}?v=1" rel="stylesheet">
+<style>.hs-wrap{display:grid;grid-template-columns:1.2fr .8fr;gap:1rem}.hs-big{font-size:1.8rem;font-weight:900;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.hs-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem;margin:.8rem 0}.hs-kpis div{background:#f6f9fc;border-radius:12px;padding:.6rem .7rem}.hs-kpis small{display:block;font-size:.68rem;font-weight:800;color:#8a9aab;text-transform:uppercase;letter-spacing:.04em}.hs-kpis b{font-size:1.1rem;font-variant-numeric:tabular-nums}
+.hs-time{height:10px;border-radius:6px;background:#edf1f5;overflow:hidden}.hs-time i{display:block;height:100%;background:#1769e0}
+.hs-note{font-size:.82rem;color:#6b7c8f}.hs-line{display:flex;justify-content:space-between;gap:.5rem;font-size:.8rem;padding:.35rem 0;border-top:1px solid #edf1f5}
+.pst{border-radius:999px;padding:.05rem .5rem;font-size:.68rem;font-weight:800}.pst.succeeded{background:#e4f7ee;color:#127a4c}.pst.queued,.pst.processing{background:#eef4ff;color:#1558b8}.pst.failed{background:#fff4dc;color:#8a5a00}.pst.stuck{background:#fdeaea;color:#a12b2b}
+@media(max-width:900px){.hs-wrap{grid-template-columns:1fr}}</style>{% endblock %}
+{% block content %}
+{% with c=l.business.currency %}
+<nav class="mk-tabs"><a href="{% url 'market_hotspots' %}{% if mode == 'lease' or own %}?tab=mine{% endif %}"><i class="bi bi-arrow-left"></i> Hotspots for lease</a></nav>
+
+{% if mode == 'listing' %}
+<div class="hs-wrap">
+  <section class="panel p-3">
+    <div class="d-flex justify-content-between align-items-start gap-2"><div><h2 class="h5 fw-bold mb-1">{% firstof l.title "Hotspot in "|add:l.area %}</h2>
+      <div class="text-secondary small"><i class="bi bi-geo-alt"></i> {{ l.area }} · {{ l.code }}{% if card.name %} · {{ card.name }}{% endif %}{% if own %} · {{ l.router.name }}{% endif %}</div></div>
+      <span class="chip {% if l.status == 'open' %}green{% else %}amber{% endif %}">{{ l.get_status_display }}</span></div>
+    {% if l.pitch %}<p class="mt-2 mb-0">{{ l.pitch }}</p>{% endif %}
+    <div class="hs-kpis"><div><small>Online sales 30 d</small><b>{{ card.sales.n }}</b></div><div><small>Worth</small><b>{{ card.sales.v|money:l.business.currency }}</b></div><div><small>Per day</small><b>{{ card.sales.per_day|money:l.business.currency }}</b></div></div>
+    <p class="hs-note mb-0"><i class="bi bi-info-circle"></i> These are the hotspot's online sales (mobile money) of the last 30 days — what a lessee earns if they stay the same. Cash and agent sales stay the owner's and are not counted.</p>
+    {% if own and leases %}<div class="mt-3"><div class="fw-bold small mb-1">Leases</div>{% for x in leases %}<a class="hs-line text-reset text-decoration-none" href="{% url 'market_lease' x.reference %}"><span>{{ x.lessee.business_name }} · {{ x.reference }}{% if x.starts_at %} · {{ x.starts_at|date:'d M' }} → {{ x.ends_at|date:'d M Y' }}{% endif %}</span><span>{{ x.amount|money:l.business.currency }} · {{ x.get_status_display }}</span></a>{% endfor %}</div>{% endif %}
+  </section>
+  <aside>
+    <div class="panel p-3">
+      <div class="hs-big">{{ l.price|money:l.business.currency }}</div><div class="text-secondary mb-2">per {{ l.days }} days{% if l.max_periods > 1 %} · up to {{ l.max_periods }} periods at once{% endif %}</div>
+      <div class="hs-earn small fw-bold text-success mb-3">~{{ card.per_period|money:l.business.currency }} of online sales per period at the current pace</div>
+      {% if own %}
+        <form method="post" action="{% url 'market_hotspot_action' l.code %}">{% csrf_token %}
+        {% if l.status == 'withdrawn' %}<button class="btn btn-outline-primary w-100" name="action" value="reopen">Put it back on the market</button>
+        {% elif l.status == 'open' %}<button class="btn btn-outline-danger w-100" name="action" value="withdraw">Withdraw</button>
+        {% else %}<div class="small text-secondary">Leased{% if running %} to {{ running.lessee.business_name }} until {{ running.ends_at|date:'d M Y H:i' }}{% endif %}.</div>{% endif %}</form>
+      {% elif needs %}<div class="alert alert-warning small mb-0">{{ needs }}</div>
+      {% else %}
+        <form method="post" action="{% url 'market_hotspot_rent' l.code %}">{% csrf_token %}
+          {% if extend %}<div class="small mb-2">You lease it until <b>{{ running.ends_at|date:'d M Y' }}</b>. An extension starts then.</div>{% endif %}
+          <label class="form-label small fw-bold">How long</label>
+          <select class="form-select mb-2" name="periods" id="periods">{% for n in periods %}<option value="{{ n }}">{% widthratio l.days 1 n %} days — {{ c }}{% widthratio l.price 1 n %}</option>{% endfor %}</select>
+          <button class="btn btn-primary w-100 fw-bold" {% if not is_owner %}disabled title="Only the business owner"{% endif %}>{% if extend %}Extend{% else %}Lease{% endif %} &amp; pay with Wave</button>
+          <p class="hs-note mt-2 mb-0">Paid through TapTap's Wave; the owner is paid at once. From the start until the end, every online sale on this hotspot is paid out to your Wave number.</p>
+        </form>
+      {% endif %}
+    </div>
+  </aside>
+</div>
+
+{% else %}
+<div class="hs-wrap">
+  <section class="panel p-3">
+    <div class="d-flex justify-content-between align-items-start gap-2"><div><h2 class="h5 fw-bold mb-1">Lease {{ lease.reference }}</h2>
+      <div class="text-secondary small">{{ l.area }} · {% if is_lessee %}from {{ lease.seller.business_name }}{% else %}{{ lease.router.name }} → {{ lease.lessee.business_name }}{% endif %}</div></div>
+      <span class="chip {% if lease.status == 'active' %}green{% elif lease.status == 'awaiting_payment' %}amber{% else %}grey{% endif %}">{{ lease.get_status_display }}</span></div>
+    {% if lease.status == 'active' %}
+      <div class="d-flex justify-content-between small mt-3 mb-1"><span>{{ lease.starts_at|date:'d M Y H:i' }}</span><span>{{ lease.ends_at|date:'d M Y H:i' }}</span></div>
+      <div class="hs-time"><i style="width:{{ done_pct }}%"></i></div>
+      <div class="small text-secondary mt-1">{% if left_days is not None %}{{ left_days }} day{{ left_days|pluralize }} {{ left_hours }} h left{% else %}Starts {{ lease.starts_at|date:'d M Y H:i' }}{% endif %}</div>
+    {% elif lease.status == 'ended' %}<p class="mt-2 mb-0 text-secondary">Ended {{ lease.ends_at|date:'d M Y H:i' }}.</p>{% endif %}
+    {% if lease.note %}<div class="alert alert-light border small mt-3 mb-0">{{ lease.note }}</div>{% endif %}
+    <div class="hs-kpis"><div><small>Online sales in the lease</small><b>{{ sales.n }}</b></div><div><small>Worth</small><b>{{ sales.v|money:c }}</b></div><div><small>Lease paid</small><b>{{ lease.amount|money:c }}</b></div></div>
+    {% if payouts %}<div class="fw-bold small mb-1">Paid out to you</div>{% for p in payouts %}<div class="hs-line"><span>{{ p.created_at|date:'d M H:i' }} · {{ p.mobile|default:'—' }}{% if p.share != 100 %} ({{ p.share }} %){% endif %}</span><span>{{ p.currency }} {{ p.amount|floatformat:'-2' }} <span class="pst {{ p.status }}">{{ p.get_status_display }}</span></span></div>{% endfor %}{% endif %}
+  </section>
+  <aside>
+    <div class="panel p-3">
+      {% if waiting and is_lessee %}
+        {% if gave_up %}<div class="alert alert-warning small">The Wave payment was not finished. Nothing was taken — try again.</div>{% endif %}
+        <div class="hs-big">{{ lease.amount|money:c }}</div><div class="text-secondary mb-3">{{ lease.days }} days</div>
+        <form method="post">{% csrf_token %}<button class="btn btn-primary w-100 fw-bold" {% if not is_owner %}disabled{% endif %}>Pay with Wave</button>
+          <button class="btn btn-link w-100 text-secondary mt-1" name="action" value="cancel" {% if not is_owner %}disabled{% endif %}>Cancel</button></form>
+        <p class="hs-note mb-0" id="lsWait" data-url="{{ request.path }}?format=json">Paid already? This page updates by itself when Wave confirms.</p>
+      {% elif waiting %}<p class="mb-0">Waiting for {{ lease.lessee.business_name }} to pay with Wave.</p>
+      {% elif lease.status == 'active' and is_lessee %}<p class="mb-2">Every online sale on this hotspot is paid out to your Wave number while the lease runs.</p><a class="btn btn-outline-primary w-100" href="{% url 'market_hotspot' l.code %}">Extend the lease</a>
+      {% elif lease.status == 'active' %}<p class="mb-0">Online sales on {{ lease.router.name }} go to {{ lease.lessee.business_name }} until {{ lease.ends_at|date:'d M Y H:i' }}. Cash and agent sales stay yours.</p>
+      {% else %}<p class="mb-0 text-secondary">{{ lease.get_status_display }}.</p>{% endif %}
+    </div>
+  </aside>
+</div>
+<script>(function(){var w=document.getElementById('lsWait');if(!w)return;var n=0;function p(){n++;fetch(w.getAttribute('data-url'),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){if(d.status!=='awaiting_payment'){location.replace(location.pathname);}else if(n<60){setTimeout(p,4000);}}).catch(function(){});}setTimeout(p,4000);})();</script>
+{% endif %}
+{% endwith %}
+{% endblock %}

@@ -1,0 +1,67 @@
+{% extends tt_base|default:'core/base.html' %}{% load static taptap_extras %}{% block title %}Hotspots for lease — TapTap{% endblock %}{% block heading %}Market{% endblock %}
+{% block extra_head %}<link href="{% static 'css/market.css' %}?v=1" rel="stylesheet">
+<style>.hs-row{display:grid;grid-template-columns:1fr auto;gap:.6rem;align-items:center;padding:.6rem 0;border-top:1px solid #edf1f5;font-size:.86rem}.hs-row:first-child{border-top:0}
+.hs-st{border-radius:999px;padding:.08rem .55rem;font-size:.7rem;font-weight:800;background:#eef4ff;color:#1558b8}.hs-st.active,.hs-st.open{background:#e6f7ef;color:#11824f}.hs-st.ended,.hs-st.withdrawn,.hs-st.cancelled{background:#f1f3f5;color:#6c7c90}.hs-st.awaiting_payment,.hs-st.leased{background:#fff4dc;color:#9a6200}
+.hs-earn{font-size:.78rem;color:#11824f;font-weight:700}</style>{% endblock %}
+{% block content %}
+{% with c=current_business.currency %}
+<section class="mk-hero">
+  <div><h2><i class="bi bi-router"></i> Hotspots for lease</h2>
+    <p>Lease a whole hotspot for a month (or more) and every online sale on it is paid to your Wave number. Or lease one of yours out and get paid at once — your network keeps running as always.</p></div>
+  <div class="flow"><span>Owner lists a hotspot</span><i class="bi bi-arrow-right"></i><span>You pay the lease with Wave</span><i class="bi bi-arrow-right"></i><span>Its online sales are paid to you</span><i class="bi bi-arrow-right"></i><span>Back to the owner at the end</span></div>
+</section>
+<nav class="mk-tabs">
+  <a href="{% url 'market' %}"><i class="bi bi-arrow-left"></i> Batches</a>
+  <a href="?tab=browse" class="{% if tab == 'browse' %}on{% endif %}"><i class="bi bi-search"></i> Browse hotspots</a>
+  <a href="?tab=mine" class="{% if tab == 'mine' %}on{% endif %}"><i class="bi bi-key"></i> My leases &amp; hotspots</a>
+</nav>
+{% if needs %}<div class="alert alert-warning small"><i class="bi bi-info-circle"></i> {{ needs }}</div>{% endif %}
+
+{% if tab == 'browse' %}
+<form class="mk-tools" method="get"><input type="hidden" name="tab" value="browse"><input class="form-control" style="flex:0 1 320px" name="q" value="{{ q }}" placeholder="Area or HSL- code"><button class="btn btn-light"><i class="bi bi-search"></i></button></form>
+{% if cards %}<div class="mk-grid">
+{% for x in cards %}{% with l=x.l %}
+  <a class="mk-card" href="{% url 'market_hotspot' l.code %}">
+    <div class="top"><div><h3>{% firstof l.title "Hotspot in "|add:l.area %}</h3><div class="where"><i class="bi bi-geo-alt"></i> {{ l.area }} · {{ l.code }}{% if x.name %} · {{ x.name }}{% endif %}</div></div></div>
+    <div class="mk-facts">
+      <div><small>Online sales 30 d</small><b>{{ x.sales.n }}</b></div>
+      <div><small>Per day</small><b>{{ x.sales.per_day|money:l.business.currency }}</b></div>
+      <div><small>Period</small><b>{{ l.days }} d</b></div>
+    </div>
+    <div class="d-flex flex-wrap gap-1"><span class="chip green"><i class="bi bi-patch-check-fill"></i> Vetted owner</span>{% if l.max_periods > 1 %}<span class="chip">up to {{ l.max_periods }} periods</span>{% endif %}</div>
+    <div class="mk-price"><div><strong>{{ l.price|money:l.business.currency }}</strong> <span>per {{ l.days }} days</span></div><span class="hs-earn" title="If online sales stay as they were these 30 days">~{{ x.per_period|money:l.business.currency }} sales / period</span></div>
+  </a>
+{% endwith %}{% endfor %}</div>
+{% else %}<div class="panel mk-empty"><i class="bi bi-router"></i>No hotspot is offered for lease right now{% if q %} for “{{ q }}”{% endif %}.</div>{% endif %}
+
+{% else %}
+<div class="row g-3">
+<div class="col-lg-7">
+  <div class="panel p-3 mb-3"><h3 class="h6 fw-bold">Hotspots I lease</h3>
+  {% for x in held %}<a class="hs-row text-reset text-decoration-none" href="{% url 'market_lease' x.reference %}"><div><b>{{ x.listing.area }}</b> <span class="text-secondary">· {{ x.reference }}</span><br><span class="text-secondary small">{% if x.starts_at %}{{ x.starts_at|date:'d M' }} → {{ x.ends_at|date:'d M Y' }}{% else %}{{ x.days }} days{% endif %} · {{ x.amount|money:c }}</span></div><span class="hs-st {{ x.status }}">{{ x.get_status_display }}</span></a>
+  {% empty %}<p class="text-secondary small mb-0">None yet — <a href="?tab=browse">browse hotspots</a>.</p>{% endfor %}</div>
+  <div class="panel p-3 mb-3"><h3 class="h6 fw-bold">My hotspots on the market</h3>
+  {% for l in mine %}<a class="hs-row text-reset text-decoration-none" href="{% url 'market_hotspot' l.code %}"><div><b>{{ l.router.name }}</b> <span class="text-secondary">· {{ l.code }} · {{ l.area }}</span><br><span class="text-secondary small">{{ l.price|money:c }} per {{ l.days }} days · {{ l.views }} view{{ l.views|pluralize }}</span></div><span class="hs-st {{ l.status }}">{{ l.get_status_display }}</span></a>
+  {% empty %}<p class="text-secondary small mb-0">You have not leased out a hotspot.</p>{% endfor %}
+  {% if given %}<div class="text-secondary small fw-bold mt-3 mb-1">Leases of my hotspots</div>{% for x in given %}<a class="hs-row text-reset text-decoration-none" href="{% url 'market_lease' x.reference %}"><div>{{ x.router.name }} → <b>{{ x.lessee.business_name }}</b><br><span class="text-secondary small">{% if x.starts_at %}{{ x.starts_at|date:'d M' }} → {{ x.ends_at|date:'d M Y' }}{% else %}{{ x.days }} days{% endif %} · {{ x.amount|money:c }}</span></div><span class="hs-st {{ x.status }}">{{ x.get_status_display }}</span></a>{% endfor %}{% endif %}
+  </div>
+</div>
+<div class="col-lg-5">
+  <form method="post" action="{% url 'market_hotspot_new' %}" class="panel p-3" id="new">{% csrf_token %}
+    <h3 class="h6 fw-bold"><i class="bi bi-plus-circle"></i> Lease out a hotspot</h3>
+    <p class="small text-secondary">During the lease its <b>online</b> sales (paid by mobile money) go to the lessee. Cash and agent sales stay yours. You are paid the lease at once, to your Wave number.</p>
+    <label class="form-label small fw-bold">Hotspot</label><select class="form-select mb-2" name="router" required><option value="">Choose…</option>{% for r in routers %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select>
+    <div class="row g-2 mb-2"><div class="col-6"><label class="form-label small fw-bold">Price per period ({{ c }})</label><input class="form-control" name="price" inputmode="decimal" required></div>
+      <div class="col-3"><label class="form-label small fw-bold">Days</label><input class="form-control" name="days" type="number" min="1" max="365" value="30"></div>
+      <div class="col-3"><label class="form-label small fw-bold">Max periods</label><input class="form-control" name="max_periods" type="number" min="1" max="12" value="3"></div></div>
+    <label class="form-label small fw-bold">Area (not an address)</label><input class="form-control mb-2" name="area" maxlength="80" placeholder="Serekunda, near the market" required>
+    <label class="form-label small fw-bold">Title (optional)</label><input class="form-control mb-2" name="title" maxlength="120">
+    <label class="form-label small fw-bold">Why lease it (optional)</label><textarea class="form-control mb-2" name="pitch" maxlength="400" rows="2"></textarea>
+    <label class="small mb-3"><input class="form-check-input me-1" type="checkbox" name="show_name" value="1"> Show my business name</label>
+    <button class="btn btn-primary w-100" {% if not is_owner %}disabled title="Only the business owner"{% endif %}>Put it on the market</button>
+  </form>
+</div>
+</div>
+{% endif %}
+{% endwith %}
+{% endblock %}
