@@ -58,6 +58,7 @@ def business_context(request):
         'tt_view_as': getattr(request, 'tt_view_as', None),
         'tt_businesses': choices,
         'tt_can_switch_business': len(choices) > 1,
+        'tt_community_unread': _community_unread(request) if authenticated else 0,
         **_partner_context(request, business),
     }
 
@@ -82,3 +83,12 @@ def _partner_context(request, business):
             cache.set(key, n, 60)
         out['tt_agent_waiting'] = n
     return out
+
+
+def _community_unread(request):
+    """Notices waiting in TapTap Community (replies, mentions, answers) — one cached number per person."""
+    try:
+        from .community import unread
+        return unread(request.user)
+    except Exception:
+        return 0

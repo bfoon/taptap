@@ -1,0 +1,15 @@
+<aside class="cm-right">
+  <div class="cm-box">
+    <div class="cm-me">{% include 'core/community/_av.html' with a=side_me %}<div><a class="fw-bold text-reset text-decoration-none" href="{% url 'community_member' request.user.pk %}">{{ me.name }}</a><div class="cm-hint">{{ me.level.emoji }} {{ me.level.name }} · {{ me.level.points }} point{{ me.level.points|pluralize }}</div></div></div>
+    <div class="cm-lvbar" title="{{ me.level.pct }}% of the way"><i style="width:{{ me.level.pct }}%"></i></div>
+    <div class="cm-hint">{% if me.level.next %}{{ me.level.to_next }} more to {{ me.level.next }}{% else %}Top level — thank you for helping!{% endif %}</div>
+    <div class="cm-mini"><div><b>{{ me.m.posts }}</b><small>posts</small></div><div><b>{{ me.m.replies }}</b><small>replies</small></div><div><b>{{ me.m.solved }}</b><small>solved</small></div></div>
+  </div>
+  <div class="cm-box"><a class="cm-bell" href="{% url 'community_notices' %}"><span><i class="bi bi-bell"></i> Notifications</span>{% if unread %}<span class="n" data-unread>{{ unread }}</span>{% else %}<span class="cm-hint">all read</span>{% endif %}</a>
+    {% if staff %}<a class="cm-bell mt-2" href="{% url 'community' %}?tab=reports"><span><i class="bi bi-flag"></i> Reports to look at</span>{% if reports_n %}<span class="n">{{ reports_n }}</span>{% else %}<span class="cm-hint">none</span>{% endif %}</a>{% endif %}</div>
+  <div class="cm-box"><h4>🏅 Top helpers · 30 days</h4>
+    {% for t in top %}<div class="cm-top"><span class="rk">{% if forloop.counter == 1 %}🥇{% elif forloop.counter == 2 %}🥈{% elif forloop.counter == 3 %}🥉{% else %}{{ forloop.counter }}{% endif %}</span>{% include 'core/community/_av.html' with a=t sm=1 %}<a class="text-reset text-decoration-none text-truncate" href="{% url 'community_member' t.id %}">{{ t.name }}</a><span class="sc">{{ t.score }}</span></div>
+    {% empty %}<div class="cm-hint">Answer a question and your name shows up here.</div>{% endfor %}</div>
+  <div class="cm-box"><h4>How points work</h4><ul class="cm-points ps-3 mb-0"><li>Your reply chosen as the answer: +15</li><li>A reaction to what you wrote: +2</li><li>A post: +2 · a reply to someone: +1</li><li>Your idea planned by TapTap: +10</li></ul>
+    <div class="cm-hint mt-2">🌱 Newcomer → ⭐ Regular (25) → 🤝 Helper (100) → 🧠 Expert (300) → 🏆 Legend (800)</div></div>
+</aside>

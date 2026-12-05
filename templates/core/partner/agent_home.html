@@ -2,6 +2,7 @@
 {% block title %}Agent portal — TapTap{% endblock %}{% block heading %}Hello, {{ me.owner_name|default:me.business_name }}{% endblock %}
 {% block content %}
 {% include "core/partner/_ribbon.html" %}
+{% load community_tags %}{% community_teaser %}
 <section class="pt-hero">
   <span class="pt-eyebrow"><i class="bi bi-person-badge"></i> Agent{% if profile.area %} · {{ profile.area }}{% endif %}</span>
   <h2>{% if summary.batches %}Your Wi-Fi business is moving.{% else %}Buy Wi-Fi below the shop price, resell it, keep the difference.{% endif %}</h2>

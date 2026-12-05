@@ -96,6 +96,7 @@ class CoreConfig(AppConfig):
         _install_optional("dhcp_guard")         # the lines' own DHCP renewals are never marked, NATed or blocked
         _install_optional("market")             # TapTap Market: batches for sale with due diligence, resold with mobile money
         _install_optional("market_vetting")     # TapTap vets sellers before they may list on the Market
+        _install_optional("views_community")    # TapTap Community: owners, agents, resellers and TapTap talk, ask and help
         _install_optional("market_lease")       # Market › Hotspots for lease: a lessee earns a hotspot's online sales for a while
         _install_optional("free_drop")          # Bonanza › Free Wi-Fi: free hours, happy hours, lucky draws, gift time (no wheel)
         _install_optional("router_twin")        # Router twins (a standby that has everything, failover) and router-to-router migration

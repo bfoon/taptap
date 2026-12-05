@@ -16,6 +16,7 @@ import '../data/voice_store.dart';
 import '../push/push.dart';
 import '../widgets/common.dart';
 import 'agents_screen.dart';
+import 'community_screen.dart';
 import 'missions_screen.dart';
 import 'notifications_screen.dart';
 import 'quick_sell.dart';
@@ -173,6 +174,16 @@ class _MoreScreenState extends State<MoreScreen> {
               ]),
             ),
           ],
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.forum_outlined, color: Color(0xFF7C3AED)),
+              title: const Text('Community', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Ask other owners, share tips and wins, vote on ideas, TapTap news'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openCommunity(context),
+            ),
+          ),
           if (app.canDo('agents')) ...[
             const SizedBox(height: 12),
             Card(

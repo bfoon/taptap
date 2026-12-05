@@ -1,0 +1,34 @@
+{% extends tt_base|default:'core/base.html' %}{% load static %}
+{% block title %}{{ info.name }} — TapTap Community{% endblock %}{% block heading %}Community{% endblock %}
+{% block extra_head %}<link href="{% static 'css/community.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block content %}
+<div class="cm" data-community data-act="{% url 'community_act' %}" data-csrf="{{ csrf_token }}">
+{% include 'core/community/_left.html' %}
+<section>
+  <a href="{% url 'community' %}" class="cm-btn px-0 mb-2"><i class="bi bi-arrow-left"></i> Community</a>
+  <div class="cm-box">
+    <div class="d-flex gap-3 align-items-center">
+      <span class="cm-av" style="width:64px;height:64px;font-size:1.3rem;background:{{ info.color }}">{{ info.initials }}<span class="lv" style="width:24px;height:24px;font-size:.95rem">{{ info.level.emoji }}</span></span>
+      <div><h2 class="h5 fw-bold mb-0">{{ info.name }}</h2>
+        <div class="cm-hint">{% if biz %}{{ biz }} · {% endif %}{{ info.level.emoji }} {{ info.level.name }} · {{ info.level.points }} points · member since {{ pm.joined_at|date:'M Y' }}</div>
+        <div class="mt-1">{% for b in info.badges %}<span class="cm-badge {{ b.1 }} ms-0 me-1">{{ b.0 }}</span>{% endfor %}</div></div>
+    </div>
+    {% if pm.bio %}<p class="mt-2 mb-0">{{ pm.bio }}</p>{% endif %}
+    <div class="cm-mini" style="grid-template-columns:repeat(4,1fr)"><div><b>{{ pm.posts }}</b><small>posts</small></div><div><b>{{ pm.replies }}</b><small>replies</small></div><div><b>{{ pm.solved }}</b><small>answers chosen</small></div><div><b>{{ pm.reactions_got }}</b><small>reactions</small></div></div>
+  </div>
+  {% if is_me %}
+  <form method="post" class="cm-box">{% csrf_token %}<h4>My community settings</h4>
+    <label class="form-label small fw-bold">About me (one line)</label><input class="form-control mb-2" name="bio" maxlength="160" value="{{ pm.bio }}" placeholder="e.g. 3 hotspots in Brikama, happy to help with MikroTik">
+    <label class="d-block small"><input class="form-check-input me-1" type="checkbox" name="show_business" value="1" {% if pm.show_business %}checked{% endif %}> Show my business name next to my name</label>
+    <label class="d-block small"><input class="form-check-input me-1" type="checkbox" name="notify_replies" value="1" {% if pm.notify_replies %}checked{% endif %}> Tell my phone about replies, mentions and answers</label>
+    <label class="d-block small"><input class="form-check-input me-1" type="checkbox" name="notify_announce" value="1" {% if pm.notify_announce %}checked{% endif %}> Tell my phone about TapTap news</label>
+    <label class="d-block small mb-2"><input class="form-check-input me-1" type="checkbox" name="notify_digest" value="1" {% if pm.notify_digest %}checked{% endif %}> A short “this week in the community” when I have not been by</label>
+    <button class="btn btn-sm btn-primary">Save</button></form>
+  {% endif %}
+  <h3 class="h6 fw-bold mt-3">Latest posts</h3>
+  {% for c in cards %}{% include 'core/community/_card.html' %}{% empty %}<div class="cm-empty"><i class="bi bi-chat"></i>No posts yet.</div>{% endfor %}
+</section>
+{% include 'core/community/_side.html' %}
+</div>
+{% endblock %}
+{% block scripts %}{{ block.super }}<script src="{% static 'js/community.js' %}?v=1" defer></script>{% endblock %}

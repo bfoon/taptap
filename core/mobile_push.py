@@ -308,6 +308,7 @@ KINDS = {
     'missed_calls': ('Missed customer calls', 'Nobody answered a customer who called from the Wi-Fi page.', 'tt_calls_missed'),
     'alerts': ('Business alerts', 'Stock low, router offline, agents and the vouchers, batches and plans you track.', 'tt_alerts'),
     'vouchers': ('Vouchers made by the team', 'Someone else on the team generated vouchers.', 'tt_vouchers'),
+    'community': ('Community', 'Replies to you, mentions, your answer chosen and TapTap news in the community.', 'tt_community'),
 }
 
 

@@ -129,6 +129,7 @@ CHANNELS = [
     ('tt_calls_missed', 'Missed customer calls', 'Nobody answered a customer who called from the Wi-Fi page'),
     ('tt_alerts', 'Business alerts', 'Stock low, router offline, agents and the vouchers you track'),
     ('tt_vouchers', 'Vouchers made by the team', 'Someone else on the team generated vouchers'),
+    ('tt_community', 'Community', 'Replies to you, mentions and TapTap news in the community'),
 ]
 MARK = '// TapTap notification channels — written by tool/configure_platforms.py'
 PLAIN = re.compile(r'^\s*package\s+([\w.]+)\s*import\s+io\.flutter\.embedding\.android\.FlutterActivity\s*'

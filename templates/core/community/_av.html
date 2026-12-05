@@ -1,0 +1,1 @@
+<a class="cm-av{% if sm %} sm{% endif %}" style="background:{{ a.color|default:'#94a3b8' }}" {% if a.id %}href="{% url 'community_member' a.id %}"{% endif %} title="{{ a.name }} · {{ a.level.name }}">{{ a.initials }}<span class="lv" aria-hidden="true">{{ a.level.emoji }}</span></a>

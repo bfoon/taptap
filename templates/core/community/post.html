@@ -1,0 +1,80 @@
+{% extends tt_base|default:'core/base.html' %}{% load static %}
+{% block title %}{{ post.title|default:post.body|truncatechars:60 }} — TapTap Community{% endblock %}{% block heading %}Community{% endblock %}
+{% block extra_head %}<link href="{% static 'css/community.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block content %}
+<div class="cm" data-community data-act="{% url 'community_act' %}" data-people="{% url 'community_people' %}?post={{ post.pk }}"
+     data-pulse="{% url 'community_pulse' %}" data-post-page="{{ post.pk }}" data-after="{{ last_reply }}" data-csrf="{{ csrf_token }}">
+{% include 'core/community/_left.html' with space=post.space %}
+<section>
+  <a href="{% url 'community' %}?space={{ post.space.slug }}" class="cm-btn mb-2 px-0"><i class="bi bi-arrow-left"></i> {{ post.space.emoji }} {{ post.space.name }}</a>
+  {% if post.hidden %}<div class="alert alert-warning small"><i class="bi bi-eye-slash"></i> Only you{% if staff %}, the author{% endif %} and the TapTap team see this: {{ post.hidden_reason }}</div>{% endif %}
+  {% if post.locked %}<div class="alert alert-secondary small"><i class="bi bi-lock"></i> This conversation is closed to new replies.</div>{% endif %}
+  {% include 'core/community/_card.html' with full=1 %}
+
+  <div class="d-flex flex-wrap gap-2 mb-2" data-owner-tools>
+    {% if own or staff %}<button type="button" class="btn btn-sm btn-light" data-edit-post="{{ post.pk }}"><i class="bi bi-pencil"></i> Edit</button>
+      <button type="button" class="btn btn-sm btn-light text-danger" data-delete data-post="{{ post.pk }}"><i class="bi bi-trash"></i> Delete</button>{% endif %}
+    {% if not own %}<button type="button" class="btn btn-sm btn-light" data-report data-post="{{ post.pk }}"><i class="bi bi-flag"></i> Report</button>{% endif %}
+    {% if staff %}<div class="dropdown"><button class="btn btn-sm btn-dark dropdown-toggle" data-bs-toggle="dropdown" type="button"><i class="bi bi-shield"></i> TapTap team</button>
+      <div class="dropdown-menu p-2" style="min-width:240px">
+        {% if c.pinned %}<button class="dropdown-item" data-staff="unpin" data-post="{{ post.pk }}">Unpin</button>{% else %}<button class="dropdown-item" data-staff="pin" data-post="{{ post.pk }}" data-ask="Pin for how many days?" data-default="7">Pin to the top…</button>{% endif %}
+        <button class="dropdown-item" data-staff="{% if post.locked %}unlock{% else %}lock{% endif %}" data-post="{{ post.pk }}">{% if post.locked %}Open for replies{% else %}Close for replies{% endif %}</button>
+        <button class="dropdown-item" data-staff="{% if post.hidden %}show{% else %}hide{% endif %}" data-post="{{ post.pk }}" {% if not post.hidden %}data-ask="Why is it hidden? (the author sees this)"{% endif %}>{% if post.hidden %}Show again{% else %}Hide…{% endif %}</button>
+        <button class="dropdown-item" data-staff="mute" data-post="{{ post.pk }}" data-ask="Pause the author's posting for how many days? (0 = end the pause)" data-default="3">Pause the author…</button>
+        <div class="dropdown-divider"></div><div class="small text-secondary px-2">Move to</div>
+        {% for s in spaces %}{% if s.pk != post.space_id %}<button class="dropdown-item small" data-staff="move" data-post="{{ post.pk }}" data-value="{{ s.slug }}">{{ s.emoji }} {{ s.name }}</button>{% endif %}{% endfor %}
+        {% if post.kind == 'idea' %}<div class="dropdown-divider"></div><div class="small text-secondary px-2">Idea status</div>{% for k, label in idea_states %}<button class="dropdown-item small{% if post.idea_status == k %} active{% endif %}" data-staff="idea" data-post="{{ post.pk }}" data-value="{{ k }}">{{ label }}</button>{% endfor %}{% endif %}
+      </div></div>{% endif %}
+  </div>
+
+  {% if c.answer %}<div class="cm-answerbox"><h5><i class="bi bi-check-circle-fill"></i> The answer — chosen by {% if post.author_id == c.answer.r.author_id %}the person who asked{% else %}{{ c.author.name }}{% endif %}</h5>
+    <div class="cm-body">{{ c.answer.html }}</div><div class="cm-hint mt-1">— {{ c.answer.author.name }} · <a href="#r{{ c.answer.r.pk }}">see it in the conversation</a></div></div>{% endif %}
+
+  <h3 class="h6 fw-bold mt-4 mb-1" id="replies">{{ replies|length }} repl{{ replies|length|pluralize:"y,ies" }}{% if can_answer and not post.answer_id and replies %} <span class="cm-hint fw-normal">— tap “This solved it” on the reply that helped you</span>{% endif %}</h3>
+  <div class="cm-replies">
+  {% for x in replies %}{% with r=x.r %}
+    <div class="cm-reply{% if x.answer %} answer{% endif %}" id="r{{ r.pk }}" data-reply-id="{{ r.pk }}">
+      {% include 'core/community/_av.html' with a=x.author sm=1 %}
+      <div class="bubble">
+        {% include 'core/community/_who.html' with a=x.author role=r.role business=x.business when=r.created_at edited=r.edited_at %}
+        {% if r.hidden %}<div class="badge text-bg-warning my-1">Hidden: {{ r.hidden_reason }}</div>{% endif %}
+        {% if x.parent %}<div class="cm-quote"><a href="#r{{ x.parent.id }}"><b>{{ x.parent.name }}</b>: {{ x.parent.text }}</a></div>{% endif %}
+        <div class="cm-body mt-1" data-body data-raw="{{ r.body }}">{{ x.html }}</div>
+        {% if x.images %}<div class="cm-imgs n1" style="max-width:420px">{% for i in x.images %}<a href="{% url 'community_image' i.id %}" target="_blank" rel="noopener"><img src="{% url 'community_image' i.id %}" alt="Photo" loading="lazy"></a>{% endfor %}</div>{% endif %}
+        <div class="d-flex align-items-center gap-1 flex-wrap mt-1">
+          {% if x.answer %}<span class="cm-state solved mt-0"><i class="bi bi-check-circle-fill"></i> Solved it</span>{% endif %}
+          <span class="cm-rx" data-rx data-reply="{{ r.pk }}">{% for e, n in x.reactions %}<button type="button" class="{% if e == x.mine %}mine{% endif %}" data-react="{{ e }}" data-reply="{{ r.pk }}">{{ e }} {{ n }}</button>{% endfor %}</span>
+          <span class="cm-pick"><button type="button" class="cm-btn" data-pick title="React"><i class="bi bi-emoji-smile"></i></button><span class="pop">{% for e in emojis %}<button type="button" data-react="{{ e }}" data-reply="{{ r.pk }}" aria-label="React {{ e }}">{{ e }}</button>{% endfor %}</span></span>
+          {% if not post.locked or staff %}<button type="button" class="cm-btn" data-reply-to="{{ r.pk }}" data-name="{{ x.author.name }}" data-uid="{{ x.author.id|default:'' }}"><i class="bi bi-reply"></i> Reply</button>{% endif %}
+          {% if can_answer and r.author_id != post.author_id %}<button type="button" class="cm-btn{% if x.answer %} on{% endif %}" data-answer="{{ r.pk }}" data-post="{{ post.pk }}"><i class="bi bi-check2-circle"></i> {% if x.answer %}Undo answer{% else %}This solved it{% endif %}</button>{% endif %}
+          <span class="dropdown ms-auto"><button class="cm-btn" data-bs-toggle="dropdown" type="button" aria-label="More"><i class="bi bi-three-dots"></i></button><div class="dropdown-menu dropdown-menu-end">
+            {% if r.author_id == request.user.pk or staff %}<button class="dropdown-item" data-edit-reply="{{ r.pk }}">Edit</button><button class="dropdown-item text-danger" data-delete data-reply="{{ r.pk }}">Delete</button>{% endif %}
+            {% if r.author_id != request.user.pk %}<button class="dropdown-item" data-report data-reply="{{ r.pk }}">Report</button>{% endif %}
+            {% if staff %}<div class="dropdown-divider"></div><button class="dropdown-item" data-staff="{% if r.hidden %}show{% else %}hide{% endif %}" data-reply="{{ r.pk }}" {% if not r.hidden %}data-ask="Why is it hidden? (the author sees this)"{% endif %}>{% if r.hidden %}Show again{% else %}Hide…{% endif %}</button>
+              <button class="dropdown-item" data-staff="mute" data-reply="{{ r.pk }}" data-ask="Pause the author's posting for how many days?" data-default="3">Pause the author…</button>{% endif %}
+          </div></span>
+        </div>
+      </div>
+    </div>
+  {% endwith %}{% empty %}<div class="cm-empty py-4"><i class="bi bi-chat-dots"></i>{% if post.kind == 'question' %}No answer yet — you might be the one who knows!{% else %}Be the first to reply.{% endif %}</div>{% endfor %}
+  </div>
+
+  {% if not post.locked or staff %}
+  <form method="post" enctype="multipart/form-data" class="cm-replybox" id="replybox">{% csrf_token %}<input type="hidden" name="parent" value="">
+    <div class="to"><span>Replying to <b data-to-name></b></span><button type="button" class="btn-close btn-sm" data-cancel-to aria-label="Cancel"></button></div>
+    <div class="d-flex gap-2 align-items-end">
+      <textarea class="form-control" name="body" rows="2" maxlength="4000" placeholder="{% if post.kind == 'question' and not post.answer_id %}Know the answer? Share it — type @ to mention someone{% else %}Write a reply — type @ to mention someone{% endif %}" data-mention required></textarea>
+      <label class="btn btn-light mb-0" title="Add a photo"><i class="bi bi-image"></i><input type="file" name="photos" accept="image/*" hidden data-photos data-one></label>
+      <button class="btn btn-primary fw-bold">Reply</button>
+    </div><div class="cm-previews" data-previews></div>
+  </form>{% endif %}
+</section>
+{% include 'core/community/_side.html' %}
+</div>
+<button type="button" class="cm-newpill" data-newpill>New replies — show them</button>
+<div class="modal fade" id="cmReport" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Report to the TapTap team</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">{% for k, label in reasons %}<label class="d-block mb-1"><input class="form-check-input me-1" type="radio" name="cm_reason" value="{{ k }}" {% if forloop.first %}checked{% endif %}> {{ label }}</label>{% endfor %}
+    <input class="form-control mt-2" maxlength="200" placeholder="Anything to add? (optional)" data-report-note><div class="cm-hint mt-2">The author is not told who reported. Three reports hide it until TapTap looks.</div></div>
+  <div class="modal-footer"><button type="button" class="btn btn-danger" data-send-report>Send report</button></div></div></div></div>
+{% endblock %}
+{% block scripts %}{{ block.super }}<script src="{% static 'js/community.js' %}?v=1" defer></script>{% endblock %}

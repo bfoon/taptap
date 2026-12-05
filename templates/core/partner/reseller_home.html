@@ -2,6 +2,7 @@
 {% block title %}Reseller portal — TapTap{% endblock %}{% block heading %}Hello, {{ me.owner_name|default:me.business_name }}{% endblock %}
 {% block content %}
 {% include "core/partner/_ribbon.html" %}
+{% load community_tags %}{% community_teaser %}
 <section class="pt-hero">
   <span class="pt-eyebrow"><i class="bi bi-shop-window"></i> Reseller{% if profile.area %} · {{ profile.area }}{% endif %}</span>
   <h2>{% if active %}{{ active|length }} batch{{ active|length|pluralize:"es" }} selling for you.{% else %}Own a Wi-Fi batch until its last voucher — customers pay you.{% endif %}</h2>

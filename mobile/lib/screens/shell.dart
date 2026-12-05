@@ -11,6 +11,7 @@ import '../widgets/offline_strip.dart';
 import '../widgets/push_banner.dart';
 import 'agents_screen.dart';
 import 'chat_screens.dart';
+import 'community_screen.dart';
 import 'complaints_screen.dart';
 import 'fit_screen.dart';
 import 'more_screen.dart';
@@ -115,6 +116,15 @@ class _ShellState extends State<Shell> {
       case 'complaint':
         goTab(AppTab.complaints);
         break;
+      case 'community':
+        // a reply to you, a mention, your answer chosen, TapTap news: that post
+        final id = int.tryParse('${d['post'] ?? ''}');
+        if (ctx != null && id != null) {
+          openCommunityPost(ctx, id);
+        } else if (ctx != null) {
+          openCommunity(ctx);
+        }
+        break;
       case 'missed_call':
         goTab(AppTab.more);
         break;
@@ -188,6 +198,9 @@ class _ShellState extends State<Shell> {
       case 'vouchers':
         icon = Icons.confirmation_number;
         color = const Color(0xFF16A34A);
+      case 'community':
+        icon = Icons.forum;
+        color = const Color(0xFF7C3AED);
       case 'test':
         icon = Icons.check_circle;
         color = const Color(0xFF16A34A);

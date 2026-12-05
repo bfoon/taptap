@@ -1,0 +1,68 @@
+{% extends tt_base|default:'core/base.html' %}{% load static %}
+{% block title %}Community — TapTap{% endblock %}{% block heading %}Community{% endblock %}
+{% block extra_head %}<link href="{% static 'css/community.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block content %}
+<div class="cm" data-community data-act="{% url 'community_act' %}" data-people="{% url 'community_people' %}" data-similar="{% url 'community_similar' %}"
+     data-pulse="{% url 'community_pulse' %}" data-since="{{ now }}" data-csrf="{{ csrf_token }}">
+{% include 'core/community/_left.html' %}
+<section>
+  <div class="cm-hero">
+    <div><h2>{% if space %}{{ space.emoji }} {{ space.name }}{% else %}TapTap Community{% endif %}</h2><p>{% if space %}{{ space.about }}{% else %}Owners, agents, resellers and the TapTap team — ask, share, help each other grow.{% endif %}</p></div>
+    <div class="nums"><div><b>{{ stats.people }}</b><small>members</small></div><div><b>{{ stats.week }}</b><small>this week</small></div><div><b>{{ stats.solved }}</b><small>solved</small></div></div>
+    <a href="{% url 'community_notices' %}" class="btn btn-light btn-sm position-relative d-xl-none" title="Notifications"><i class="bi bi-bell"></i>{% if unread %}<span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">{{ unread }}</span>{% endif %}</a>
+  </div>
+  <nav class="cm-chips"><a href="{% url 'community' %}" class="{% if not space %}on{% endif %}">🌍 All</a>{% for s in spaces %}<a href="?space={{ s.slug }}" class="{% if space.pk == s.pk %}on{% endif %}">{{ s.emoji }} {{ s.name }}</a>{% endfor %}</nav>
+
+  {% if welcome %}<div class="cm-welcome"><h3>👋 Welcome to the TapTap Community!</h3><p class="mb-2 small">This is where TapTap owners, agents and resellers help each other. Say hello — tell people where your Wi-Fi is and what you would like to learn.</p>
+    <button type="button" class="btn btn-sm btn-dark" data-intro="{% if business_name %}Hello from {{ business_name }}!{% else %}Hello, TapTap!{% endif %}">Introduce yourself</button></div>{% endif %}
+
+  {% if tab != 'reports' %}
+  <form method="post" enctype="multipart/form-data" class="cm-compose" id="compose">{% csrf_token %}
+    <div class="open" data-open-compose>{% include 'core/community/_av.html' with a=side_me sm=1 %}<div class="fake">Share something with TapTap owners — a question, a tip, a win…</div></div>
+    <div class="full">
+      <div class="cm-kinds">{% for k, label in kinds %}<label><input type="radio" name="kind" value="{{ k }}" {% if forloop.first %}checked{% endif %}><span>{% if k == 'post' %}💬{% elif k == 'question' %}❓{% elif k == 'tip' %}💡{% elif k == 'poll' %}📊{% elif k == 'idea' %}✨{% elif k == 'win' %}🎉{% else %}📣{% endif %} {{ label }}</span></label>{% endfor %}</div>
+      <div class="row g-2 mb-2">
+        <div class="col-sm-5"><select class="form-select" name="space" required aria-label="Space">{% for s in spaces %}{% if not s.staff_only or staff %}<option value="{{ s.slug }}" {% if space.pk == s.pk or not space and s.slug == 'general' %}selected{% endif %}>{{ s.emoji }} {{ s.name }}</option>{% endif %}{% endfor %}</select></div>
+        <div class="col-sm-7"><input type="text" class="form-control" name="title" maxlength="140" placeholder="Title (optional for a post)" data-title autocomplete="off"></div>
+      </div>
+      <div class="cm-similar" data-similar-box hidden></div>
+      <textarea class="form-control mb-2" name="body" rows="4" maxlength="6000" placeholder="Write it here. Type @ to mention someone." data-mention></textarea>
+      <div class="cm-opts mb-2" data-opts hidden><div class="cm-hint mb-1">Choices (2 to 6)</div>
+        <div class="opt"><input class="form-control form-control-sm" data-opt maxlength="80" placeholder="Choice 1"></div><div class="opt"><input class="form-control form-control-sm" data-opt maxlength="80" placeholder="Choice 2"></div>
+        <button type="button" class="btn btn-sm btn-link px-0" data-add-opt>+ Add a choice</button><textarea name="options" hidden></textarea>
+        <select name="days" class="form-select form-select-sm w-auto d-inline-block ms-2" aria-label="Poll open for"><option value="1">Open 1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></div>
+      {% if staff %}<div class="mb-2" data-announce-only hidden><select name="pin_days" class="form-select form-select-sm w-auto d-inline-block" aria-label="Pin"><option value="7">Pin 7 days</option><option value="3">Pin 3 days</option><option value="14">Pin 14 days</option><option value="0">Do not pin</option></select> <span class="cm-hint">News also goes to every phone with TapTap.</span></div>{% endif %}
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <label class="btn btn-sm btn-light mb-0"><i class="bi bi-image"></i> Photos<input type="file" name="photos" accept="image/*" multiple hidden data-photos></label>
+        <span class="cm-hint" data-kind-hint>Everyone in the community can see this.</span>
+        <button class="btn btn-primary ms-auto px-4 fw-bold" data-submit>Post</button>
+      </div>
+      <div class="cm-previews" data-previews></div>
+    </div>
+  </form>
+  {% endif %}
+
+  <nav class="cm-tabs">{% for t, label, icon in tabs %}<a href="?tab={{ t }}{% if space %}&amp;space={{ space.slug }}{% endif %}" class="{% if tab == t %}on{% endif %}"><i class="bi {{ icon }}"></i> {{ label }}</a>{% endfor %}{% if staff %}<a href="?tab=reports" class="{% if tab == 'reports' %}on{% endif %}"><i class="bi bi-flag"></i> Reports{% if reports_n %} ({{ reports_n }}){% endif %}</a>{% endif %}</nav>
+  {% if tab != 'reports' %}<form class="cm-search" method="get">{% if space %}<input type="hidden" name="space" value="{{ space.slug }}">{% endif %}<input type="hidden" name="tab" value="{{ tab }}"><input class="form-control form-control-sm" name="q" value="{{ q }}" placeholder="Search posts{% if space %} in {{ space.name }}{% endif %}…" aria-label="Search"><button class="btn btn-sm btn-light"><i class="bi bi-search"></i></button></form>{% endif %}
+
+  {% if tab == 'reports' %}
+    {% for g in report_rows %}<div class="cm-card"><div class="d-flex justify-content-between"><b>{% if g.reply %}A reply in “{{ g.post.title|default:g.post.body|truncatechars:60 }}”{% else %}{{ g.post.title|default:g.post.body|truncatechars:80 }}{% endif %}</b><span class="badge text-bg-danger">{{ g.n }} report{{ g.n|pluralize }}</span></div>
+      <div class="cm-body my-2">{% if g.reply %}{{ g.reply.body|truncatechars:300 }}{% else %}{{ g.post.body|truncatechars:300 }}{% endif %}</div>
+      <ul class="small text-secondary mb-2">{% for x in g.reasons %}<li>{{ x }}</li>{% endfor %}</ul>
+      <div class="cm-staff"><a class="btn btn-sm btn-light" href="{% url 'community_post' g.post.pk %}{% if g.reply %}#r{{ g.reply.pk }}{% endif %}">Open</a>
+        <button type="button" class="btn btn-sm btn-outline-success" data-staff="keep" data-post="{{ g.post.pk }}" {% if g.reply %}data-reply="{{ g.reply.pk }}"{% endif %}>Keep it</button>
+        <button type="button" class="btn btn-sm btn-outline-danger" data-staff="hide" data-post="{{ g.post.pk }}" {% if g.reply %}data-reply="{{ g.reply.pk }}"{% endif %} data-ask="Why is it hidden? (the author sees this)">Hide</button>
+        <button type="button" class="btn btn-sm btn-outline-dark" data-staff="mute" data-post="{{ g.post.pk }}" {% if g.reply %}data-reply="{{ g.reply.pk }}"{% endif %} data-ask="Pause the author's posting for how many days?" data-default="3">Pause author</button></div></div>
+    {% empty %}<div class="cm-empty"><i class="bi bi-emoji-smile"></i>No reports — the community is behaving.</div>{% endfor %}
+  {% else %}
+    {% for c in cards %}{% include 'core/community/_card.html' %}{% empty %}
+      <div class="cm-empty"><i class="bi bi-chat-heart"></i>{% if q %}Nothing found for “{{ q }}”.{% elif tab == 'following' %}You follow posts you write or reply to — and any you bookmark.{% elif tab == 'unanswered' %}Every question has an answer. 🎉{% elif tab == 'mine' %}Nothing yet — start a conversation above.{% else %}Nothing here yet — be the first to post!{% endif %}</div>
+    {% endfor %}
+    {% if more or page > 1 %}<div class="d-flex justify-content-center gap-2 my-3">{% if page > 1 %}<a class="btn btn-light" href="?tab={{ tab }}&amp;page={{ page|add:'-1' }}{% if space %}&amp;space={{ space.slug }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">← Newer</a>{% endif %}{% if more %}<a class="btn btn-light" href="?tab={{ tab }}&amp;page={{ page|add:'1' }}{% if space %}&amp;space={{ space.slug }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">More posts →</a>{% endif %}</div>{% endif %}
+  {% endif %}
+</section>
+{% include 'core/community/_side.html' %}
+</div>
+<button type="button" class="cm-newpill" data-newpill>New posts — show them</button>
+{% endblock %}
+{% block scripts %}{{ block.super }}<script src="{% static 'js/community.js' %}?v=1" defer></script>{% endblock %}

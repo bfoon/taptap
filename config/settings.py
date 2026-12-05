@@ -242,6 +242,8 @@ CELERY_BEAT_SCHEDULE['taptap-market'] = {'task': 'core.tasks.market_tick', 'sche
 CELERY_BEAT_SCHEDULE['taptap-online-pool'] = {'task': 'core.tasks.online_pool_tick', 'schedule': 180.0, 'options': {'expires': 170}}
 CELERY_TASK_ROUTES['core.tasks.online_pool_tick'] = {'queue': 'vouchers'}
 CELERY_TASK_ROUTES['core.tasks.online_pool_refill'] = {'queue': 'vouchers'}
+# TapTap Community (core/community.py): hourly; it only does something on Monday mornings.
+CELERY_BEAT_SCHEDULE['taptap-community'] = {'task': 'core.tasks.community_tick', 'schedule': 3600.0, 'options': {'expires': 3000}}
 # Share of each market payment kept when TapTap's Wave pays it out to the owner (covers Wave's fees), 0–20 %.
 MARKET_PAYOUT_FEE_PERCENT = os.getenv('MARKET_PAYOUT_FEE_PERCENT', '0')
 # Optional hosted checkout for investor payments (same contract as the member portal checkout; HMAC-SHA256 webhook).

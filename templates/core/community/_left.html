@@ -1,0 +1,7 @@
+<aside class="cm-left">
+  <div class="cm-box cm-spaces"><h4>Spaces</h4>
+    <a href="{% url 'community' %}" class="{% if not space and request.resolver_match.url_name == 'community' %}on{% endif %}"><span class="em">🌍</span> Everything</a>
+    {% for s in spaces %}<a href="{% url 'community' %}?space={{ s.slug }}" class="{% if space.pk == s.pk %}on{% endif %}" title="{{ s.about }}"><span class="em" style="background:{{ s.color }}1f">{{ s.emoji }}</span> {{ s.name }}</a>{% endfor %}
+  </div>
+  <div class="cm-box"><h4>Be kind</h4><div class="cm-hint">Help like you would like to be helped. No customer data, passwords or router addresses in posts. Selling? Use Market & partners.</div></div>
+</aside>

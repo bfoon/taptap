@@ -423,3 +423,10 @@ def online_pool_tick():
     except Exception:
         import logging
         logging.getLogger('taptap.lease').exception('lease tick')
+
+
+@shared_task(ignore_result=True)
+def community_tick():
+    """TapTap Community: the Monday-morning "this week in the community" push to people who have not been by."""
+    from .community import tick
+    tick()

@@ -1,0 +1,7 @@
+{% if t %}{% if t.news or t.hot %}<link href="/static/css/community.css?v=1" rel="stylesheet">
+<div class="cm-teaser">
+  <div class="news"><span class="ic">💬</span><div><div class="small text-secondary fw-bold">TapTap Community{% if t.unread %} · <span class="badge rounded-pill bg-danger">{{ t.unread }} new for you</span>{% endif %}</div>
+    {% if t.news %}<a class="fw-bold text-reset text-decoration-none" href="{% url 'community_post' t.news.pk %}">📣 {{ t.news.title|truncatechars:80 }}</a>{% else %}<span class="fw-bold">Owners helping owners</span>{% endif %}
+    <div><a class="small" href="{% url 'community' %}">Open the community →</a></div></div></div>
+  <div>{% for p in t.hot %}<a class="row-link" href="{% url 'community_post' p.pk %}"><span>{{ p.emoji }}</span><span class="text-truncate">{{ p.title }}</span>{% if p.kind == 'question' and not p.solved %}<span class="badge text-bg-warning ms-auto">needs an answer</span>{% elif p.replies %}<span class="text-secondary small ms-auto">💬 {{ p.replies }}</span>{% endif %}</a>{% empty %}<a class="row-link" href="{% url 'community' %}#new">✍️ Be the first to post this week</a>{% endfor %}</div>
+</div>{% endif %}{% endif %}

@@ -1,0 +1,27 @@
+{% with p=c.p %}
+<article class="cm-card kind-{{ p.kind }}{% if c.pinned %} pinned{% endif %}{% if c.is_new %} is-new{% endif %}" id="p{{ p.pk }}" data-post="{{ p.pk }}">
+  <div class="cm-head">
+    {% include 'core/community/_av.html' with a=c.author %}
+    {% include 'core/community/_who.html' with a=c.author role=p.role business=c.business when=p.created_at edited=p.edited_at %}
+    <div class="cm-meta">{% if c.pinned %}<i class="bi bi-pin-angle-fill text-primary" title="Pinned"></i>{% endif %}{% if p.hidden %}<span class="badge text-bg-warning" title="{{ p.hidden_reason }}">Hidden</span>{% endif %}
+      <a class="cm-space" href="{% url 'community' %}?space={{ p.space.slug }}" style="background:{{ p.space.color }}1a;color:{{ p.space.color }}">{{ p.space.emoji }} {{ p.space.name }}</a></div>
+  </div>
+  <span class="cm-kind"><i class="bi {{ c.icon }}"></i> {{ c.kind_label }}</span>
+  {% if p.title %}<a class="cm-title" href="{% url 'community_post' p.pk %}">{{ p.title }}</a>{% endif %}
+  {% if p.body %}<div class="cm-body{% if not full %} clamp{% endif %}{% if not p.title %} mt-2{% endif %}" data-body data-raw="{{ p.body }}">{{ c.html }}</div>{% endif %}
+  {% if c.images %}<div class="cm-imgs n{{ c.images|length }}">{% for i in c.images %}<a href="{% url 'community_image' i.id %}" target="_blank" rel="noopener"><img src="{% url 'community_image' i.id %}" alt="Photo {{ forloop.counter }}" loading="lazy" width="{{ i.w }}" height="{{ i.h }}"></a>{% endfor %}</div>{% endif %}
+  {% if c.poll %}<div class="cm-poll" data-poll="{{ p.pk }}">{% for o in c.poll.rows %}{% if c.poll.voted or c.poll.closed %}<div class="op{% if o.mine %} mine{% endif %}{% if o.lead %} lead{% endif %}"><i class="bar" style="width:{{ o.pct }}%"></i><span><b>{{ o.text }}{% if o.mine %} ✓{% endif %}</b><em>{{ o.pct }}%</em></span></div>{% else %}<button type="button" class="op" data-vote="{{ o.i }}"><i class="bar" style="width:0"></i><span>{{ o.text }}</span></button>{% endif %}{% endfor %}
+    <div class="tot">{{ c.poll.total }} vote{{ c.poll.total|pluralize }}{% if c.poll.closed %} · closed{% elif c.poll.closes_at %} · closes {{ c.poll.closes_at|date:'d M' }}{% endif %}{% if not c.poll.voted and not c.poll.closed %} · vote to see the results{% endif %}</div></div>{% endif %}
+  {% if p.kind == 'question' %}{% if c.solved %}<span class="cm-state solved"><i class="bi bi-check-circle-fill"></i> Solved</span>{% elif p.reply_count == 0 %}<span class="cm-state open"><i class="bi bi-hand-index-thumb"></i> No answer yet — can you help?</span>{% endif %}{% endif %}
+  {% if p.kind == 'idea' and p.idea_status %}<span class="cm-state idea"><i class="bi bi-stars"></i> {{ p.get_idea_status_display }}</span>{% endif %}
+  <div class="cm-foot">
+    {% if p.kind == 'idea' %}<button type="button" class="cm-vote{% if c.mine == '👍' %} mine{% endif %}" data-react="👍" data-post="{{ p.pk }}">▲ <span data-n>{{ c.votes }}</span> vote{{ c.votes|pluralize }}</button>
+    {% else %}<span class="cm-rx" data-rx data-post="{{ p.pk }}">{% for e, n in c.reactions %}<button type="button" class="{% if e == c.mine %}mine{% endif %}" data-react="{{ e }}" data-post="{{ p.pk }}">{{ e }} {{ n }}</button>{% endfor %}</span>
+    <span class="cm-pick"><button type="button" class="cm-btn" data-pick title="React"><i class="bi bi-emoji-smile"></i></button><span class="pop">{% for e in emojis %}<button type="button" data-react="{{ e }}" data-post="{{ p.pk }}" aria-label="React {{ e }}">{{ e }}</button>{% endfor %}</span></span>{% endif %}
+    <a class="cm-btn" href="{% url 'community_post' p.pk %}#replies"><i class="bi bi-chat"></i> {% if p.reply_count %}{{ p.reply_count }} repl{{ p.reply_count|pluralize:"y,ies" }}{% else %}Reply{% endif %}</a>
+    <button type="button" class="cm-btn{% if c.following %} on{% endif %}" data-follow="{{ p.pk }}" title="{% if c.following %}Following — you hear about new replies{% else %}Follow: hear about new replies{% endif %}"><i class="bi {% if c.following %}bi-bookmark-fill{% else %}bi-bookmark{% endif %}"></i></button>
+    <button type="button" class="cm-btn" data-share="{% url 'community_post' p.pk %}" title="Copy link"><i class="bi bi-link-45deg"></i></button>
+    <span class="cm-more cm-hint">{% if p.view_count %}<i class="bi bi-eye"></i> {{ p.view_count }}{% endif %}</span>
+  </div>
+</article>
+{% endwith %}

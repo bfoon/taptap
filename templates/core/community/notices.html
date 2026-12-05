@@ -1,0 +1,22 @@
+{% extends tt_base|default:'core/base.html' %}{% load static community_tags %}
+{% block title %}Notifications — TapTap Community{% endblock %}{% block heading %}Community{% endblock %}
+{% block extra_head %}<link href="{% static 'css/community.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block content %}
+<div class="cm">
+{% include 'core/community/_left.html' %}
+<section>
+  <div class="d-flex justify-content-between align-items-center mb-2"><a href="{% url 'community' %}" class="cm-btn px-0"><i class="bi bi-arrow-left"></i> Community</a>
+    {% if unread %}<form method="post">{% csrf_token %}<button class="btn btn-sm btn-light">Mark all as read</button></form>{% endif %}</div>
+  <div class="cm-box"><h4>Notifications</h4>
+  {% for x in rows %}{% with n=x.n %}
+    <a class="cm-notice{% if not n.read_at %} unread{% endif %}" href="{% if n.post_id %}{% url 'community_post' n.post_id %}{% if n.reply_id %}#r{{ n.reply_id }}{% endif %}{% else %}{% url 'community' %}{% endif %}">
+      {% if x.actor %}<span class="cm-av sm" style="background:{{ x.actor.color }}">{{ x.actor.initials }}<span class="lv" aria-hidden="true">{{ x.actor.level.emoji }}</span></span>{% else %}<span class="ic">📣</span>{% endif %}
+      <span class="flex-grow-1">{% if n.kind != 'idea' and n.kind != 'answer' %}<span class="me-1">{% if n.kind == 'reply' %}💬{% elif n.kind == 'mention' %}📍{% elif n.kind == 'react' %}❤️{% elif n.kind == 'follow' %}🔖{% elif n.kind == 'mod' %}🛡️{% else %}📣{% endif %}</span>{% endif %}{{ n.text }}{% if n.count > 1 and n.kind == 'follow' %} ({{ n.count }}){% endif %}
+        <span class="d-block cm-hint">{{ n.created_at|cm_ago }}</span></span>
+    </a>
+  {% endwith %}{% empty %}<div class="cm-empty"><i class="bi bi-bell"></i>Nothing yet. Replies to you, mentions and answers show up here — and on your phone.</div>{% endfor %}
+  </div>
+</section>
+{% include 'core/community/_side.html' %}
+</div>
+{% endblock %}

@@ -1,3 +1,11 @@
+**TapTap 1.12 — the TapTap Community, in your pocket**
+
+- **Community** (More › Community): owners, agents, resellers and the TapTap team in one place. Ask a question, share a tip or a win, start a poll, suggest an idea — in spaces like *MikroTik & routers*, *Selling & growth*, *Market & partners* and *Wave & payments*.
+- **Replies, reactions and photos.** Reply to a post or to someone's reply, react with 👍 ❤️ 🎉 😂 🙏 💡, add a photo.
+- **Questions get solved.** The person who asked taps **This solved it** on the reply that helped — it shows at the top, and the helper earns points.
+- **Points and levels.** 🌱 Newcomer → ⭐ Regular → 🤝 Helper → 🧠 Expert → 🏆 Legend, badges for the TapTap team, vetted sellers and top helpers.
+- **You hear about it.** A notification when someone replies to you, mentions you, chooses your answer or when TapTap posts news. Tap it to open the post. Switch it off on the Notifications screen (Community).
+
 **TapTap 1.11 — your internet lines, live, and a heads-up when something is wrong**
 
 - **See each internet line's speed.** On a router's page, the new **Internet lines** card shows the download and upload of every line right now — with two gateways you see two speeds. Tap **Speed & main line** for the full view: a 3-minute speed graph per line, how full each line is, and its tested speed.

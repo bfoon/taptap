@@ -20,6 +20,7 @@ render inside it for resellers (they extend tt_base). Phones get a tab bar at th
     <a href="{% url 'market' %}?tab=stock" class="{% if u == 'market' and request.GET.tab == 'stock' or u == 'market_deal' %}active{% endif %}"><i class="bi bi-box-seam"></i> My batches</a>
     <a href="{% url 'market' %}?tab=setup" class="{% if u == 'market' and request.GET.tab == 'setup' %}active{% endif %}"><i class="bi bi-wallet2"></i> Wallets &amp; shop</a>
     {% endif %}
+    <a href="/community/" class="{% if u|slice:':9' == 'community' %}active{% endif %}"><i class="bi bi-people-fill"></i> Community{% if tt_community_unread %} <span class="badge rounded-pill bg-danger">{{ tt_community_unread }}</span>{% endif %}</a>
     <div class="nav-label">Account</div>
     <a href="{% url 'partner_billing' %}" class="{% if u == 'partner_billing' %}active{% endif %}"><i class="bi bi-credit-card"></i> Monthly fee</a>
     <a href="{% url 'partner_profile' %}" class="{% if u == 'partner_profile' %}active{% endif %}"><i class="bi bi-person-circle"></i> My profile</a>
@@ -29,7 +30,7 @@ render inside it for resellers (they extend tt_base). Phones get a tab bar at th
   <div class="sidebar-bottom"><a href="{% url 'account_password' %}"><i class="bi bi-key"></i> My password</a><a href="{% url 'logout' %}"><i class="bi bi-box-arrow-left"></i> Sign out</a></div>
 </aside>
 <div class="mobile-top pt-mtop d-lg-none"><a class="brand compact" href="{% url 'partner_home' %}"><span class="brand-mark tt-logo"><img src="{% static 'brand/mark.svg' %}" alt="TapTap"></span><span>TapTap <small class="pt-kind">{% if tt_partner == 'reseller' %}Reseller{% else %}Agent{% endif %}</small></span></a>
-  <a class="pt-mlink" href="{% url 'partner_profile' %}" aria-label="My profile"><i class="bi bi-person-circle"></i></a></div>
+  <a class="pt-mlink ms-auto me-2 position-relative" href="/community/" aria-label="Community"><i class="bi bi-people-fill"></i>{% if tt_community_unread %}<span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size:.6rem">{{ tt_community_unread }}</span>{% endif %}</a><a class="pt-mlink" href="{% url 'partner_profile' %}" aria-label="My profile"><i class="bi bi-person-circle"></i></a></div>
 <main class="main-content pt-main">
   <header class="topbar"><div><span class="eyebrow">{{ current_business.business_name }}</span><div class="tt-title-row"><h1>{% block heading %}{% endblock %}</h1></div></div>
     <div class="top-actions"><button type="button" class="theme-btn" id="themeBtn" title="Theme" aria-label="Switch light / dark theme"><i class="bi bi-moon-stars"></i></button>
