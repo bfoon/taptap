@@ -1,0 +1,4 @@
+{% autoescape off %}The EasyHotSpot appliance "{{ router.name }}" ({{ claim.appliance_id }}, host {{ claim.hostname|default:"—" }}) was connected to your TapTap account by {{ by }} from {{ ip }}.
+{% if site %}Open it: {{ site }}/routers/{{ router.pk }}/link/
+{% endif %}If this was not you, open the router, press "Release appliance" and change your password.
+{% endautoescape %}

@@ -1342,7 +1342,7 @@ class NotificationRecipient(models.Model):
 
 class EmailOTP(models.Model):
     """A one-time code sent by email. Only an HMAC of the code is stored."""
-    PURPOSES=[('register','Create account'),('login','Sign in from a new device'),('email_change','Change business email')]
+    PURPOSES=[('register','Create account'),('login','Sign in from a new device'),('email_change','Change business email'),('appliance','Connect an EasyHotSpot appliance')]
     user=models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True,related_name='email_otps')
     email=models.EmailField(db_index=True)
     purpose=models.CharField(max_length=20,choices=PURPOSES)
@@ -1528,3 +1528,4 @@ from .models_line_speed import LineChoice  # noqa: E402,F401
 from .models_wave_pay import HotspotLease, LeaseListing, PayoutNumber, PlatformWave, PoolTicket  # noqa: E402,F401
 from .models_community import (CommunityFollow, CommunityImage, CommunityMember, CommunityNotice, CommunityPost,  # noqa: E402,F401
                               CommunityReaction, CommunityReply, CommunityReport, CommunitySpace, CommunityVote)
+from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest  # noqa: E402,F401

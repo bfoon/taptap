@@ -5,6 +5,7 @@ from . import views_wan_doctor as vdoc
 
 from . import views_help as vhelp
 from . import views_ads, views_ports, views_live, views_traffic, views_missing, views_link
+from . import appliance
 from . import views_router_move as vmove
 from . import views_server as vserver
 from . import views_team as vteam, views_platform as vp, views_detail as vdetail, views_bin as vbin, views_plan_lock as vplock, views_freeze as vfz
@@ -156,6 +157,10 @@ urlpatterns = [
     path('vouchers/missing/report/',views_missing.report_missing_vouchers,name='report_missing_vouchers'),
     path('vouchers/missing/<int:pk>/resolve/',views_missing.resolve_missing_report,name='resolve_missing_report'),
     path('batches/<int:pk>/missing/report/',views_missing.report_missing_batch,name='report_missing_batch'),
+    path('api/appliance/v1/login',appliance.api_login,name='appliance_login'), path('api/appliance/v1/resend',appliance.api_resend,name='appliance_resend'),
+    path('api/appliance/v1/verify',appliance.api_verify,name='appliance_verify'), path('api/appliance/v1/release-request',appliance.api_release_request,name='appliance_release_request'),
+    path('api/appliance/v1/status',appliance.api_status,name='appliance_status'), path('api/appliance/v1/disconnect',appliance.api_disconnect,name='appliance_disconnect'),
+    path('appliance/release/<str:token>/',appliance.release_page,name='appliance_release'),
     path('api/agent/v1/poll',views_link.agent_poll,name='agent_poll'), path('api/agent/v1/ack',views_link.agent_ack,name='agent_ack'),
     path('api/agent/v1/inventory',views_link.agent_inventory,name='agent_inventory'), path('api/agent/v1/probe',views_link.agent_probe,name='agent_probe'), path('api/agent/v1/nettest',views_link.agent_nettest,name='agent_nettest'), path('api/agent/v1/cleanup',views_link.agent_cleanup,name='agent_cleanup'), path('api/agent/v1/hello',views_link.agent_hello,name='agent_hello'), path('api/agent/v1/clock',vclock.agent_clock,name='agent_clock'),
     path('routers/<int:pk>/link/',views_link.router_link,name='router_link'), path('routers/<int:pk>/link/action/',views_link.router_link_action,name='router_link_action'),

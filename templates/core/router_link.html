@@ -161,6 +161,9 @@
       <form method="post" action="{% url 'router_link_action' router.id %}" onsubmit="return confirm('Create a new token? The router stops working with TapTap until you paste the new script.')">{% csrf_token %}<button name="action" value="rotate" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-repeat"></i> Rotate token</button></form>
       <form method="post" action="{% url 'router_link_action' router.id %}" onsubmit="return confirm('Revoke TapTap Link for {{ router.name|escapejs }}? The router will be refused immediately.')">{% csrf_token %}<button name="action" value="revoke" class="btn btn-sm btn-outline-danger"><i class="bi bi-x-octagon"></i> Revoke</button></form>
     </div>
+    {% if appliance %}<div class="alert alert-light border mt-3 mb-0 small"><b><i class="bi bi-hdd-network"></i> EasyHotSpot appliance</b> <code>{{ appliance.appliance_id }}</code>{% if appliance.hostname %} · {{ appliance.hostname }}{% endif %} · connected {{ appliance.claimed_at|date:"d M Y" }}{% if appliance.claimed_by %} by {{ appliance.claimed_by.email|default:appliance.claimed_by.username }}{% endif %}.
+      <div class="mt-1 text-secondary">An appliance can be on one TapTap account only. Release it to connect it again (here or elsewhere) — your vouchers and sales stay.</div>
+      <form method="post" action="{% url 'router_link_action' router.id %}" class="mt-2" onsubmit="return confirm('Release appliance {{ appliance.appliance_id|escapejs }}? Its TapTap Link stops until it is connected again.')">{% csrf_token %}<button name="action" value="release_appliance" class="btn btn-sm btn-outline-danger"><i class="bi bi-box-arrow-right"></i> Release appliance</button></form></div>{% endif %}
   </section></div>
 </div>
 {% endif %}

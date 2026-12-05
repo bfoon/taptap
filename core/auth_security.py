@@ -119,7 +119,8 @@ def send_code(email, purpose, user=None, ip='', business_name=''):
     EmailOTP.objects.filter(email__iexact=email, purpose=purpose, consumed_at__isnull=True).update(consumed_at=timezone.now())  # older codes stop working
     EmailOTP.objects.create(user=user, email=email, purpose=purpose, code_hash=_hash(email, purpose, code), ip_address=ip[:64],
                             expires_at=timezone.now() + timedelta(minutes=CODE_MINUTES))
-    what = {'register': 'finish creating your TapTap account', 'login': 'sign in on this device', 'email_change': 'confirm your new business email'}[purpose]
+    what = {'register': 'finish creating your TapTap account', 'login': 'sign in on this device', 'email_change': 'confirm your new business email',
+            'appliance': 'connect an EasyHotSpot appliance to your TapTap account'}[purpose]
     ctx = {'code': code, 'what': what, 'minutes': CODE_MINUTES, 'business_name': business_name, 'ip': ip}
     try:
         msg = EmailMultiAlternatives(subject=f'{code} is your TapTap verification code', body=render_to_string('core/email/otp.txt', ctx),

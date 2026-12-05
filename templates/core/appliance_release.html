@@ -1,0 +1,21 @@
+{% extends 'core/base.html' %}{% load static %}{% block title %}EasyHotSpot appliance — TapTap{% endblock %}{% block public_content %}
+<div class="auth-page"><div class="auth-card">
+  <a class="brand justify-content-center mb-4" href="/"><span class="brand-mark tt-logo"><img src="{% static 'brand/mark.svg' %}" alt="TapTap"></span><span>TapTap</span></a>
+  <div class="otp-icon"><i class="bi bi-hdd-network"></i></div>
+  {% if state == 'pending' %}
+    <h2>Move this appliance?</h2>
+    <p><b>{{ rr.requester_email }}</b>{% if rr.requester_business %} ({{ rr.requester_business }}){% endif %} wants to connect your EasyHotSpot appliance <b>{{ rr.claim.router.name }}</b> to their TapTap account.</p>
+    <div class="small text-secondary text-start mb-3">Appliance <code>{{ rr.appliance_id }}</code> · asked {{ rr.created_at|date:"d M Y H:i" }}{% if rr.ip_address %} from {{ rr.ip_address }}{% endif %}{% if rr.note %}<br>Message: “{{ rr.note }}”{% endif %}</div>
+    <p class="small">Approving disconnects it from <b>{{ rr.claim.business.business_name }}</b>: its TapTap Link stops and it can join the other account. Your vouchers and sales history stay with you.</p>
+    <form method="post" class="d-flex gap-2">{% csrf_token %}
+      <button name="decision" value="deny" class="btn btn-outline-secondary w-50">Deny</button>
+      <button name="decision" value="approve" class="btn btn-primary w-50" onclick="return confirm('Release the appliance to {{ rr.requester_email|escapejs }}?')">Approve</button></form>
+  {% elif state == 'approved' %}<h2>Approved</h2><p>The appliance left your account. {{ rr.requester_email }} has been told they can connect it now.</p>
+  {% elif state == 'denied' %}<h2>Denied</h2><p>The appliance stays on your account. {{ rr.requester_email }} has been told.</p>
+  {% elif state == 'expired' %}<h2>This link expired</h2><p>Nothing changed. A new request can be sent from the appliance.</p>
+  {% elif state == 'cancelled' %}<h2>No longer needed</h2><p>The appliance was already disconnected or the request was replaced. Nothing to do.</p>
+  {% else %}<h2>Link not found</h2><p>This approval link is not valid. Nothing changed.</p>{% endif %}
+  <div class="auth-bottom"><a href="/">TapTap</a></div>
+</div></div>
+<style>.otp-icon{width:56px;height:56px;border-radius:16px;background:#eef4ff;color:#1769e0;display:grid;place-items:center;font-size:1.6rem;margin:0 auto .8rem}</style>
+{% endblock %}

@@ -1,0 +1,10 @@
+<!doctype html><html><body style="margin:0;background:#f3f6fa;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#102033">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border:1px solid #e3e9f1;border-radius:16px">
+<tr><td style="padding:24px">
+  <div style="font-weight:800;font-size:16px;margin-bottom:14px"><span style="display:inline-block;width:30px;height:30px;border-radius:8px;background:#1769e0;color:#fff;text-align:center;line-height:30px;margin-right:8px">T</span>TapTap{% if business_name %} <span style="color:#8a9aab;font-weight:600">· {{ business_name }}</span>{% endif %}</div>
+  <p style="font-size:15px;margin:0 0 12px">The EasyHotSpot appliance <b>{{ router.name }}</b> was connected to your TapTap account by <b>{{ by }}</b>.</p>
+  <table style="font-size:13px;color:#51667b;margin:0 0 14px"><tr><td style="padding-right:12px">Appliance</td><td style="font-family:Consolas,Menlo,monospace;color:#102033">{{ claim.appliance_id }}</td></tr>
+  <tr><td style="padding-right:12px">Host name</td><td>{{ claim.hostname|default:"—" }}</td></tr><tr><td style="padding-right:12px">From</td><td>{{ ip }}</td></tr></table>
+  <p style="font-size:13px;color:#51667b;margin:0">It appears under Routers{% if site %} — <a href="{{ site }}/routers/{{ router.pk }}/link/">open it</a>{% endif %}. If this was not you, open the router and press <b>Release appliance</b>, then change your password.</p>
+</td></tr></table></td></tr></table></body></html>

@@ -1,0 +1,8 @@
+{% autoescape off %}{{ req.requester_email }}{% if req.requester_business %} ({{ req.requester_business }}){% endif %} wants to connect your EasyHotSpot appliance "{{ claim.router.name }}" ({{ claim.appliance_id }}) to their TapTap account.
+Requested from {{ ip }}.{% if req.note %} Message: {{ req.note }}{% endif %}
+
+Approve or deny: {{ url }}
+
+If you approve, the appliance leaves your account and can be connected to theirs. Your sales history stays with you.
+The link works for {{ hours }} hours. If you did not sell or give away this appliance, deny the request — nothing changes.
+{% endautoescape %}

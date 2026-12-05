@@ -375,6 +375,7 @@ def router_link(request, pk):
                                and not router.agent_commands.filter(kind='self_update', status__in=['queued', 'sent']).exists()),
         'fixes': troubleshooting_steps(link.base_url(request)),
         'last_outage': cache.get(f'tt:link:outage:{router.pk}'),
+        'appliance': router.appliance_claims.filter(status='active').select_related('claimed_by').first(),
         'rhythm': _rhythm(agent), 'breath': _breath(router, agent),
         'last_refusal': refusal_for(agent),
         'shared_token': cache.get(f'tt:link:shared:{agent.pk}') if agent else None,
@@ -432,6 +433,15 @@ def router_link_action(request, pk):
                 messages.warning(request, f'Link created, but the initial full sync could not be queued yet: {exc}')
         log(router.business, 'TapTap Link', f'{router.name}: token {"created" if action == "enroll" else "rotated"}', router=router)
         messages.success(request, 'New setup script ready — paste the whole block into the router terminal. The token is shown only now.')
+
+    elif action == 'release_appliance':
+        from .appliance import release
+        claim = router.appliance_claims.filter(status='active').first()
+        if claim:
+            release(claim, f'released in TapTap by {request.user.email or request.user.username}')
+            messages.success(request, f'Appliance {claim.appliance_id} released. It can be connected again to any TapTap account.')
+        else:
+            messages.info(request, 'No appliance is connected to this router.')
 
     elif action == 'revoke' and agent:
         agent.revoked = True

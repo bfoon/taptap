@@ -1,0 +1,2 @@
+{% autoescape off %}{% if state == "approved" %}The owner approved your request: the EasyHotSpot appliance "{{ router.name }}" is free. On the appliance, press "Connect to TapTap" again.{% else %}The owner denied your request to connect the EasyHotSpot appliance "{{ router.name }}". It stays on their account.{% endif %}
+{% endautoescape %}
