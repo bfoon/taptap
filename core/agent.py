@@ -2037,6 +2037,12 @@ def handle_ack(cmd_id, given_nonce, status, result=''):
                 unconfirm(bad_ids)
             except Exception:
                 logger.debug('ready confirm', exc_info=True)
+        if (cmd.params or {}).get('pool'):     # Online sales: ready vouchers made for the shop (core/online_pool.py)
+            try:
+                from .online_pool import link_ack as pool_ack
+                pool_ack(cmd, ok, refused)
+            except Exception:
+                logger.exception('pool ack %s', cmd.pk)
     elif cmd.kind == 'interface_set' and ok:
         r.interfaces.filter(name=cmd.params.get('name')).update(disabled=not cmd.params.get('enabled'))
     elif cmd.kind == 'backup':

@@ -4,11 +4,20 @@
 {% block extra_head %}
 <style>
 .ob-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:1rem}.ob-card{background:var(--panel,#fff);border:1px solid var(--border,#e3e9f1);border-radius:16px;padding:1rem;margin-bottom:1rem}.ob-card h3{font-size:1rem;font-weight:800}.provider{border:1px solid var(--border,#e3e9f1);border-radius:12px;padding:.7rem;margin:.5rem 0}.provider.ok{border-color:#a9d9bf;background:#f1fbf6}.provider.off{background:#fafbfc}.urlbox{display:flex;gap:.4rem}.urlbox input{font-family:ui-monospace,monospace;font-size:.8rem}.purchase{display:flex;justify-content:space-between;gap:.7rem;padding:.55rem 0;border-top:1px solid #edf1f5;font-size:.8rem}
+.ob-sub{font-size:.72rem;font-weight:800;color:#8a9aab;text-transform:uppercase;letter-spacing:.05em;margin:1rem 0 .45rem}
+.mode{display:block;border:1px solid var(--border,#e3e9f1);border-radius:12px;padding:.65rem .75rem;margin-bottom:.45rem;cursor:pointer}.mode:has(input:checked){border-color:#0b5ed7;background:#f3f8ff}
+.mode b{font-size:.9rem}.mode small{display:block;color:#6b7c8f;margin-left:1.55rem}
+.num-row{display:grid;grid-template-columns:1fr 92px;gap:.45rem;margin-bottom:.45rem}.num-row .pct{position:relative}.num-row .pct span{position:absolute;right:.7rem;top:50%;transform:translateY(-50%);color:#8a9aab;font-size:.85rem}
+.split{display:flex;height:10px;border-radius:6px;overflow:hidden;background:#edf1f5;margin:.35rem 0 .2rem}.split i{display:block;height:100%}.split i+i{border-left:2px solid #fff}
+.payline{display:flex;justify-content:space-between;gap:.5rem;font-size:.78rem;padding:.35rem 0;border-top:1px solid #edf1f5}
+.pst{border-radius:999px;padding:.05rem .5rem;font-size:.68rem;font-weight:800}.pst.succeeded{background:#e4f7ee;color:#127a4c}.pst.queued,.pst.processing{background:#eef4ff;color:#1558b8}.pst.failed{background:#fff4dc;color:#8a5a00}.pst.stuck{background:#fdeaea;color:#a12b2b}
+.shelf{font-size:.8rem;margin:.25rem 0}.shelf .bar{height:8px;border-radius:5px;background:#edf1f5;overflow:hidden}.shelf .bar i{display:block;height:100%;background:#1f9d66}
+.shelf .bar i.low{background:#d08a00}.batch{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.82rem;padding:.35rem 0;border-top:1px solid #edf1f5}
 @media(max-width:850px){.ob-grid{grid-template-columns:1fr}}
 </style>
 {% endblock %}
 {% block content %}
-<div class="alert alert-info"><b>Public Buy Online shop.</b> Customers choose a plan and pay through an active verified mobile-money provider. TapTap only issues the voucher after the provider confirms payment.</div>
+<div class="alert alert-info"><b>Buy online, connect at once.</b> Customers tap a plan and pay by phone; the code appears the moment the payment is confirmed — no waiting for the router.</div>
 <div class="ob-grid">
 <section>
   <form method="post" class="ob-card">{% csrf_token %}
@@ -17,14 +26,22 @@
     <label class="form-label">Heading</label><input class="form-control mb-2" name="heading" maxlength="120" value="{{ store.heading }}">
     <label class="form-label">Customer note</label><input class="form-control mb-2" name="note" maxlength="255" value="{{ store.note }}">
     <label class="form-label">Router receiving purchased vouchers</label>
-    <select class="form-select mb-3" name="router"><option value="">Choose router…</option>{% for r in routers %}<option value="{{ r.id }}" {% if store.router_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
+    <select class="form-select mb-1" name="router"><option value="">Choose router…</option>{% for r in routers %}<option value="{{ r.id }}" {% if store.router_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
+    <div class="form-text mb-3">A hotspot's login page can send customers here with <code>?r=</code> and its router number — they then buy for that hotspot.</div>
 
     <label class="form-label">Plans sold online</label>
     <div class="mb-3">
       {% for p in plans %}<label class="d-block small py-1"><input class="form-check-input me-1" type="checkbox" name="plan" value="{{ p.id }}" {% if not selected_plan_ids or p.id in selected_plan_ids %}checked{% endif %}> {{ p.name }} — {{ business.currency }}{{ p.price }} · {{ p.max_devices }} device{{ p.max_devices|pluralize }}</label>{% empty %}<span class="text-secondary small">Create an active paid Voucher Plan first.</span>{% endfor %}
     </div>
-    <div class="d-flex gap-3 flex-wrap mb-3"><label><input class="form-check-input me-1" type="checkbox" name="require_phone" value="1" {% if store.require_phone %}checked{% endif %}> Require phone</label><label><input class="form-check-input me-1" type="checkbox" name="require_email" value="1" {% if store.require_email %}checked{% endif %}> Require email</label></div>
-    <button class="btn btn-primary">Save online shop</button>
+    <div class="d-flex gap-3 flex-wrap mb-2"><label><input class="form-check-input me-1" type="checkbox" name="require_phone" value="1" {% if store.require_phone %}checked{% endif %}> Require phone</label><label><input class="form-check-input me-1" type="checkbox" name="require_email" value="1" {% if store.require_email %}checked{% endif %}> Require email</label></div>
+
+    <div class="ob-sub" id="stock">Where online vouchers come from</div>
+    <label class="mode"><input class="form-check-input me-2" type="radio" name="stock_mode" value="open" {% if store.stock_mode != 'batch' %}checked{% endif %}><b>Open — always ready</b>
+      <small>TapTap keeps <input type="number" name="pool_size" min="20" max="1000" step="10" value="{{ store.pool_size }}" class="form-control form-control-sm d-inline-block" style="width:5.5rem" aria-label="Ready vouchers per hotspot"> vouchers ready on each hotspot, split by what sells. They are hidden (not in Vouchers or reports) until someone pays.</small></label>
+    <label class="mode"><input class="form-check-input me-2" type="radio" name="stock_mode" value="batch" {% if store.stock_mode == 'batch' %}checked{% endif %}><b>Limited — only the batches I choose</b>
+      <small>Online sales take the oldest unsold voucher of these batches; a plan shows “Sold out” when they are used up.</small></label>
+    <div class="ps-1">{% for b in batches %}<label class="batch"><span><input class="form-check-input me-1" type="checkbox" name="batch" value="{{ b.batch }}" {% if b.chosen %}checked{% endif %}> <b>{{ b.batch__name }}</b> <span class="text-secondary">· {{ b.plan_name }}{% if b.router__name %} · {{ b.router__name }}{% endif %}</span></span><span class="badge text-bg-light border">{{ b.n }} unsold</span></label>{% empty %}<div class="small text-secondary">No batch with unsold vouchers (not given to an agent) yet — make one on the right.</div>{% endfor %}</div>
+    <button class="btn btn-primary mt-3">Save online shop</button>
   </form>
 
   <div class="ob-card">
@@ -35,14 +52,65 @@
 </section>
 
 <aside>
+  <form method="post" action="{% url 'online_payout_numbers' %}" class="ob-card" id="get-paid">{% csrf_token %}
+    <h3><i class="bi bi-wallet2"></i> Where your money goes</h3>
+    {% if wave.house %}<p class="small text-secondary mb-0">This is TapTap's own business: online payments stay in TapTap's Wave account — nothing is paid out.</p>
+    {% else %}
+    <p class="small text-secondary">Customers pay TapTap's Wave; TapTap sends the money on to your Wave number{% if wave.fee %} (less {{ wave.fee|floatformat:'-2' }} % TapTap fee){% endif %}. Two numbers? Say how much each gets.</p>
+    {% for n in wave.rows %}<div class="num-row"><input class="form-control" name="number{{ forloop.counter }}" inputmode="tel" placeholder="{% if forloop.first %}+220 700 1234{% else %}Second number (optional){% endif %}" value="{{ n.number|default:'' }}" aria-label="Wave number {{ forloop.counter }}">
+      <div class="pct"><input class="form-control js-pct" name="percent{{ forloop.counter }}" type="number" min="1" max="100" value="{% if n %}{{ n.percent }}{% elif forloop.first %}100{% endif %}" aria-label="Share in percent"><span>%</span></div>
+      <input type="hidden" name="name{{ forloop.counter }}" value="{{ n.name|default:'' }}"></div>{% endfor %}
+    <div class="split" id="splitBar" aria-hidden="true"><i style="width:{{ wave.rows.0.percent|default:100 }}%;background:#0b5ed7"></i><i style="width:{{ wave.rows.1.percent|default:0 }}%;background:#14a3a3"></i></div>
+    <div class="small text-secondary mb-2" id="splitText">The two shares must add up to 100 %.</div>
+    <button class="btn btn-primary btn-sm">Save Wave numbers</button>
+    {% if not wave.payouts_on %}<div class="small text-secondary mt-2"><i class="bi bi-info-circle"></i> Automatic payouts are not switched on by TapTap yet — your numbers are kept for when they are.</div>{% endif %}
+    {% if wave.payouts %}<div class="ob-sub">Latest payouts</div>{% for p in wave.payouts %}<div class="payline"><span>{{ p.created_at|date:"d M H:i" }} · {{ p.mobile|default:"no number" }}{% if p.share != 100 %} ({{ p.share }} %){% endif %}</span><span>{{ p.currency }} {{ p.amount|floatformat:'-2' }} <span class="pst {{ p.status }}">{{ p.get_status_display }}</span></span></div>{% endfor %}{% endif %}
+    {% endif %}
+  </form>
+
   <div class="ob-card"><h3><i class="bi bi-phone"></i> Payment providers</h3>
     {% for p in providers %}<div class="provider {% if p.active %}ok{% else %}off{% endif %}"><div class="d-flex justify-content-between"><b>{{ p.name }}</b>{% if p.active %}<span class="badge text-bg-success">ACTIVE</span>{% else %}<span class="badge text-bg-secondary">OFF</span>{% endif %}</div>{% if p.currencies %}<div class="small text-secondary">API currency: {{ p.currencies|join:", " }}</div>{% endif %}{% if not p.active %}<div class="small text-secondary mt-1">{{ p.reason }}</div>{% endif %}</div>{% empty %}<p class="text-secondary small">No provider adapters are installed.</p>{% endfor %}
     <p class="small text-secondary mb-0">A browser return page never marks a purchase paid. A verified provider webhook is required.</p>
+  </div>
+
+  <div class="ob-card">
+    <h3><i class="bi bi-lightning-charge"></i> Ready vouchers</h3>
+    {% if store.stock_mode == 'batch' %}<p class="small text-secondary">Limited stock: online sales use the batches you chose.</p>
+    {% elif not pool %}<p class="small text-secondary">Choose the router and enable the shop — TapTap then fills each hotspot in the background.</p>
+    {% else %}{% for site in pool %}<div class="fw-bold small mt-2">{{ site.router.name }} <span class="text-secondary fw-normal">· {{ site.ready }} of {{ site.want }} ready</span></div>
+      {% for x in site.plans %}<div class="shelf"><div class="d-flex justify-content-between"><span>{{ x.plan.name }}</span><span class="text-secondary">{{ x.ready }}/{{ x.want }}{% if x.sending %} · {{ x.sending }} on the way{% endif %}</span></div>
+      <div class="bar"><i class="{% if x.low %}low{% endif %}" style="width:{{ x.pct }}%"></i></div></div>{% endfor %}{% endfor %}
+    {% endif %}
+    <form method="post" class="mt-2">{% csrf_token %}<input type="hidden" name="action" value="refill"><button class="btn btn-sm btn-outline-secondary" {% if store.stock_mode == 'batch' or not store.enabled %}disabled{% endif %}><i class="bi bi-arrow-repeat"></i> Top up now</button></form>
+    <div class="ob-sub">Or sell a limited batch</div>
+    <form method="post" class="row g-2">{% csrf_token %}<input type="hidden" name="action" value="make_batch">
+      <div class="col-12"><select class="form-select form-select-sm" name="batch_plan" required><option value="">Plan…</option>{% for p in plans %}<option value="{{ p.id }}">{{ p.name }} — {{ business.currency }}{{ p.price }}</option>{% endfor %}</select></div>
+      <div class="col-7"><select class="form-select form-select-sm" name="batch_router">{% for r in routers %}<option value="{{ r.id }}" {% if store.router_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></div>
+      <div class="col-5"><input class="form-control form-control-sm" type="number" name="batch_qty" min="1" max="2000" value="50" aria-label="How many"></div>
+      <div class="col-12"><button class="btn btn-sm btn-outline-primary w-100">Make batch &amp; sell only it online</button></div>
+    </form>
   </div>
 </aside>
 </div>
 
 <div class="ob-card"><h3>Recent online purchases</h3>
-{% for x in purchases %}<div class="purchase"><div><b>{{ x.reference }}</b> · {{ x.plan.name|default:"Plan removed" }}{% if x.customer_phone %}<br><span class="text-secondary">{{ x.customer_phone }}</span>{% endif %}</div><div class="text-end">{{ business.currency }}{{ x.amount }}<br><span class="badge text-bg-light border">{{ x.provider|title }} · {{ x.get_status_display }}</span>{% if x.voucher %}<br><a href="{% url 'voucher_detail' x.voucher.id %}">{{ x.voucher.code }}</a>{% endif %}</div></div>{% empty %}<p class="text-secondary small mb-0">No online purchases yet.</p>{% endfor %}
+{% for x in purchases %}<div class="purchase"><div><b>{{ x.reference }}</b> · {{ x.plan.name|default:"Plan removed" }}{% if x.router %} · {{ x.router.name }}{% endif %}{% if x.from_pool %} <span class="badge text-bg-light border" title="Handed out from the ready vouchers">⚡ instant</span>{% endif %}{% if x.lease_id %} <span class="badge text-bg-light border">leased hotspot</span>{% endif %}{% if x.customer_phone %}<br><span class="text-secondary">{{ x.customer_phone }}</span>{% endif %}</div><div class="text-end">{{ business.currency }}{{ x.amount }}<br><span class="badge text-bg-light border">{{ x.provider|title }} · {{ x.get_status_display }}</span>{% if x.voucher %}<br><a href="{% url 'voucher_detail' x.voucher.id %}">{{ x.voucher.code }}</a>{% endif %}</div></div>{% empty %}<p class="text-secondary small mb-0">No online purchases yet.</p>{% endfor %}
 </div>
+{% endblock %}
+{% block scripts %}{{ block.super }}
+<script>
+(function(){
+  var p=document.querySelectorAll('.js-pct'),n2=document.querySelector('[name=number2]');if(p.length<2)return;
+  var bar=document.querySelectorAll('#splitBar i'),txt=document.getElementById('splitText');
+  function upd(e){var a=parseInt(p[0].value||0,10),has2=n2&&n2.value.trim();
+    if(!has2){p[0].value=100;p[1].value='';a=100;}
+    else if(e&&e.target===p[0]){p[1].value=Math.max(1,Math.min(99,100-a));}
+    else if(e&&e.target===p[1]){p[0].value=Math.max(1,Math.min(99,100-parseInt(p[1].value||0,10)));}
+    else if(has2&&!p[1].value){p[0].value=Math.min(99,a);p[1].value=100-Math.min(99,a);}
+    a=parseInt(p[0].value||0,10);var b=has2?parseInt(p[1].value||0,10):0;
+    bar[0].style.width=a+'%';bar[1].style.width=b+'%';
+    txt.textContent=has2?('First number '+a+' %, second '+b+' %'+(a+b!==100?' — must add up to 100 %':'')):'All of it goes to this number.';}
+  p[0].addEventListener('input',upd);p[1].addEventListener('input',upd);if(n2)n2.addEventListener('input',upd);upd();
+})();
+</script>
 {% endblock %}

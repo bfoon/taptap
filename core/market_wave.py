@@ -23,11 +23,9 @@ import os
 import secrets
 import time
 from datetime import timedelta
-from decimal import Decimal, ROUND_DOWN
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -42,7 +40,8 @@ def _env(name):
 
 
 def payout_key():
-    return _env('TAPTAP_WAVE_PAYOUT_KEY') or _env('TAPTAP_WAVE_API_KEY')
+    from .wave_pay import conf          # Platform › Wave, else the environment
+    return conf()['payout_key']
 
 
 def platform_ready():
@@ -56,10 +55,8 @@ def platform_ready():
 
 
 def fee_percent():
-    try:
-        return max(Decimal('0'), min(Decimal('20'), Decimal(str(getattr(settings, 'MARKET_PAYOUT_FEE_PERCENT', 0) or 0))))
-    except Exception:
-        return Decimal('0')
+    from .wave_pay import conf
+    return conf()['fee']
 
 
 def e164(number, country='GM'):
@@ -102,18 +99,12 @@ def checkout_provider(route, wallet=None):
 # ─────────────────────────────── payouts ───────────────────────────────
 
 def queue_payout(business, wallet, received, currency, order=None, deal=None):
-    """Record what an owner is owed (called inside the paying transaction); sending happens after commit."""
-    from .models_market import MarketPayout
-    received = Decimal(str(received))
-    amount = (received * (Decimal('100') - fee_percent()) / Decimal('100')).quantize(Decimal('1'), rounding=ROUND_DOWN)
-    p = MarketPayout.objects.create(business=business, order=order, deal=deal, mobile=e164(wallet.number, business.country or 'GM'),
-                                    name=wallet.holder[:120], amount=amount, received=received, currency=currency or '')
-    if not p.mobile:
-        p.status, p.error = 'stuck', 'The Wave number is not a full international number (+220…).'
-        p.save(update_fields=['status', 'error', 'updated_at'])
-        return p
-    transaction.on_commit(lambda: send_payout(p.pk))
-    return p
+    """Record what an owner is owed (called inside the paying transaction); sending happens after commit.
+    The owner's Wave numbers (one, or two with their shares — core/wave_pay.py) are paid; without them the wallet's
+    number, as before. Returns the first payout (None for TapTap's own business, whose money stays)."""
+    from .wave_pay import payout
+    made = payout(business, received, currency, order=order, deal=deal, wallet=wallet, reason='TapTap Market')
+    return made[0] if made else None
 
 
 def _call(method, path, body=None, key=None, idem=None):
@@ -123,7 +114,8 @@ def _call(method, path, body=None, key=None, idem=None):
         headers['Content-Type'] = 'application/json'
     if idem:
         headers['idempotency-key'] = idem
-    secret = _env('TAPTAP_WAVE_PAYOUT_SIGNING_SECRET')
+    from .wave_pay import conf
+    secret = conf()['payout_signing_secret']
     if secret:
         ts = str(int(time.time()))
         headers['Wave-Signature'] = 't=%s,v1=%s' % (ts, hmac.new(secret.encode(), ts.encode() + raw, hashlib.sha256).hexdigest())
@@ -148,7 +140,7 @@ def send_payout(payout_id):
         p.status = 'processing'
         p.save(update_fields=['idempotency_key', 'attempts', 'status', 'updated_at'])
     body = {'currency': p.currency, 'receive_amount': str(int(p.amount)), 'mobile': p.mobile, 'client_reference': p.reference,
-            'payment_reason': 'TapTap Market'[:40]}
+            'payment_reason': (p.reason or 'TapTap Market')[:40]}
     if p.name:
         body['name'] = p.name
     try:

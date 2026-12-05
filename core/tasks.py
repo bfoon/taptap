@@ -402,3 +402,24 @@ def line_auto_task():
     """Every 10 minutes: Automatic routers get their due speed tests and a fresh look (core/line_speed.py)."""
     from .line_speed import periodic
     periodic()
+
+
+@shared_task(ignore_result=True)
+def online_pool_refill(router_id):
+    """Online sales: top up one hotspot's ready vouchers after a sale (core/online_pool.py)."""
+    from .online_pool import refill_router
+    refill_router(router_id)
+
+
+@shared_task(ignore_result=True)
+def online_pool_tick():
+    """Online sales: every 3 minutes, keep each open shop's ready vouchers topped up; hotspot leases start and end
+    on time (core/online_pool.py, core/market_lease.py)."""
+    from .online_pool import tick
+    tick()
+    try:
+        from .market_lease import tick as lease_tick
+        lease_tick()
+    except Exception:
+        import logging
+        logging.getLogger('taptap.lease').exception('lease tick')

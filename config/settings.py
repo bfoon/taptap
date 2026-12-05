@@ -238,6 +238,10 @@ CELERY_BEAT_SCHEDULE['taptap-fit-missions'] = {'task': 'core.tasks.fit_missions_
 CELERY_BEAT_SCHEDULE['taptap-investors'] = {'task': 'core.tasks.investor_tick', 'schedule': 900.0, 'options': {'expires': 800}}
 # TapTap Market: reservations, hand-overs of finished batches and Wave payouts (core/market_owner.py) — every 5 minutes.
 CELERY_BEAT_SCHEDULE['taptap-market'] = {'task': 'core.tasks.market_tick', 'schedule': 300.0, 'options': {'expires': 280}}
+# Online sales (core/online_pool.py): ready vouchers kept on each selling hotspot; hotspot leases (core/market_lease.py).
+CELERY_BEAT_SCHEDULE['taptap-online-pool'] = {'task': 'core.tasks.online_pool_tick', 'schedule': 180.0, 'options': {'expires': 170}}
+CELERY_TASK_ROUTES['core.tasks.online_pool_tick'] = {'queue': 'vouchers'}
+CELERY_TASK_ROUTES['core.tasks.online_pool_refill'] = {'queue': 'vouchers'}
 # Share of each market payment kept when TapTap's Wave pays it out to the owner (covers Wave's fees), 0–20 %.
 MARKET_PAYOUT_FEE_PERCENT = os.getenv('MARKET_PAYOUT_FEE_PERCENT', '0')
 # Optional hosted checkout for investor payments (same contract as the member portal checkout; HMAC-SHA256 webhook).

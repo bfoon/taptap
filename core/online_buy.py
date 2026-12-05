@@ -16,7 +16,6 @@ import hmac
 import importlib
 import json
 import logging
-import os
 import secrets
 import time
 from urllib.error import HTTPError, URLError
@@ -98,23 +97,33 @@ class WaveProvider(PaymentProvider):
     code = "wave"
     name = "Wave"
 
+    # TapTap's own Wave Business account: Platform › Wave, else the TAPTAP_WAVE_* environment (core/wave_pay.py).
     @property
     def api_key(self):
-        return os.environ.get("TAPTAP_WAVE_API_KEY", "").strip()
+        from .wave_pay import conf
+        return conf()["api_key"]
 
     @property
     def request_signing_secret(self):
-        return os.environ.get("TAPTAP_WAVE_SIGNING_SECRET", "").strip()
+        from .wave_pay import conf
+        return conf()["signing_secret"]
 
     @property
     def webhook_secret(self):
-        return os.environ.get("TAPTAP_WAVE_WEBHOOK_SECRET", "").strip()
+        from .wave_pay import conf
+        return conf()["webhook_secret"]
 
     @property
     def iso_currency(self):
         # Deliberately explicit. Business.currency is a display symbol (e.g. D),
         # not an ISO-4217 code.
-        return os.environ.get("TAPTAP_WAVE_CURRENCY", "").strip().upper()
+        from .wave_pay import conf
+        return conf()["currency"]
+
+    @property
+    def restrict_payer(self):
+        from .wave_pay import conf
+        return conf()["restrict_payer"]
 
     @property
     def currencies(self):
@@ -162,11 +171,7 @@ class WaveProvider(PaymentProvider):
         }
 
         # Optional payer locking. Wave requires E.164 for this parameter.
-        if (
-            os.environ.get("TAPTAP_WAVE_RESTRICT_PAYER", "").strip().lower()
-            in {"1", "true", "yes", "on"}
-            and purchase.customer_phone.startswith("+")
-        ):
+        if getattr(self, "restrict_payer", False) and str(getattr(purchase, "customer_phone", "") or "").startswith("+"):
             body_obj["restrict_payer_mobile"] = purchase.customer_phone
 
         body = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
@@ -320,6 +325,10 @@ def active_providers(business):
     for provider in all_providers():
         try:
             ok, reason = provider.configured_for(business)
+            if ok and provider.code == "wave":
+                # TapTap's own Wave account: the business must say where its money goes (core/wave_pay.py)
+                from .wave_pay import can_take
+                ok, reason = can_take(business)
         except Exception as exc:
             ok, reason = False, str(exc)
         rows.append(
@@ -394,38 +403,55 @@ def issue_paid_purchase(purchase):
     # for this purchase. A price change after checkout does not increase or
     # decrease what has already been paid.
     plan = row.plan
-    code = _new_voucher_code(row.business)
     now = timezone.now()
 
-    voucher = Voucher.objects.create(
-        business=row.business,
-        router=row.router,
-        code=code,
-        plan_name=plan.name,
-        price=row.amount,
-        duration_minutes=plan.duration_minutes,
-        max_devices=plan.max_devices,
-        source="taptap",
-        status="active",
-        sold_at=now,
-        customer_name=row.customer_name[:120],
-        customer_phone=row.customer_phone[:60],
-    )
+    # A voucher already on the router (Online sales' ready vouchers, or the owner's chosen batches — core/online_pool.py);
+    # none left: a fresh one, as always.
+    voucher = None
+    try:
+        from .online_pool import take
+        voucher = take(row, now)
+    except Exception:
+        logger.exception("Online purchase %s: ready voucher not used — making a new one", row.reference)
+        voucher = None
+    if voucher is None:
+        row.from_pool = False
+        voucher = Voucher.objects.create(
+            business=row.business,
+            router=row.router,
+            code=_new_voucher_code(row.business),
+            plan_name=plan.name,
+            price=row.amount,
+            duration_minutes=plan.duration_minutes,
+            max_devices=plan.max_devices,
+            source="taptap",
+            status="active",
+            sold_at=now,
+            customer_name=row.customer_name[:120],
+            customer_phone=row.customer_phone[:60],
+        )
 
+    lease = row.lease if row.lease_id else None
     VoucherSale.objects.create(
         business=row.business,
         voucher=voucher,
         router=row.router,
         plan_name=plan.name,
         voucher_code=voucher.code,
-        amount=row.amount,
+        # a leased hotspot: the money belongs to the lessee (core/market_lease.py) — recorded there, not here
+        amount=0 if lease else row.amount,
         payment_method=_payment_method(row.provider),
         customer_name=row.customer_name[:120],
         customer_phone=row.customer_phone[:60],
         reference=(row.provider_transaction_id or row.reference)[:120],
-        notes=f"Online purchase {row.reference} via {row.provider}"[:255],
+        notes=(f"Online purchase {row.reference} via {row.provider} — hotspot leased to {lease.lessee.business_name} ({lease.reference}): "
+               f"{row.business.currency}{row.amount:,.2f} paid to them" if lease else
+               f"Online purchase {row.reference} via {row.provider}")[:255],
         sold_at=now,
     )
+    if lease:
+        from .market_lease import book_sale
+        book_sale(lease, row, voucher, now)
 
     row.voucher = voucher
     row.status = "issued"
@@ -437,9 +463,17 @@ def issue_paid_purchase(purchase):
             "status",
             "issued_at",
             "error",
+            "from_pool",
             "updated_at",
         ]
     )
+
+    # TapTap's Wave took the money: the owner (or the hotspot's lessee) is paid out to their Wave number(s).
+    if row.provider == "wave":
+        from .wave_pay import conf, payout
+        if lease or conf()["payouts_on"]:
+            payout(lease.lessee if lease else row.business, row.amount, row.currency, purchase=row, lease=lease,
+                   reason="TapTap Wi-Fi sales")
 
     from .utils import log
     log(
@@ -466,9 +500,11 @@ def _after_issue(purchase_id):
         return
 
     # Router delivery is best-effort; the normal router sync remains the safety net.
+    # A ready voucher (core/online_pool.py) is on the router already: nothing to send.
     try:
         from .voucher_push import push_vouchers
-        push_vouchers([purchase.voucher], None)
+        if not purchase.from_pool:
+            push_vouchers([purchase.voucher], None)
     except Exception as exc:
         logger.exception("Online voucher %s could not be pushed immediately", purchase.voucher.code)
         Voucher.objects.filter(pk=purchase.voucher_id).update(
@@ -612,6 +648,9 @@ def online_buy_admin(request):
     )
     providers = active_providers(business)
 
+    if request.method == "POST" and request.POST.get("action") in ("make_batch", "refill"):
+        return _stock_action(request, business, store, plans)
+
     if request.method == "POST":
         store.enabled = request.POST.get("enabled") == "1"
         router_id = str(request.POST.get("router") or "")
@@ -625,6 +664,16 @@ def online_buy_admin(request):
             for x in request.POST.getlist("plan")
             if str(x).isdigit() and plans.filter(pk=int(x)).exists()
         ]
+        # where online vouchers come from (core/online_pool.py)
+        if "stock_mode" in request.POST:
+            store.stock_mode = "batch" if request.POST.get("stock_mode") == "batch" else "open"
+            try:
+                store.pool_size = max(20, min(1000, int(request.POST.get("pool_size") or store.pool_size or 200)))
+            except ValueError:
+                pass
+            picked = [int(x) for x in request.POST.getlist("batch") if str(x).isdigit()][:50]
+            mine = set(business.batches.filter(pk__in=picked).values_list("pk", flat=True))
+            store.batch_ids = [x for x in picked if x in mine]
 
         if store.enabled and not store.router:
             messages.error(request, "Choose the MikroTik router that receives online vouchers before enabling the shop.")
@@ -637,7 +686,13 @@ def online_buy_admin(request):
         else:
             messages.success(request, "Online shop settings saved.")
 
+        if store.enabled and store.stock_mode == "batch" and not store.batch_ids:
+            messages.warning(request, "Limited stock is on but no batch is chosen: every plan shows Sold out until you pick one.")
         store.save()
+        if store.enabled and store.stock_mode == "open":
+            from .online_pool import later, store_routers
+            for r in store_routers(store):
+                transaction.on_commit(lambda pk=r.pk: later(pk))
         return redirect("online_buy_admin")
 
     url = _site_url(request) + reverse("online_buy_store", args=[store.public_slug])
@@ -652,9 +707,110 @@ def online_buy_admin(request):
             "routers": business.routers.all().order_by("name"),
             "providers": providers,
             "public_url": url,
-            "purchases": business.online_purchases.select_related("plan", "voucher")[:30],
+            "purchases": business.online_purchases.select_related("plan", "voucher", "router")[:30],
+            **_money_and_stock_ctx(business, store),
         },
     )
+
+
+def _money_and_stock_ctx(business, store):
+    """Online sales › Where your money goes + Where online vouchers come from."""
+    from django.db.models import Count
+    from .wave_pay import business_payouts, conf, is_house, numbers
+    c = conf()
+    ctx = {"wave": {"numbers": numbers(business), "payouts_on": c["payouts_on"], "house": is_house(business), "fee": c["fee"],
+                    "payouts": business_payouts(business, 10)}}
+    nums = ctx["wave"]["numbers"]
+    ctx["wave"]["rows"] = [nums[0] if len(nums) > 0 else None, nums[1] if len(nums) > 1 else None]
+    pool = []
+    if store.stock_mode == "open":
+        try:
+            from .online_pool import status
+            pool = status(store)
+        except Exception:
+            logger.exception("pool status for %s", business)
+    chosen = {int(x) for x in (store.batch_ids or []) if str(x).isdigit()}
+    # only recent batches (and the chosen ones): a light read
+    recent = set(business.batches.order_by("-pk").values_list("pk", flat=True)[:60]) | chosen
+    batches = list(
+        Voucher.objects.filter(business=business, batch_id__in=recent, source="taptap", status="active", sold_at__isnull=True,
+                               used_at__isnull=True, frozen_at__isnull=True, agent__isnull=True)
+        .values("batch", "batch__name", "plan_name", "router__name").annotate(n=Count("id")).order_by("-batch")[:40]
+    )
+    for b in batches:
+        b["chosen"] = b["batch"] in chosen
+    ctx.update(pool=pool, batches=batches, chosen_batches=chosen)
+    return ctx
+
+
+def _stock_action(request, business, store, plans):
+    from .online_pool import refill, store_routers
+    if request.POST.get("action") == "refill":
+        made = 0
+        for r in store_routers(store):
+            try:
+                res = refill(store, r, force=True)
+                made += res.get("made", 0) + res.get("sent", 0)
+            except Exception:
+                logger.exception("pool refill %s", r)
+        messages.success(request, "Ready vouchers topped up." if made else "The shelves are full — nothing to do.")
+        return redirect(reverse("online_buy_admin") + "#stock")
+    plan = plans.filter(pk=request.POST.get("batch_plan")).first()
+    router = business.routers.filter(pk=request.POST.get("batch_router")).first() or store.router
+    try:
+        qty = int(request.POST.get("batch_qty") or 0)
+    except ValueError:
+        qty = 0
+    if not plan or not router or not 1 <= qty <= 2000:
+        messages.error(request, "Choose a plan, a hotspot and how many vouchers (1–2000).")
+        return redirect(reverse("online_buy_admin") + "#stock")
+    from .utils import code_format
+    from .voucher_make import make_batch
+    try:
+        batch, notes = make_batch(business, plan, qty, code_format(business=business), router=router,
+                                  name=f"Online sales · {plan.name} · {timezone.localtime():%d %b %H:%M}", user=request.user)
+    except Exception as exc:          # code format, locked plan, serials: say why
+        messages.error(request, f"The batch was not made: {exc}")
+        return redirect(reverse("online_buy_admin") + "#stock")
+    store.stock_mode = "batch"
+    store.batch_ids = list(dict.fromkeys([*(int(x) for x in (store.batch_ids or []) if str(x).isdigit()), batch.pk]))[:50]
+    store.save(update_fields=["stock_mode", "batch_ids", "updated_at"])
+    messages.success(request, f"{qty} voucher(s) of {plan.name} are now sold online from {router.name} — limited to this batch.")
+    return redirect(reverse("online_buy_admin") + "#stock")
+
+
+def _store_router(store, request):
+    """The hotspot the customer buys for: ``?r=<router>`` from that hotspot's login page (one of the business's own
+    routers), else the shop's router."""
+    rid = str(request.POST.get("r") or request.GET.get("r") or "").strip()
+    if rid.isdigit():
+        router = store.business.routers.filter(pk=int(rid)).first()
+        if router:
+            return router
+    return store.router
+
+
+def _back(slug, router):
+    url = reverse("online_buy_store", args=[slug])
+    return redirect(url + (f"?r={router.pk}" if router is not None and router.pk else ""))
+
+
+def _plan_cards(store, plans, router):
+    """Plans with what the page shows: devices, length, and in a limited shop how many are left."""
+    left = None
+    if store.stock_mode == "batch":
+        from .online_pool import batch_stock
+        left = batch_stock(store, router)
+    out = []
+    for p in plans:
+        n = None if left is None else left.get(p.name.lower(), 0)
+        try:
+            length = p.duration_text            # "1 day", "3 hours" (core/durations.py)
+        except Exception:
+            length = ""
+        out.append({"plan": p, "id": p.pk, "name": p.name, "price": p.price, "devices": p.max_devices, "length": length,
+                    "left": n, "sold_out": n is not None and n <= 0, "few": n is not None and 0 < n <= 5})
+    return out
 
 
 def online_buy_store(request, slug):
@@ -665,35 +821,42 @@ def online_buy_store(request, slug):
     business = store.business
     plans = _store_plans(store)
     providers = [p for p in active_providers(business) if p["active"]]
+    providers.sort(key=lambda p: p["code"] != "wave")          # Wave first: one tap for most customers
+    router = _store_router(store, request)
 
     if request.method == "POST":
         if not store.enabled:
             messages.error(request, "Online sales are not active for this business.")
-            return redirect("online_buy_store", slug=slug)
-        if not store.router_id:
+            return _back(slug, router)
+        if router is None:
             messages.error(request, "This online shop is not connected to a sales router yet.")
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
 
         plan = plans.filter(pk=request.POST.get("plan")).first()
         if not plan:
             messages.error(request, "Choose an available Wi-Fi plan.")
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
+        if store.stock_mode == "batch":
+            from .online_pool import batch_stock
+            if batch_stock(store, router).get(plan.name.lower(), 0) <= 0:
+                messages.error(request, f"{plan.name} is sold out online right now. Please choose another plan.")
+                return _back(slug, router)
 
-        provider = provider_by_code(request.POST.get("provider"))
+        provider = provider_by_code(request.POST.get("provider") or (providers[0]["code"] if len(providers) == 1 else ""))
         provider_row = next((p for p in providers if p["code"] == getattr(provider, "code", "")), None)
         if not provider or not provider_row:
             messages.error(request, "That payment provider is not currently available.")
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
 
         phone = (request.POST.get("phone") or "").strip()[:60]
         email = (request.POST.get("email") or "").strip().lower()[:254]
         name = (request.POST.get("name") or "").strip()[:120]
         if store.require_phone and not phone:
             messages.error(request, "Enter the mobile number used for the purchase.")
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
         if store.require_email and not email:
             messages.error(request, "Enter your email address.")
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
 
         # The provider adapter explicitly defines the ISO currency to charge.
         provider_currency = (
@@ -703,13 +866,21 @@ def online_buy_store(request, slug):
         )
         if not provider_currency:
             messages.error(request, "The payment provider currency is not configured.")
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
+
+        lease = None
+        try:          # a hotspot leased out on the Market: its online sales are the lessee's (core/market_lease.py)
+            from .market_lease import active_lease
+            lease = active_lease(router)
+        except Exception:
+            logger.exception("lease check for %s", router)
 
         purchase = OnlineVoucherPurchase.objects.create(
             business=business,
             storefront=store,
             plan=plan,
-            router=store.router,
+            router=router,
+            lease=lease,
             provider=provider.code,
             amount=plan.price,
             currency=provider_currency,
@@ -724,12 +895,13 @@ def online_buy_store(request, slug):
             purchase.error = str(exc)[:255]
             purchase.save(update_fields=["status", "error", "updated_at"])
             messages.error(request, str(exc))
-            return redirect("online_buy_store", slug=slug)
+            return _back(slug, router)
 
         # Must be a normal browser redirect. Wave explicitly requires the
         # wave_launch_url to open in the browser rather than an embedded webview.
         return redirect(launch_url)
 
+    cards = _plan_cards(store, plans, router)
     return render(
         request,
         "core/online_buy_store.html",
@@ -737,23 +909,64 @@ def online_buy_store(request, slug):
             "store": store,
             "business": business,
             "plans": plans,
+            "cards": cards,
             "providers": providers,
+            "router": router,
+            "r": router.pk if router is not None and router.pk != store.router_id else "",
+            "pay_name": providers[0]["name"] if len(providers) == 1 else "",
         },
     )
 
 
+def connect_url(purchase):
+    """Where "Connect now" signs the phone in with the new code: TapTap's online sign-in page when the business has a
+    published login page (it checks the voucher and finds the router's login address), else the router's own login."""
+    from urllib.parse import urlencode
+    v = purchase.voucher
+    if v is None:
+        return ""
+    creds = {"username": v.code, "password": v.login_password}
+    try:
+        from .portal_deploy import default_pages
+        page = default_pages(purchase.business).get("login")
+        if page and page.is_published and page.slug:
+            return reverse("portal_online_login", args=[page.slug]) + "?" + urlencode({**creds, "r": purchase.router_id or ""})
+    except Exception:
+        logger.debug("connect url via portal", exc_info=True)
+    host = ""
+    try:
+        from .online_portal import hotspot_ips
+        ips = hotspot_ips(purchase.router) if purchase.router_id else []
+        host = ips[0] if len(ips) == 1 else ""
+    except Exception:
+        host = ""
+    host = host or (getattr(purchase.business, "hotspot_dns_name", "") or "login.wifi").strip()
+    return f"http://{host}/login?" + urlencode(creds)
+
+
 def online_buy_order(request, reference, token):
     purchase = get_object_or_404(
-        OnlineVoucherPurchase.objects.select_related("business", "plan", "voucher"),
+        OnlineVoucherPurchase.objects.select_related("business", "plan", "voucher", "router", "storefront"),
         reference=reference,
         access_token=token,
     )
+    issued = purchase.status == "issued" and purchase.voucher_id
+    if request.GET.get("format") == "json":           # the page asks every few seconds while Wave confirms
+        return JsonResponse({"status": purchase.status, "code": purchase.voucher.code if issued else "",
+                             "connect": connect_url(purchase) if issued else "", "error": purchase.error if purchase.status in ("failed", "review") else ""})
+    back = ""
+    if purchase.storefront_id:
+        back = reverse("online_buy_store", args=[purchase.storefront.public_slug]) + (
+            f"?r={purchase.router_id}" if purchase.router_id and purchase.router_id != purchase.storefront.router_id else "")
     return render(
         request,
         "core/online_buy_order.html",
         {
             "purchase": purchase,
             "business": purchase.business,
+            "connect": connect_url(purchase) if issued else "",
+            "gave_up": request.GET.get("payment") == "error" and purchase.status == "pending",
+            "back": back,
         },
     )
 

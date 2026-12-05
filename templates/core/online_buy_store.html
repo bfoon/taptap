@@ -1,26 +1,88 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b5ed7">
 <title>{{ store.heading }} — {{ business.business_name }}</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#142337;font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}.wrap{max-width:760px;margin:4vh auto;padding:18px}.head{text-align:center;margin-bottom:18px}.brand{font-size:26px;font-weight:900}.muted{color:#6d7c8d}.card{background:#fff;border:1px solid #dce5ef;border-radius:18px;padding:22px;box-shadow:0 14px 45px #20354d12}.plans{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.plan{border:1px solid #dbe4ed;border-radius:13px;padding:12px}.plan label{display:flex;gap:9px;cursor:pointer}.price{font-weight:900;font-size:18px}input[type=text],input[type=email],input[type=tel],select{width:100%;border:1px solid #cad6e2;border-radius:10px;padding:11px;font-size:15px}.field{margin-top:13px}.field>label{font-weight:750;display:block;margin-bottom:5px}button{width:100%;margin-top:16px;border:0;border-radius:10px;padding:13px;background:#0b5ed7;color:white;font-weight:850;font-size:16px}.msg{background:#fff4dc;border:1px solid #eed297;padding:10px;border-radius:10px;margin-bottom:10px}.off{padding:18px;background:#fff4dc;border-radius:12px;text-align:center}.provider{display:flex;align-items:center;gap:7px;padding:8px;border:1px solid #dbe4ed;border-radius:10px;margin-top:6px}.provider input{margin:0}@media(max-width:600px){.plans{grid-template-columns:1fr}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#f2f5f9;color:#132235;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:20px 16px 120px}
+.head{text-align:center;margin:10px 0 18px}.brand{font-size:24px;font-weight:900;letter-spacing:-.01em}
+.head h1{font-size:16px;font-weight:600;color:#5b6b7d;margin:4px 0 0}.note{margin-top:6px;color:#6d7c8d;font-size:14px}
+.msg{background:#fff4dc;border:1px solid #eed297;padding:11px 13px;border-radius:12px;margin-bottom:12px;font-size:14px}
+.off{padding:22px;background:#fff;border:1px solid #dde5ee;border-radius:16px;text-align:center}.off b{display:block;margin-bottom:4px}
+.step{font-size:13px;font-weight:800;color:#6d7c8d;text-transform:uppercase;letter-spacing:.06em;margin:18px 2px 8px}
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{position:relative;display:block;cursor:pointer}.tile input{position:absolute;opacity:0;pointer-events:none}
+.tile .in{display:block;height:100%;background:#fff;border:2px solid #dde5ee;border-radius:16px;padding:14px 13px 12px;transition:border-color .12s,box-shadow .12s,transform .12s}
+.tile:hover .in{border-color:#b9cbe0}.tile input:checked+.in{border-color:#0b5ed7;box-shadow:0 0 0 4px #0b5ed71f}
+.tile input:focus-visible+.in{outline:3px solid #0b5ed7;outline-offset:2px}
+.tile .nm{display:block;font-weight:800;font-size:15px}.tile .pr{display:block;font-weight:900;font-size:24px;letter-spacing:-.02em;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.tile .meta{display:block;font-size:12.5px;color:#6d7c8d}.tile .few{display:inline-block;margin-top:6px;font-size:11.5px;font-weight:800;color:#8a5a00;background:#fff4dc;border-radius:999px;padding:1px 8px}
+.tile.out{cursor:not-allowed}.tile.out .in{opacity:.55;background:#f7f9fb}.tile.out .few{color:#6d7c8d;background:#eceff3}
+.tile .tick{position:absolute;top:10px;right:10px;width:20px;height:20px;border-radius:50%;border:2px solid #cfd9e4;background:#fff}
+.tile input:checked~.tick{border-color:#0b5ed7;background:#0b5ed7;box-shadow:inset 0 0 0 3px #fff}
+.field{background:#fff;border:1px solid #dde5ee;border-radius:16px;padding:12px 14px}
+.field label{display:block;font-size:13px;font-weight:700;color:#5b6b7d;margin-bottom:4px}
+.field input{width:100%;border:0;outline:0;font-size:18px;padding:4px 0;background:transparent;color:#132235}
+.field+.field{margin-top:8px}.more{margin-top:8px}.more summary{cursor:pointer;color:#0b5ed7;font-size:14px;font-weight:700;padding:6px 2px;list-style:none}
+.more summary::-webkit-details-marker{display:none}
+.pays{display:flex;gap:8px;flex-wrap:wrap}.pay{flex:1;min-width:120px;position:relative;cursor:pointer}.pay input{position:absolute;opacity:0}
+.pay span{display:block;text-align:center;background:#fff;border:2px solid #dde5ee;border-radius:12px;padding:10px;font-weight:800}
+.pay input:checked+span{border-color:#0b5ed7;color:#0b5ed7}
+.bar{position:fixed;left:0;right:0;bottom:0;background:linear-gradient(#f2f5f900,#f2f5f9 30%);padding:18px 16px calc(14px + env(safe-area-inset-bottom))}
+.bar .in{max-width:520px;margin:0 auto}
+.go{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;border:0;border-radius:14px;padding:16px;background:#1dc3ff;color:#06263a;font-weight:900;font-size:18px;box-shadow:0 10px 26px #0b5ed733;cursor:pointer}
+.go.std{background:#0b5ed7;color:#fff}.go:disabled{opacity:.6;cursor:default}
+.go .dot{width:18px;height:18px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s .8s linear infinite;display:none}
+.go.busy .dot{display:inline-block}@keyframes s{to{transform:rotate(360deg)}}
+.safe{text-align:center;color:#6d7c8d;font-size:12.5px;margin-top:8px}
+@media (max-width:360px){.plans{grid-template-columns:1fr}}
+@media (prefers-color-scheme:dark){body{background:#0e1620;color:#e7eef6}.tile .in,.field,.pay span,.off{background:#16212d;border-color:#2a3846}.field input{color:#e7eef6}
+.tile.out .in{background:#121b25}.bar{background:linear-gradient(#0e162000,#0e1620 30%)}.head h1,.note,.tile .meta,.safe{color:#9fb0c2}.tile .tick{background:#16212d;border-color:#3a4a5a}}
 </style></head><body><main class="wrap">
-<div class="head"><div class="brand">{{ business.business_name }}</div><h1 style="font-size:21px;margin:.3rem 0">{{ store.heading }}</h1>{% if store.note %}<div class="muted">{{ store.note }}</div>{% endif %}</div>
-<div class="card">
-{% if messages %}{% for m in messages %}<div class="msg">{{ m }}</div>{% endfor %}{% endif %}
-{% if not store.enabled %}<div class="off"><b>Online sales are not active right now.</b><br><span class="muted">Please use the normal Wi-Fi voucher sales channel.</span></div>
-{% elif not providers %}<div class="off"><b>Mobile-money checkout is not available right now.</b><br><span class="muted">Please try again later.</span></div>
+<div class="head"><div class="brand">{{ business.business_name }}</div><h1>{{ store.heading }}</h1>{% if store.note %}<div class="note">{{ store.note }}</div>{% endif %}</div>
+{% if messages %}{% for m in messages %}<div class="msg" role="alert">{{ m }}</div>{% endfor %}{% endif %}
+{% if not store.enabled %}<div class="off"><b>Online sales are not open right now.</b><span class="note">Please buy a voucher from the shop or an agent.</span></div>
+{% elif not providers %}<div class="off"><b>Paying by phone is not available right now.</b><span class="note">Please try again in a little while.</span></div>
+{% elif not cards %}<div class="off"><b>No Wi-Fi plan is on sale online right now.</b></div>
 {% else %}
-<form method="post">{% csrf_token %}
-<h2 style="font-size:16px">1. Choose your Wi-Fi plan</h2><div class="plans">
-{% for p in plans %}<div class="plan"><label><input type="radio" name="plan" value="{{ p.id }}" required><span><b>{{ p.name }}</b><br><span class="price">{{ business.currency }}{{ p.price }}</span><br><small class="muted">{{ p.max_devices }} device{{ p.max_devices|pluralize }}</small></span></label></div>{% empty %}<p>No plan is currently available online.</p>{% endfor %}
+<form method="post" id="buy">{% csrf_token %}{% if r %}<input type="hidden" name="r" value="{{ r }}">{% endif %}
+<div class="step">1 · Choose your plan</div>
+<div class="plans">
+{% for c in cards %}<label class="tile{% if c.sold_out %} out{% endif %}"><input type="radio" name="plan" value="{{ c.id }}" data-price="{{ business.currency }}{{ c.price|floatformat:'-2' }}" {% if c.sold_out %}disabled{% endif %} required>
+<span class="in"><span class="nm">{{ c.name }}</span><span class="pr">{{ business.currency }}{{ c.price|floatformat:'-2' }}</span>
+<span class="meta">{% if c.length %}{{ c.length }} · {% endif %}{{ c.devices }} device{{ c.devices|pluralize }}</span>
+{% if c.sold_out %}<span class="few">Sold out</span>{% elif c.few %}<span class="few">Only {{ c.left }} left</span>{% endif %}</span><span class="tick" aria-hidden="true"></span></label>{% endfor %}
 </div>
-<h2 style="font-size:16px;margin-top:20px">2. Your details</h2>
-<div class="field"><label>Name <span class="muted">(optional)</span></label><input type="text" name="name" maxlength="120"></div>
-<div class="field"><label>Mobile number{% if store.require_phone %} *{% endif %}</label><input type="tel" name="phone" maxlength="60" {% if store.require_phone %}required{% endif %} placeholder="+220..."></div>
-<div class="field"><label>Email{% if store.require_email %} *{% endif %}</label><input type="email" name="email" maxlength="254" {% if store.require_email %}required{% endif %} placeholder="For your voucher receipt"></div>
-<h2 style="font-size:16px;margin-top:20px">3. Pay securely</h2>
-{% for p in providers %}<label class="provider"><input type="radio" name="provider" value="{{ p.code }}" required><b>{{ p.name }}</b></label>{% endfor %}
-<button type="submit">Continue to payment</button>
-<p class="muted" style="font-size:12px;text-align:center">Your voucher is issued only after the payment provider confirms the payment.</p>
-</form>{% endif %}
-</div></main></body></html>
+<div class="step">2 · Your number</div>
+<div class="field"><label for="phone">Mobile number{% if not store.require_phone %} <span style="font-weight:400">(for your receipt)</span>{% endif %}</label>
+<input id="phone" type="tel" name="phone" inputmode="tel" autocomplete="tel" maxlength="60" placeholder="+220 …" {% if store.require_phone %}required{% endif %}></div>
+{% if store.require_email %}<div class="field"><label for="email">Email</label><input id="email" type="email" name="email" autocomplete="email" maxlength="254" required></div>{% endif %}
+<details class="more"><summary>+ Add your name{% if not store.require_email %} or email{% endif %}</summary>
+<div class="field"><label for="name">Name</label><input id="name" type="text" name="name" autocomplete="name" maxlength="120"></div>
+{% if not store.require_email %}<div class="field"><label for="email">Email</label><input id="email" type="email" name="email" autocomplete="email" maxlength="254"></div>{% endif %}
+</details>
+{% if providers|length > 1 %}<div class="step">3 · Pay with</div><div class="pays">{% for p in providers %}<label class="pay"><input type="radio" name="provider" value="{{ p.code }}" data-name="{{ p.name }}" {% if forloop.first %}checked{% endif %} required><span>{{ p.name }}</span></label>{% endfor %}</div>
+{% else %}<input type="hidden" name="provider" value="{{ providers.0.code }}">{% endif %}
+<div class="bar"><div class="in"><button class="go{% if providers.0.code != 'wave' %} std{% endif %}" id="go" type="submit"><span class="dot" aria-hidden="true"></span><span id="goText">Choose a plan</span></button>
+<div class="safe">🔒 Your code appears here as soon as {{ providers.0.name }} confirms the payment.</div></div></div>
+</form>
+<script>
+(function(){
+  var f=document.getElementById('buy'),go=document.getElementById('go'),t=document.getElementById('goText'),ph=document.getElementById('phone');
+  var KEY='tt-buy-phone';try{var saved=localStorage.getItem(KEY);if(saved&&ph&&!ph.value)ph.value=saved;}catch(e){}
+  function pay(){var p=f.querySelector('input[name=provider]:checked')||f.querySelector('input[name=provider]');return p?(p.getAttribute('data-name')||'{{ providers.0.name|escapejs }}'):'';}
+  function label(){var c=f.querySelector('input[name=plan]:checked');t.textContent=c?('Pay '+c.getAttribute('data-price')+' with '+pay()):'Choose a plan';
+    var w=(f.querySelector('input[name=provider]:checked')||f.querySelector('input[name=provider]'));go.classList.toggle('std',!!w&&w.value!=='wave');}
+  f.addEventListener('change',label);
+  var open=f.querySelectorAll('input[name=plan]:not([disabled])');if(open.length===1){open[0].checked=true;}label();
+  f.addEventListener('submit',function(e){
+    if(!f.querySelector('input[name=plan]:checked')){e.preventDefault();t.textContent='Choose a plan first';return;}
+    try{if(ph&&ph.value)localStorage.setItem(KEY,ph.value.trim());}catch(e2){}
+    go.disabled=true;go.classList.add('busy');t.textContent='Opening '+pay()+'…';
+  });
+  window.addEventListener('pageshow',function(){go.disabled=false;go.classList.remove('busy');label();});
+})();
+</script>
+{% endif %}
+</main></body></html>

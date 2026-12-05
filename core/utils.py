@@ -168,6 +168,8 @@ def _taken_upper(codes):
         chunk = ups[i:i + 500]
         out |= set(Voucher.all_objects.annotate(_u=Upper('code')).filter(_u__in=chunk).values_list('_u', flat=True))
         out |= set(VoucherCodeAlias.objects.annotate(_u=Upper('code')).filter(_u__in=chunk).values_list('_u', flat=True))
+        from .models_wave_pay import PoolTicket   # Online sales' hidden ready vouchers (core/online_pool.py)
+        out |= {c.upper() for c in PoolTicket.objects.filter(code__in=chunk).values_list('code', flat=True)}
     return out
 
 

@@ -847,6 +847,9 @@ def sync_router(
 
         router_rows = users_read_first
 
+        from .online_pool import router_codes
+        pooled = router_codes(router.pk)
+
         present = {
             str(
                 _clean(r).get(
@@ -867,7 +870,7 @@ def sync_router(
                 )
             ).strip()
 
-            if not username:
+            if not username or username.upper() in pooled:   # Online sales' hidden ready vouchers
                 continue
 
             if username.upper() in binned:
@@ -1378,6 +1381,10 @@ def sync_router(
                     ].append(
                         f'Could not import RouterOS voucher {username}: {exc}'
                     )
+
+        if pooled and router_rows:     # ready vouchers the router lost (reset, restore): sent again by the next refill
+            from .online_pool import reconcile
+            reconcile(router.pk, present)
 
         if renamed_seen:
             try:

@@ -133,6 +133,13 @@ class OnlineStorefront(models.Model):
     note = models.CharField(max_length=255, blank=True)
     require_phone = models.BooleanField(default=True)
     require_email = models.BooleanField(default=False)
+    # Where the vouchers sold online come from (core/online_pool.py):
+    #   open  — TapTap keeps ``pool_size`` vouchers ready on each hotspot, hidden everywhere, handed out oldest first;
+    #   batch — only the batches in ``batch_ids``; a plan is sold out when they are.
+    STOCK = [("open", "Open — always ready vouchers"), ("batch", "Limited — only the batches I choose")]
+    stock_mode = models.CharField(max_length=10, choices=STOCK, default="open")
+    pool_size = models.PositiveSmallIntegerField(default=200)
+    batch_ids = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -212,6 +219,9 @@ class OnlineVoucherPurchase(models.Model):
 
     provider_payload = models.JSONField(default=dict, blank=True)
     error = models.CharField(max_length=255, blank=True)
+    lease = models.ForeignKey("core.HotspotLease", on_delete=models.SET_NULL, null=True, blank=True, related_name="purchases",
+                              help_text="The hotspot was leased: this payment belongs to the lessee")
+    from_pool = models.BooleanField(default=False, help_text="The voucher was ready on the router before the payment")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     issued_at = models.DateTimeField(null=True, blank=True)

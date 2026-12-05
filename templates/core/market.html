@@ -13,6 +13,7 @@
   <a href="?tab=stock" class="{% if tab == 'stock' %}on{% endif %}"><i class="bi bi-box-seam"></i> My stock{% if counts.orders_waiting %} <b>{{ counts.orders_waiting }}</b>{% endif %}</a>
   {% if tt_partner != 'reseller' %}<a href="?tab=selling" class="{% if tab == 'selling' %}on{% endif %}"><i class="bi bi-tag"></i> Selling{% if counts.deals_waiting %} <b>{{ counts.deals_waiting }}</b>{% endif %}</a>{% endif %}
   <a href="?tab=setup" class="{% if tab == 'setup' %}on{% endif %}"><i class="bi bi-wallet2"></i> Wallets &amp; shop</a>
+  <a href="/market/hotspots/"><i class="bi bi-router"></i> Hotspots for lease</a>
 </nav>
 
 {% if tab == 'browse' %}

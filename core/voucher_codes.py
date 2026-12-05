@@ -43,7 +43,10 @@ def code_taken(code, exclude_voucher=None):
     qs = Voucher.all_objects.filter(code__iexact=code)
     if exclude_voucher is not None:
         qs = qs.exclude(pk=exclude_voucher.pk)
-    return qs.exists() or VoucherCodeAlias.objects.filter(code__iexact=code).exists()
+    if qs.exists() or VoucherCodeAlias.objects.filter(code__iexact=code).exists():
+        return True
+    from .models_wave_pay import PoolTicket       # Online sales' hidden ready vouchers (core/online_pool.py)
+    return PoolTicket.objects.filter(code__iexact=code).exists()
 
 
 def aliases(business):

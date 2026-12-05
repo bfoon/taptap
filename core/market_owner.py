@@ -441,9 +441,19 @@ def _route_network_sale(request, slug):
     plan = _store_plans(store).filter(pk=request.POST.get('plan')).first()
     if not plan:
         return None
+    from .online_buy import _store_router
+    router = _store_router(store, request)
+    try:          # a hotspot leased out (core/market_lease.py): its online sales are promised to the lessee
+        from .market_lease import active_lease
+        if active_lease(router):
+            return None
+    except Exception:
+        logger.exception('lease check on the online shop %s', slug)
     deal = pick(store.business, plan)
     if deal is None:
         return None
+    if request.POST.get('r') and router is not None and deal.listing.router_id != router.pk:
+        return None   # the customer buys for one hotspot (?r= from its login page): a batch running elsewhere would not work there
     wallet = best_wallet(deal.buyer, request.POST.get('provider')) or best_wallet(deal.buyer)
     try:
         order = create_order(deal.pk, wallet.provider, request.POST.get('phone'), request.POST.get('name'), _ip(request),

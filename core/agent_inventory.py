@@ -356,10 +356,12 @@ def _users(router, rows, now):
     binned, binned_seen = deleted_codes(router.business), []
     renamed, renamed_seen = code_aliases(router.business), []
     present = {str(_clean(r).get('name', '')).upper() for r in rows}
+    from .online_pool import router_codes
+    pooled = router_codes(router.pk)       # Online sales' hidden ready vouchers: not shown, not imported
     for raw in rows:
         row = _clean(raw)
         username = str(row.get('name', '')).strip()
-        if not username:
+        if not username or username.upper() in pooled:
             continue
         if username.upper() in binned:
             binned_seen.append(username)   # deleted in TapTap: queue its removal, never re-import

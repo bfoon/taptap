@@ -252,9 +252,13 @@ def watch_router(router, force=False):
         renamed, renamed_seen = code_aliases(business), []
         users = list(users)
         present = {str(r.get('name', '')).upper() for r in users}
+        from .online_pool import router_codes
+        pooled = router_codes(router.pk) if users else set()   # Online sales' hidden ready vouchers: not shown, not imported
         for row in users:
             name = str(row.get('name', '')).strip()
             if not name or name in SKIP_USERS:
+                continue
+            if name.upper() in pooled:
                 continue
             if name.upper() in binned:
                 binned_seen.append(name)   # deleted in TapTap: remove again, never re-import
@@ -339,6 +343,9 @@ def watch_router(router, force=False):
             except Exception:
                 logger.exception('Could not remove deleted vouchers from %s', router.name)
 
+        if full and pooled:          # ready vouchers the router lost (reset, restore): sent again by the next refill
+            from .online_pool import reconcile
+            reconcile(router.pk, present)
         gone = [u for n, u in mirror.items() if n not in seen and u.is_present] if full else []   # light pass: table not read
         if gone:
             RouterHotspotUser.objects.filter(pk__in=[u.pk for u in gone]).update(is_present=False)
