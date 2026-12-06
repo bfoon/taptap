@@ -242,6 +242,21 @@ void main() {
     expect(Health.nativeWhere(''), '');
   });
 
+  // ── 1.13.1: the Java error behind WebRTC's "jvm.cc line 81" abort ──
+  test('a native abort names the Java error the tombstone kept in its log', () {
+    const tomb = '-- the error behind it (app log) --\nSystem.err\n'
+        'java.lang.IllegalStateException: RtpReceiver has been disposed.\n'
+        'at org.webrtc.RtpReceiver.checkRtpReceiverExists(RtpReceiver.java:99)\n'
+        'Fatal error in: ../../../../_source/webrtc/src/sdk/android/src/jni/jvm.cc, line 81\n'
+        '-- the crash --\nsignaling_threa\n/data/app/~~x/base.apk!libjingle_peerconnection_so.so';
+    expect(Health.nativeCause(tomb), 'IllegalStateException: RtpReceiver has been disposed.');
+    expect(Health.nativeWhere(tomb), 'libjingle_peerconnection_so.so');
+    expect(Health.nativeCause('-- the error behind it (app log) --\nCaused by: java.lang.NullPointerException\n-- the crash --\nx'),
+        'NullPointerException');
+    expect(Health.nativeCause('Abort message: check failed\nlibc.so'), '');       // an older report: nothing to add
+    expect(Health.nativeCause(''), '');
+  });
+
   testWidgets('choosing vouchers: a used one is locked, a chosen one is ticked', (tester) async {
     Widget tile(Map<String, dynamic> v, bool? selected) => MaterialApp(
         home: Scaffold(body: VoucherTile(v: v, currency: 'D', selected: selected, onTap: () {})));

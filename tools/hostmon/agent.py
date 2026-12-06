@@ -508,6 +508,10 @@ def container_metrics(st, prev=None, host_cores=1):
     usage = int(mem.get('usage') or 0)
     inactive = stats.get('inactive_file', stats.get('total_inactive_file', 0)) or 0
     used = max(0, usage - int(inactive))
+    # Of that, the file cache still marked active: pages of files the container read (a database's tables, mostly).
+    # The kernel takes it back before it would ever kill anything in the container, so it is shown, not alarmed on.
+    active = stats.get('active_file', stats.get('total_active_file', 0)) or 0
+    cache = max(0, min(used, int(active)))
     limit = int(mem.get('limit') or 0)
     cpu = st.get('cpu_stats') or {}
     total = int(((cpu.get('cpu_usage') or {}).get('total_usage')) or 0)
@@ -526,7 +530,7 @@ def container_metrics(st, prev=None, host_cores=1):
             br += int(e.get('value') or 0)
         elif op == 'write':
             bw += int(e.get('value') or 0)
-    return {'cpu': max(0.0, min(100.0, pct)), 'mem': used, 'mem_limit': limit, 'net_rx_total': rx, 'net_tx_total': tx,
+    return {'cpu': max(0.0, min(100.0, pct)), 'mem': used, 'cache': cache, 'mem_limit': limit, 'net_rx_total': rx, 'net_tx_total': tx,
             'blk_r_total': br, 'blk_w_total': bw, 'pids': int(((st.get('pids_stats') or {}).get('current')) or 0),
             '_total': total, '_system': system}
 
@@ -1047,9 +1051,12 @@ class Monitor:
                     dt = max(0.001, t - cur.get('_t', t - DOCKER_SECONDS))
                     rate = lambda k: max(0.0, (m[k] - old[k]) / dt) if k in old and m[k] >= old[k] else 0.0  # noqa: E731
                     limit = cur.get('mem_limit_cfg') or 0
+                    held = m['mem'] - m['cache']           # what the container cannot give back: its processes' own
                     metrics = {'cpu': m['cpu'], 'mem': m['mem'],
                                'mem_limit': limit or 0,
                                'mem_pct': round(100.0 * m['mem'] / limit, 1) if limit else None,
+                               'mem_cache': m['cache'], 'mem_held': held,
+                               'mem_held_pct': round(100.0 * held / limit, 1) if limit else None,
                                'mem_pct_host': round(100.0 * m['mem'] / max(1, (self.host.get('mem') or {}).get('total', 1)), 1),
                                'net_rx': rate('net_rx_total'), 'net_tx': rate('net_tx_total'),
                                'blk_r': rate('blk_r_total'), 'blk_w': rate('blk_w_total'), 'pids': m['pids'],
@@ -1522,9 +1529,14 @@ class Monitor:
             rs = [x for x in c.get('restart_times', []) if t - x < 1800]
             if rs and not c.get('restarting') and name not in looping:
                 add(f'restarts:{name}', 'warning', f'{name} restarted {len(rs)}× in 30 min', '')
-            if c.get('state') == 'running' and c['metrics'].get('mem_pct') is not None and c['metrics']['mem_pct'] >= 90:
-                add(f'ctrmem:{name}', 'warning', f'{name} at {c["metrics"]["mem_pct"]:.0f}% of its memory limit',
-                    f'{_mb(c["metrics"]["mem"])} of {_mb(c["metrics"]["mem_limit"])}.')
+            # judged on what the container holds itself: the file cache it gives back on demand is not a danger
+            cm = c.get('metrics') or {}
+            held_pct = cm.get('mem_held_pct', cm.get('mem_pct'))
+            if c.get('state') == 'running' and held_pct is not None and held_pct >= 90:
+                cache = cm.get('mem_cache') or 0
+                cache_note = f' (+ {_mb(cache)} file cache, given back when needed)' if cache >= 16 * 1024 * 1024 else ''
+                add(f'ctrmem:{name}', 'warning', f'{name} at {held_pct:.0f}% of its memory limit',
+                    f'{_mb(cm.get("mem_held", cm.get("mem")))} of {_mb(cm.get("mem_limit"))}{cache_note}.')
         for (cid, code), lp in list(self.loops.items()):
             if t - lp['last'] > self.LOOP_WINDOW:
                 if t - lp['last'] > 6 * 3600:

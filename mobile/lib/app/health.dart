@@ -226,12 +226,13 @@ class Health {
       if (kind.isEmpty) continue;
       final desc = '${e['description'] ?? ''}'.trim();
       final where = kind == 'native' ? nativeWhere('${e['trace'] ?? ''}') : '';
+      final cause = kind == 'native' ? nativeCause('${e['trace'] ?? ''}') : '';
       _add({
         'kind': kind,
         'at': t,
         'title': switch (kind) {
           'native' => 'Native crash${(e['status'] ?? 0) != 0 ? ' (signal ${e['status']})' : ''}'
-              '${where.isEmpty ? '' : ' in $where'}${desc.isEmpty ? '' : ': $desc'}',
+              '${where.isEmpty ? '' : ' in $where'}${cause.isNotEmpty ? ': $cause' : desc.isEmpty ? '' : ': $desc'}',
           'anr' => 'App not responding${desc.isEmpty ? '' : ': $desc'}',
           'killed' => reason.startsWith('user')
               ? 'Closed from the phone during a call ($reason — swiped away or Force stop)'
@@ -272,6 +273,27 @@ class Health {
     for (final m in RegExp(r'lib[\w\-.+]*\.so').allMatches(trace)) {
       final lib = m.group(0)!;
       if (!plumbing.contains(lib)) return lib;
+    }
+    return '';
+  }
+
+  /// The Java error behind a native abort, when the tombstone kept it in the app's log (MainActivity puts those lines
+  /// first, under "-- the error behind it (app log) --"): e.g. "IllegalStateException: RtpReceiver has been disposed."
+  /// WebRTC's "jvm.cc line 81" abort is only the messenger of such an error. '' when there is none.
+  @visibleForTesting
+  static String nativeCause(String trace) {
+    const mark = '-- the error behind it (app log) --';
+    if (!trace.startsWith(mark)) return '';
+    final end = trace.indexOf('-- the crash --');
+    final part = trace.substring(mark.length, end < 0 ? trace.length : end);
+    final rx = RegExp(r'(?:^|[\s.$])([A-Z]\w*(?:Exception|Error))(:.*)?$');
+    for (final raw in part.split('\n')) {
+      final l = raw.trim();
+      if (l.isEmpty || l.startsWith('at ')) continue;
+      final m = rx.firstMatch(l);
+      if (m == null) continue;
+      final text = '${m.group(1)}${m.group(2) ?? ''}'.trim();
+      return text.length > 160 ? '${text.substring(0, 157)}…' : text;
     }
     return '';
   }

@@ -49,6 +49,10 @@ Future<Map<String, dynamic>?> _sheet(BuildContext context,
 }
 
 /// TapTap's answer as a message; the router notes and kept vouchers one tap away.
+///
+/// The message outlives the screen that asked for it: a voucher or batch screen closes right after its delete, and
+/// the message stays on the app's own messenger for 6 s. So "Details" opens from the app's navigator, never from that
+/// screen — opening it from a screen that was already gone closed the app (1.13.0).
 void showDeleteResult(BuildContext context, Map<String, dynamic> d) {
   final notes = ((d['notes'] as List?) ?? const []).map((e) => '$e').where((e) => e.isNotEmpty).toList();
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -62,18 +66,22 @@ void showDeleteResult(BuildContext context, Map<String, dynamic> d) {
         ? null
         : SnackBarAction(
             label: 'Details',
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (c) => AlertDialog(
-                title: const Text('What happened'),
-                content: SingleChildScrollView(
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    for (final n in notes) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('• $n')),
-                  ]),
+            onPressed: () {
+              final nav = navigatorKey.currentState;
+              if (nav == null || !nav.mounted) return;
+              showDialog<void>(
+                context: nav.context,
+                builder: (c) => AlertDialog(
+                  title: const Text('What happened'),
+                  content: SingleChildScrollView(
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      for (final n in notes) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('• $n')),
+                    ]),
+                  ),
+                  actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
                 ),
-                actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
-              ),
-            ),
+              );
+            },
           ),
   ));
 }

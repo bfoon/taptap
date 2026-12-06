@@ -34,7 +34,13 @@ enum CallPhase { starting, ringing, connecting, live, reconnecting, ended }
 ///   * every step after an `await` checks the call is still on; anything created after it ended is closed again
 ///   * on hang-up the video views let go of their streams FIRST, then tracks stop, then the data channel and the
 ///     connection close and are disposed (a renderer drawing from a track being torn down crashes in native code);
-///     the views themselves are disposed only after all of that ([dispose])
+///     the views themselves are disposed only after all of that ([dispose]). A statistics read still under way is
+///     waited for, and the connection is given a moment between closing and being disposed, so nothing WebRTC still
+///     has queued on its own threads meets an object that is already gone
+///   * the connection is never asked for its transceivers while it may still be announcing tracks: on Android that
+///     list is rebuilt (and the old one thrown away) by the plugin on WebRTC's signalling thread at the same moment,
+///     and the two collided — an error on that thread aborts the whole app (1.13.0, "jvm.cc line 81"). A track that
+///     arrives is placed by the receiver it came on ([_slotOf])
 ///   * the steps of the call go to lib/app/health.dart: if the app stops mid-call, the next start reports where
 ///   * the call-in-progress service starts only once the microphone is on, and the screen goes dark while a voice call
 ///     is held at the ear — a cheek can no longer press Hang up ([_earCheck], lib/calls/call_service.dart)
@@ -104,6 +110,8 @@ class CallEngine extends ChangeNotifier {
   RTCRtpTransceiver? _tAudio, _tCam, _tScreen;
   Map<String, dynamic> _ice = {};
   Timer? _poll, _lost, _retry, _clock, _connectWatch, _statsTimer, _netTimer;
+  Future<void>? _statsRun;               // a statistics read in flight: one at a time, and waited for at hang-up
+  final _early = <RTCTrackEvent>[];      // the callee's video tracks that came before its transceivers were known
   int _streamSeq = 0;
   // measured while live (the call's report at the end)
   double _rttSum = 0;
@@ -263,6 +271,12 @@ class CallEngine extends ChangeNotifier {
     _tAudio = ts[0];
     _tCam = ts[1];
     _tScreen = ts[2];
+    // the offer's tracks were announced while it was being applied: now it is known which is the camera, which the screen
+    final early = List.of(_early);
+    _early.clear();
+    for (final e in early) {
+      unawaited(_onTrack(e));
+    }
     for (final t in ts) {
       await t.setDirection(TransceiverDirection.SendRecv);
     }
@@ -352,15 +366,10 @@ class CallEngine extends ChangeNotifier {
       Helper.setSpeakerphoneOn(speakerOn).catchError((_) {});   // the voice plays natively; this picks the speaker
       return;
     }
-    // which slot is it? the transceivers keep the order audio · camera · screen on both sides
-    var slot = 1;
-    final pc = _pc;
-    if (pc != null) {
-      try {
-        final ts = await pc.getTransceivers();
-        final i = ts.indexWhere((t) => t.receiver.track?.id == track.id);
-        if (i >= 0) slot = i;
-      } catch (_) {}
+    final slot = _slotOf(e);
+    if (slot == 0) {
+      _early.add(e);                                   // the callee, before its transceivers are known: placed then
+      return;
     }
     if (_ended || !_views) return;
     try {
@@ -384,6 +393,29 @@ class CallEngine extends ChangeNotifier {
       Health.callStep('video could not be shown (${err.runtimeType})');
     }
     notifyListeners();
+  }
+
+  /// Which video slot a track from the other side belongs to: 1 camera · 2 screen · 0 not known yet (the callee knows
+  /// its transceivers only once the offer is applied). The transceivers keep the order audio · camera · screen on both
+  /// sides; the track is matched to ours by the receiver it arrived on (its id, its track's id, else the media line) —
+  /// without asking the connection for its transceivers (see the class notes: that collided with the plugin).
+  int _slotOf(RTCTrackEvent e) {
+    final cam = _tCam, screen = _tScreen;
+    if (cam == null || screen == null) return 0;
+    bool on(RTCRtpTransceiver t) {
+      try {
+        final r = t.receiver;
+        final rid = e.receiver?.receiverId ?? '';
+        if (rid.isNotEmpty && rid == r.receiverId) return true;
+        final tid = r.track?.id ?? '';
+        if (tid.isNotEmpty && tid == e.track.id) return true;
+        final mid = e.transceiver?.mid ?? '';
+        return mid.isNotEmpty && mid == t.mid;
+      } catch (_) {
+        return false;
+      }
+    }
+    return on(screen) && !on(cam) ? 2 : 1;             // nothing matched: the camera, as before
   }
 
   void _onCtl(Map<String, dynamic> m) {
@@ -547,7 +579,10 @@ class CallEngine extends ChangeNotifier {
       _clock = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
       _sendState();
       CallService.connected(callId: callId);
-      _statsTimer = Timer.periodic(const Duration(seconds: 2), (_) => _sampleStats());
+      _statsTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (_statsRun != null || _ended) return;         // a slow phone: the last read is still running
+        _statsRun = _sampleStats().whenComplete(() => _statsRun = null);
+      });
       _watchNetwork();
     }
     _set(CallPhase.live, 'Connected');
@@ -888,6 +923,22 @@ class CallEngine extends ChangeNotifier {
     _pc = null;
     _dc = null;
     _tAudio = _tCam = _tScreen = null;
+    _early.clear();
+    // nothing of this call reacts any more to what the connection reports while it closes
+    try {
+      dc?.onMessage = null;
+      dc?.onDataChannelState = null;
+      pc?.onTrack = null;
+      pc?.onIceCandidate = null;
+      pc?.onConnectionState = null;
+    } catch (_) {}
+    // a statistics read still under way finishes before the connection closes under it
+    final reading = _statsRun;
+    if (reading != null) {
+      try {
+        await reading.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
     await _closePc(pc, dc);
   }
 
@@ -898,8 +949,11 @@ class CallEngine extends ChangeNotifier {
     try {
       await pc?.close();
     } catch (_) {}
+    if (pc == null) return;
+    // what closing set off on WebRTC's own threads (the last state changes) runs while the connection still exists
+    await Future.delayed(const Duration(milliseconds: 400));
     try {
-      await pc?.dispose();                             // close alone kept the native connection (and its threads)
+      await pc.dispose();                              // close alone kept the native connection (and its threads)
     } catch (_) {}
   }
 

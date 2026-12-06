@@ -103,6 +103,7 @@ read back 7 days from the journal at the first start.
 | `MONITOR_KEEP_DAYS` | 14 | history kept by the agent |
 | `LIVE_MEM_LIMIT`, `WEB_MEM_LIMIT`, `WORKER_MEM_LIMIT`, `VOUCHERS_MEM_LIMIT`, `DB_MEM_LIMIT`, `REDIS_MEM_LIMIT`, `MONITOR_MEM_LIMIT`, `TURN_MEM_LIMIT`, `TUNNEL_MEM_LIMIT` | 700m, 900m, 768m, 768m, 768m, 512m, 160m, 256m, 384m | container memory limits |
 | `REDIS_MAXMEMORY` | 256mb | cache size inside Redis |
+| `DB_SHARED_BUFFERS`, `DB_JIT`, `DB_AUTOVACUUM_WORK_MEM` | 128MB, off, 32MB | Postgres memory (Dec 2026); a container's file cache is shown apart and not warned on |
 | `ARCHIVE_SWEEP_SECONDS` | 300 | how often expired vouchers are archived |
 
 ## Changed files

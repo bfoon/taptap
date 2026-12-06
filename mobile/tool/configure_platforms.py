@@ -372,7 +372,8 @@ class MainActivity : FlutterActivity() {{
                 if (info.reason == ApplicationExitInfo.REASON_ANR || isNative) {{
                     try {{
                         info.traceInputStream?.use {{ s ->
-                            val buf = ByteArray(if (isNative) 96000 else 16000)
+                            // a native crash: the whole tombstone (usually under 1 MB) — the app's log it keeps is at the end
+                            val buf = ByteArray(if (isNative) 3000000 else 16000)
                             var n = 0
                             while (n < buf.size) {{
                                 val r = s.read(buf, n, buf.size - n)
@@ -397,22 +398,35 @@ class MainActivity : FlutterActivity() {{
         return out
     }}
 
+    // The tombstone's readable strings: the crashing thread first (abort message, libraries, functions), then — found
+    // anywhere in it — the lines of the app's own log that name the error behind it. A native abort is often only the
+    // messenger: WebRTC's "jvm.cc line 81" means a Java exception was thrown on one of its threads, and that exception
+    // is written to the log just before; it is put first, so the report says what actually went wrong.
     private fun readable(bytes: ByteArray, n: Int): String {{
         val out = LinkedHashSet<String>()
+        val why = LinkedHashSet<String>()
         val run = StringBuilder()
-        for (i in 0 until n) {{
-            val c = bytes[i].toInt() and 0xff
+        for (i in 0..n) {{
+            val c = if (i < n) bytes[i].toInt() and 0xff else 0
             if (c in 32..126) {{
                 run.append(c.toChar())
-            }} else {{
-                if (run.length >= 6) out.add(run.toString())
-                run.setLength(0)
-                if (out.size >= 240) break
+                continue
             }}
+            if (run.length >= 6) {{
+                val text = run.toString()
+                if (out.size < 240) out.add(text)
+                if (why.size < 120 && CRASH_WORDS.any {{ text.contains(it) }}) why.add(text.trim())
+            }}
+            run.setLength(0)
         }}
-        if (run.length >= 6) out.add(run.toString())
-        return out.joinToString("\\n").take(12000)
+        val head = out.joinToString("\\n")
+        if (why.isEmpty()) return head.take(12000)
+        return "-- the error behind it (app log) --\\n" + why.joinToString("\\n").take(6000) +
+            "\\n-- the crash --\\n" + head.take(9000)
     }}
+
+    private val CRASH_WORDS = listOf("Exception", "Error:", "Caused by", "at org.webrtc.", "at com.cloudwebrtc.",
+        "at io.flutter.", "at gm.easysolutions.", "Fatal error", "Check failed", "FATAL")
 
     // ── calls ──
     // Never startForegroundService(): the app is on screen when a call starts, so a plain start is allowed, and the

@@ -128,6 +128,10 @@
 .srv-table td.r,.srv-table th.r{text-align:right}
 .srv-bar{height:7px;border-radius:4px;background:var(--track);overflow:hidden;min-width:60px}
 .srv-bar i{display:block;height:100%;border-radius:4px;background:var(--s1)}
+.srv-bar.srv-split{display:flex;gap:2px}
+.srv-bar.srv-split i{flex:none;border-radius:0}
+.srv-bar.srv-split i:first-child{border-radius:4px 0 0 4px}
+.srv-bar.srv-split i.cache{opacity:.35;border-radius:0 4px 4px 0}
 .srv-dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
 .srv-table td.grow{max-width:0;width:60%}
 #srvCtrTable td.grow{width:45%}

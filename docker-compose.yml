@@ -20,6 +20,13 @@ services:
     logging: *logging
     mem_limit: ${DB_MEM_LIMIT:-768m}
     oom_score_adj: -800
+    # Postgres kept inside its limit (Dec 2026). shared_buffers stays at Postgres's own 128 MB. JIT is off: for a big
+    # query it loads a compiler into that connection (tens of MB each time) to save milliseconds this app's queries
+    # never need. Autovacuum works with 32 MB per worker instead of maintenance_work_mem's 64 MB. Each one can be
+    # changed in .env. (The monitor shows the db's file cache — its tables, read through the kernel — apart: that part
+    # is given back whenever memory is needed.)
+    command: ["postgres", "-c", "shared_buffers=${DB_SHARED_BUFFERS:-128MB}", "-c", "jit=${DB_JIT:-off}",
+              "-c", "autovacuum_work_mem=${DB_AUTOVACUUM_WORK_MEM:-32MB}"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-taptap}
       POSTGRES_USER: ${POSTGRES_USER:-taptap}

@@ -126,6 +126,31 @@
     return b;
   }
 
+  // A container's memory against its limit. Docker counts the file cache it read (a database's tables, mostly) as
+  // used; the kernel takes that back before it would kill anything, so it is drawn lighter and the warning is judged
+  // only on what the container's processes hold themselves (the monitor agent splits the two: mem_held, mem_cache).
+  function ctrMem(c, m) {
+    var cache = Math.max(0, Math.min(m.mem || 0, m.mem_cache || 0)), held = (m.mem || 0) - cache;
+    var lim = c.mem_limit || 0;
+    return {
+      cache: cache, held: held, lim: lim,
+      frac: lim ? (m.mem || 0) / lim : (m.mem_pct_host || 0) / 100,
+      lv: lim ? level(held / lim * 100, 80, 90) : 'good',
+      showCache: cache >= 16 * 1048576 && cache >= 0.05 * (m.mem || 0)
+    };
+  }
+
+  function memBar(x, color) {
+    if (!x.lim || !x.showCache) return bar(x.frac, color, bytes(x.held + x.cache) + (x.lim ? ' of ' + bytes(x.lim) : ' (no limit)'));
+    var b = el('div', 'srv-bar srv-split'), a = el('i'), k = el('i', 'cache');
+    a.style.width = Math.max(0, Math.min(100, x.held / x.lim * 100)).toFixed(1) + '%';
+    k.style.width = Math.max(0, Math.min(100 - x.held / x.lim * 100, x.cache / x.lim * 100)).toFixed(1) + '%';
+    a.style.background = k.style.background = color;
+    add(b, a, k);
+    b.title = bytes(x.held) + ' held by its processes + ' + bytes(x.cache) + ' file cache (given back when needed) of ' + bytes(x.lim);
+    return b;
+  }
+
   // ───────────────────────── state ─────────────────────────
   var state = { tab: 'overview', ov: null, range: '24h', incDays: 7, incKind: '', secHours: 24, lastOk: 0, charts: {}, hoverX: null, marks: [] };
   var downEl = $('#srvDown');
@@ -295,11 +320,11 @@
       add(name, add(el('span', 'd-inline-flex align-items-center gap-2'), dot, el('b', '', c.service || c.name)));
       var memTd = el('td', 'grow');
       if (m.mem) {
-        var frac = c.mem_limit ? m.mem / c.mem_limit : m.mem_pct_host / 100;
-        var lv = c.mem_limit ? level(frac * 100, 80, 90) : 'good';
+        var x = ctrMem(c, m), lv = x.lv;
         var under = el('div', 'd-flex align-items-center gap-2 mt-1');
-        add(under, el('span', 'srv-tiny srv-num text-nowrap', bytes(m.mem) + (c.mem_limit ? ' of ' + bytes(c.mem_limit, 1) : ' · no limit')), lv !== 'good' ? statusBadge(lv) : null);
-        add(memTd, bar(frac, colorOf(svcKey(c)), bytes(m.mem) + (c.mem_limit ? ' of ' + bytes(c.mem_limit) : ' (no limit)')), under);
+        add(under, el('span', 'srv-tiny srv-num text-nowrap', bytes(m.mem) + (c.mem_limit ? ' of ' + bytes(c.mem_limit, 1) : ' · no limit') +
+          (x.lim && x.showCache ? ' · ' + bytes(x.cache) + ' cache' : '')), lv !== 'good' ? statusBadge(lv) : null);
+        add(memTd, memBar(x, colorOf(svcKey(c))), under);
       } else memTd.appendChild(el('span', 'srv-tiny', '–'));
       add(tr, name, add(el('td'), ctrState(c)), el('td', 'r srv-num', m.cpu === undefined ? '–' : pct(m.cpu, 1)), memTd,
         add(el('td', 'r srv-num'), c.restarts_30m ? badge('warn', c.restart_count + ' (' + c.restarts_30m + ' recent)', 'bi-arrow-repeat') : String(c.restart_count || 0)));
@@ -372,11 +397,12 @@
       if (c.state === 'running') {
         var r2 = el('div', 'row2'), cpu = el('div', 'metric'), mem = el('div', 'metric');
         add(cpu, add(el('small'), 'CPU', el('b', '', pct(m.cpu, 1))), sparkSvg((c.spark || []).map(function (x) { return x.cpu; }), color, {}));
-        var frac = c.mem_limit ? (m.mem || 0) / c.mem_limit : 0, lv = c.mem_limit ? level(frac * 100, 80, 90) : 'good';
+        var x = ctrMem(c, m), frac = c.mem_limit ? x.frac : 0, lv = x.lv;
         add(mem, add(el('small'), 'Memory', el('b', '', bytes(m.mem))), sparkSvg((c.spark || []).map(function (x) { return x.mem; }), color, { limit: c.mem_limit || undefined, max: c.mem_limit ? c.mem_limit * 1.05 : undefined }));
         var lim = el('div', 'limit');
-        add(lim, el('span', '', c.mem_limit ? pct(frac * 100) + ' of ' + bytes(c.mem_limit, 1) + ' limit' : 'no limit — can take the whole server'), lv !== 'good' ? statusBadge(lv) : null);
-        mem.appendChild(bar(c.mem_limit ? frac : (m.mem_pct_host || 0) / 100, color));
+        add(lim, el('span', '', c.mem_limit ? pct(frac * 100) + ' of ' + bytes(c.mem_limit, 1) + ' limit' +
+          (x.showCache ? ' · ' + bytes(x.cache) + ' of it file cache, given back when needed' : '') : 'no limit — can take the whole server'), lv !== 'good' ? statusBadge(lv) : null);
+        mem.appendChild(memBar(x, color));
         mem.appendChild(lim);
         add(r2, cpu, mem); card.appendChild(r2);
       } else {

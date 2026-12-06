@@ -1,3 +1,9 @@
+**TapTap 1.13.1 — calls that hold, and a fix for deleting**
+
+- **Steadier calls:** fixed a clash that could close the app as a call connected. The app asked the call for its video lines at the very moment the call itself was setting them up; on some phones the two collided and Android closed TapTap. Each picture now finds its place without asking, and hanging up lets the call finish its last steps before letting go.
+- **Deleting vouchers:** tapping **Details** on the message after a delete no longer closes the app (it tried to open from the screen that had just closed).
+- **Better crash reports:** if the app ever does stop in a call, the report now carries the error behind it, so it can be fixed at once.
+
 **TapTap 1.13 — the Community, made for your thumb**
 
 - **On Today:** a Community card — the latest TapTap news, the liveliest posts, questions that need an answer, and *Ask a question*. The **More** tab shows a red number when someone replied to you.

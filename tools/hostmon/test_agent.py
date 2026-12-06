@@ -139,6 +139,14 @@ class Parsers(unittest.TestCase):
               'blkio_stats': {'io_service_bytes_recursive': [{'op': 'read', 'value': 5}, {'op': 'Write', 'value': 7}]}}
         first = agent.container_metrics(st)
         self.assertEqual(first['mem'], 280 * 2 ** 20)
+        self.assertEqual(first['cache'], 0)                         # no file cache reported: nothing taken off
+        # a database: most of what Docker counts is file cache the kernel gives back when needed
+        db = {'memory_stats': {'usage': 740 * 2 ** 20, 'limit': 768 * 2 ** 20,
+                               'stats': {'inactive_file': 19 * 2 ** 20, 'active_file': 300 * 2 ** 20}}}
+        m = agent.container_metrics(db)
+        self.assertEqual((m['mem'], m['cache']), (721 * 2 ** 20, 300 * 2 ** 20))
+        v1 = {'memory_stats': {'usage': 100, 'stats': {'total_inactive_file': 10, 'total_active_file': 500}}}
+        self.assertEqual(agent.container_metrics(v1)['cache'], 90)  # cgroup v1 names; never more than what is counted
         self.assertEqual((first['net_rx_total'], first['blk_w_total'], first['pids']), (10, 7, 9))
         st2 = json.loads(json.dumps(st))
         st2['cpu_stats'] = {'cpu_usage': {'total_usage': 3_000_000_000}, 'system_cpu_usage': 24_000_000_000}
@@ -252,6 +260,24 @@ class CrashLoops(unittest.TestCase):
         alerts = [a for a in mon.alerts() if a['key'] == 'loop:taptap-turn-1']
         self.assertEqual(len(alerts), 1)
         self.assertIn('CHAT_TURN_SECRET', alerts[0]['detail'])
+
+    def test_container_memory_warning_leaves_out_the_file_cache(self):
+        mon, MB = self.make(), 2 ** 20
+        def ctr(cid, mem, cache, limit=768 * MB):
+            held = mem - cache
+            return {'id': cid, 'name': cid, 'state': 'running', 'metrics': {
+                'mem': mem, 'mem_limit': limit, 'mem_pct': round(100.0 * mem / limit, 1), 'mem_cache': cache,
+                'mem_held': held, 'mem_held_pct': round(100.0 * held / limit, 1)}}
+        mon.containers = {'db': ctr('db', 721 * MB, 300 * MB),           # 94% counted, 55% its own: no warning
+                          'web': ctr('web', 720 * MB, 5 * MB),            # 93% its own: warned
+                          'live': ctr('live', 740 * MB, 40 * MB),         # warned, and told about its cache
+                          'old': {'id': 'old', 'name': 'old', 'state': 'running',          # an older agent's numbers
+                                  'metrics': {'mem': 700 * MB, 'mem_limit': 768 * MB, 'mem_pct': 91.1}}}
+        keys = {a['key']: a for a in mon.alerts() if a['key'].startswith('ctrmem:')}
+        self.assertEqual(set(keys), {'ctrmem:web', 'ctrmem:live', 'ctrmem:old'})
+        self.assertEqual(keys['ctrmem:web']['detail'], '715 MB of 768 MB.')             # a few MB of cache: not worth a word
+        self.assertIn('(+ 40 MB file cache, given back when needed)', keys['ctrmem:live']['detail'])
+        self.assertEqual(keys['ctrmem:old']['detail'], '700 MB of 768 MB.')
 
     def test_a_new_loop_after_a_quiet_spell_is_a_new_incident(self):
         mon, t0 = self.make(), time.time() - 7200
