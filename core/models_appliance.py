@@ -73,3 +73,25 @@ class ApplianceReleaseRequest(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class LinkRelayPair(models.Model):
+    """EasyHotSpot Link relay: one UDP port pair per phone paired with an appliance (core/link_relay.py).
+
+    The relay process (manage.py run_link_relay) opens the ports; it only copies WireGuard packets between
+    the phone and the box and cannot read them."""
+    router = models.ForeignKey('core.Router', on_delete=models.CASCADE, related_name='link_relay_pairs')
+    device = models.CharField(max_length=64, help_text="The box's name for the phone (phone-<id>)")
+    phone_port = models.PositiveIntegerField(unique=True)
+    box_port = models.PositiveIntegerField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    refreshed_at = models.DateTimeField(auto_now=True)
+    last_traffic_at = models.DateTimeField(null=True, blank=True)
+    bytes_to_box = models.BigIntegerField(default=0)
+    bytes_to_phone = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['router', 'device'], name='one_relay_pair_per_phone')]
+
+    def __str__(self):
+        return f'{self.router} · {self.device} · udp/{self.phone_port}'

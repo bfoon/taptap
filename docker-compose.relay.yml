@@ -1,0 +1,46 @@
+# EasyHotSpot Link relay on TapTap: lets the EasyHotSpot phone app reach boxes behind carrier NAT.
+# Start with (together with the tunnel overlay if you use it):
+#   docker compose -f docker-compose.yml -f docker-compose.relay.yml up -d --build
+#
+# Required in .env:
+#   TAPTAP_RELAY_ENABLED=1
+#   TAPTAP_RELAY_HOST=<public IP or UNPROXIED DNS name of this server>   (falls back to TAPTAP_WG_ENDPOINT)
+# Optional: TAPTAP_RELAY_PORTS=40000-40999   TAPTAP_RELAY_KBPS=20000 (per phone, 0 = no limit)
+# Open UDP ${TAPTAP_RELAY_PORTS:-40000-40999} in any cloud firewall / security group.
+# The web container must see TAPTAP_RELAY_ENABLED and TAPTAP_RELAY_HOST too (it hands out the ports).
+
+x-relay-env: &relay-env
+  TAPTAP_RELAY_ENABLED: "${TAPTAP_RELAY_ENABLED:-1}"
+  TAPTAP_RELAY_HOST: "${TAPTAP_RELAY_HOST:-}"
+  TAPTAP_RELAY_PORTS: "${TAPTAP_RELAY_PORTS:-40000-40999}"
+
+services:
+  db:
+    ports:
+      - "127.0.0.1:${TAPTAP_TUNNEL_DB_PORT:-5433}:5432"
+
+  web:
+    environment: *relay-env
+
+  link-relay:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: ${RELAY_MEM_LIMIT:-192m}
+    env_file: .env
+    environment:
+      <<: *relay-env
+      POSTGRES_HOST: "127.0.0.1"
+      POSTGRES_PORT: "${TAPTAP_TUNNEL_DB_PORT:-5433}"
+    network_mode: host
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - >
+        until python manage.py migrate --check >/dev/null 2>&1;
+        do echo 'relay: waiting for database migrations...'; sleep 5; done;
+        exec python manage.py run_link_relay

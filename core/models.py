@@ -1528,4 +1528,4 @@ from .models_line_speed import LineChoice  # noqa: E402,F401
 from .models_wave_pay import HotspotLease, LeaseListing, PayoutNumber, PlatformWave, PoolTicket  # noqa: E402,F401
 from .models_community import (CommunityFollow, CommunityImage, CommunityMember, CommunityNotice, CommunityPost,  # noqa: E402,F401
                               CommunityReaction, CommunityReply, CommunityReport, CommunitySpace, CommunityVote)
-from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest  # noqa: E402,F401
+from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest, LinkRelayPair  # noqa: E402,F401
