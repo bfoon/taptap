@@ -7,6 +7,7 @@ from . import views_help as vhelp
 from . import views_ads, views_ports, views_live, views_traffic, views_missing, views_link
 from . import appliance
 from . import link_relay
+from . import views_link_relay as vlr
 from . import views_router_move as vmove
 from . import views_server as vserver
 from . import views_team as vteam, views_platform as vp, views_detail as vdetail, views_bin as vbin, views_plan_lock as vplock, views_freeze as vfz
@@ -191,6 +192,8 @@ urlpatterns = [
     path('platform/audit/',vp.audit_log,name='platform_audit'), path('platform/traffic/',vp.traffic,name='platform_traffic'), path('platform/view-as/stop/',vp.view_as_stop,name='platform_view_as_stop'),
     # Platform › Server: the Debian host and its Docker containers (core/views_server.py, tools/hostmon)
     path('platform/server/',vserver.server,name='platform_server'),
+    path('platform/link-relay/',vlr.link_relay,name='platform_link_relay'), path('platform/link-relay/api/',vlr.link_relay_api,name='platform_link_relay_api'),
+    path('platform/link-relay/<int:pk>/release/',vlr.link_relay_release,name='platform_link_relay_release'),
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),
     path('platform/server/app/',vmobrep.platform_app_health,name='platform_app_health'),
     path('platform/server/app/<int:pk>/',vmobrep.platform_app_report,name='platform_app_report'),

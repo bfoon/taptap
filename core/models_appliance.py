@@ -89,9 +89,31 @@ class LinkRelayPair(models.Model):
     last_traffic_at = models.DateTimeField(null=True, blank=True)
     bytes_to_box = models.BigIntegerField(default=0)
     bytes_to_phone = models.BigIntegerField(default=0)
+    phone_seen = models.CharField(max_length=64, blank=True, help_text='Address the phone last sent from')
+    box_seen = models.CharField(max_length=64, blank=True, help_text='Address the box last sent from')
+    dropped = models.BigIntegerField(default=0, help_text='Packets refused: not WireGuard, or over the speed limit')
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['router', 'device'], name='one_relay_pair_per_phone')]
 
     def __str__(self):
         return f'{self.router} · {self.device} · udp/{self.phone_port}'
+
+
+class LinkRelayStatus(models.Model):
+    """One row: what the relay process last reported (it writes every 5 seconds)."""
+    started_at = models.DateTimeField(null=True, blank=True)
+    heartbeat_at = models.DateTimeField(null=True, blank=True)
+    ports = models.CharField(max_length=20, blank=True)
+    kbps = models.PositiveIntegerField(default=0)
+    pairs_open = models.PositiveIntegerField(default=0)
+    bind_errors = models.JSONField(default=list, blank=True)
+    bytes_total = models.BigIntegerField(default=0)
+    dropped_total = models.BigIntegerField(default=0)
+
+    @classmethod
+    def get(cls):
+        return cls.objects.get_or_create(pk=1)[0]
+
+    def __str__(self):
+        return f'Link relay · {self.heartbeat_at}'

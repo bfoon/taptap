@@ -7,7 +7,17 @@ Relay: TapTap Network relay).
 The relay copies WireGuard packets between the phone and the box and cannot read them. It forwards only
 packets shaped like WireGuard, and it limits speed per phone.
 
-## Apply
+## Apply — one command
+
+```
+sudo bash tools/enable-link-relay.sh            # or: … enable-link-relay.sh relay.example.com
+```
+
+It backs up `.env` and sets the relay lines in it, opens UDP 40000-40999 in ufw / firewalld, starts TapTap
+with the relay (and the tunnel overlay if you use it), and checks the relay is listening. You still open
+the UDP range in your cloud provider's firewall. Options: `--ports`, `--kbps`, `--no-start`, `--no-firewall`.
+
+## Apply — by hand
 
 1. `python manage.py migrate` (adds `core_linkrelaypair`).
 2. In `.env`:

@@ -1,0 +1,125 @@
+{% extends 'core/platform/base.html' %}
+{% block title %}Link relay — Platform{% endblock %}{% block heading %}Link relay{% endblock %}
+{% block extra_head %}<style>
+.lr-health{display:flex;align-items:center;gap:14px;padding:16px 18px}
+.lr-dot{width:14px;height:14px;border-radius:50%;flex:none;position:relative}
+.lr-dot::after{content:"";position:absolute;inset:-6px;border-radius:50%;background:inherit;opacity:.35;animation:lrp 1.8s ease-out infinite}
+.lr-ok{background:#16a34a}.lr-warn{background:#f2a900}.lr-bad{background:#dc2626}.lr-off{background:#9ca3af}.lr-off::after{display:none}
+@keyframes lrp{0%{transform:scale(.6);opacity:.5}100%{transform:scale(1.6);opacity:0}}
+.lr-health h3{margin:0;font-size:1.05rem}.lr-health p{margin:0;color:#6b7280;font-size:.85rem}
+.lr-spark{width:100%;height:190px;display:block}
+.lr-meter{height:8px;border-radius:8px;background:#eef0ee;overflow:hidden}.lr-meter>i{display:block;height:100%;background:#0b7a4b}
+.lr-pill{display:inline-flex;align-items:center;gap:5px;font-size:.72rem;font-weight:700;padding:2px 9px;border-radius:20px;text-transform:uppercase;letter-spacing:.03em}
+.lr-pill.live{background:#dcfce7;color:#166534}.lr-pill.idle{background:#f3f4f6;color:#4b5563}.lr-pill.waiting{background:#fef3c7;color:#92400e}
+.lr-pill.live::before{content:"";width:7px;height:7px;border-radius:50%;background:#16a34a}
+.lr-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem}
+.lr-flow{white-space:nowrap}.lr-flow small{color:#6b7280}
+.lr-check li{padding:3px 0}.lr-check i{width:20px;display:inline-block}
+</style>{% endblock %}
+{% block content %}
+<div id="lr" data-api="{% url 'platform_link_relay_api' %}" data-release="{% url 'platform_link_relay_release' 0 %}" data-csrf="{{ csrf_token }}">
+
+<div class="panel mb-3"><div class="lr-health">
+  <span id="lrDot" class="lr-dot lr-off"></span>
+  <div class="flex-grow-1"><h3 id="lrTitle">Checking the relay…</h3><p id="lrSub">—</p></div>
+  <div class="text-end small text-secondary">UDP <b class="lr-mono">{{ snap.ports }}</b> on <b class="lr-mono">{{ snap.host|default:'—' }}</b><br>
+    <span id="lrBeat">—</span></div>
+</div></div>
+
+<div class="kpi-grid">
+  <div class="kpi"><small>Phones connected now</small><strong id="kLive">{{ snap.counts.live }}</strong><em>traffic in the last 2 minutes</em></div>
+  <div class="kpi"><small>Paired phones</small><strong id="kPairs">{{ snap.counts.total }}</strong><em id="kBoxes">on {{ snap.counts.boxes }} boxes</em></div>
+  <div class="kpi"><small>Ports in use</small><strong id="kCap">{{ snap.counts.total }} / {{ snap.capacity }}</strong><em><div class="lr-meter mt-1"><i id="kCapBar" style="width:0"></i></div></em></div>
+  <div class="kpi"><small>Throughput</small><strong id="kRate">—</strong><em id="kTotal">since the relay started</em></div>
+</div>
+
+<div class="row g-4 mt-1">
+  <div class="col-xl-8"><div class="panel h-100"><div class="panel-head"><div><h3>Traffic through the relay</h3><p>All phones, live — this page samples every 5 seconds</p></div></div>
+    <svg id="lrSpark" class="lr-spark" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Relay throughput"></svg>
+    <div class="d-flex justify-content-between small text-secondary mt-1"><span>5 minutes ago</span><span id="lrPeak"></span><span>now</span></div>
+  </div></div>
+  <div class="col-xl-4"><div class="panel h-100"><div class="panel-head"><div><h3>Checks</h3><p>What phones need to reach the relay</p></div></div>
+    <ul class="list-unstyled small lr-check mb-0">
+      <li>{% if snap.enabled %}<i class="bi bi-check-circle-fill text-success"></i> Relay switched on (TAPTAP_RELAY_ENABLED=1){% else %}<i class="bi bi-x-circle-fill text-danger"></i> Switched off — set TAPTAP_RELAY_ENABLED=1 in .env{% endif %}</li>
+      <li>{% if snap.host %}<i class="bi bi-check-circle-fill text-success"></i> Public address <span class="lr-mono">{{ snap.host }}</span>{% if not host_is_ip %} → {% if resolved %}<span class="lr-mono">{{ resolved }}</span>{% else %}<span class="text-danger">does not resolve</span>{% endif %}{% endif %}{% else %}<i class="bi bi-x-circle-fill text-danger"></i> No TAPTAP_RELAY_HOST{% endif %}</li>
+      <li id="cProc"><i class="bi bi-hourglass-split text-secondary"></i> Relay process</li>
+      <li id="cBind"><i class="bi bi-hourglass-split text-secondary"></i> Ports open</li>
+      <li id="cDrop"><i class="bi bi-hourglass-split text-secondary"></i> Refused packets</li>
+      <li class="text-secondary mt-2"><i class="bi bi-info-circle"></i> The cloud firewall must allow UDP {{ snap.ports }} — this page can't see it. A phone stuck on “waiting” usually means it is closed.</li>
+    </ul>
+  </div></div>
+</div>
+
+<div class="panel mt-4"><div class="panel-head"><div><h3>Phone ↔ box pairs</h3><p>One port pair per paired phone. Traffic is end-to-end encrypted WireGuard — the relay only counts it.</p></div>
+  <input id="lrFilter" class="form-control form-control-sm" style="max-width:240px" placeholder="Filter business, box, address" aria-label="Filter"></div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+    <thead><tr><th>State</th><th>Business · box</th><th>Phone</th><th>Ports</th><th>Phone from</th><th>Box from</th><th class="text-end">To box / to phone</th><th class="text-end">Refused</th><th>Last traffic</th><th></th></tr></thead>
+    <tbody id="lrRows"><tr><td colspan="10" class="empty-table">Loading…</td></tr></tbody>
+  </table></div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+(function(){
+  const root=document.getElementById('lr'), api=root.dataset.api, rel=root.dataset.release, csrf=root.dataset.csrf;
+  const $=id=>document.getElementById(id);
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const bytes=n=>{n=+n||0;const u=['B','kB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return (i?n.toFixed(n<10?1:0):n)+' '+u[i]};
+  const ago=iso=>{if(!iso)return 'never';const s=Math.max(0,(Date.now()-new Date(iso))/1000);if(s<60)return Math.round(s)+' s ago';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago'};
+  const series=[]; let prev=null, snap=null;
+  const HEALTH={ok:['lr-ok','Relay running','Phones can reach their boxes through this server.'],
+    warn:['lr-warn','Running, with problems','Some port pairs could not be opened — see Checks.'],
+    stale:['lr-bad','Relay not reporting','The link-relay container stopped writing its heartbeat. Check: docker compose logs link-relay'],
+    never:['lr-bad','Relay has never reported','Start it: docker compose -f docker-compose.yml -f docker-compose.relay.yml up -d --build'],
+    off:['lr-off','Relay switched off','TAPTAP_RELAY_ENABLED is not 1 in .env.']};
+  function check(id,ok,text,warn){$(id).innerHTML=`<i class="bi ${ok?'bi-check-circle-fill text-success':(warn?'bi-exclamation-triangle-fill text-warning':'bi-x-circle-fill text-danger')}"></i> ${text}`}
+  function spark(){
+    const svg=$('lrSpark'), W=600,H=120, max=Math.max(1,...series);
+    if(series.length<2){svg.innerHTML='<text x="300" y="64" text-anchor="middle" fill="#9ca3af" font-size="13">collecting…</text>';return}
+    const pts=series.map((v,i)=>[i*(W/(60-1)), H-6-(v/max)*(H-16)]);
+    const off=W-(pts.length-1)*(W/59); const line=pts.map(([x,y])=>`${(x+off).toFixed(1)},${y.toFixed(1)}`).join(' ');
+    svg.innerHTML=`<defs><linearGradient id="lrg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b7a4b" stop-opacity=".35"/><stop offset="1" stop-color="#0b7a4b" stop-opacity="0"/></linearGradient></defs>
+      <polygon fill="url(#lrg)" points="${off},${H} ${line} ${W},${H}"/><polyline fill="none" stroke="#0b7a4b" stroke-width="2.2" stroke-linejoin="round" points="${line}"/>`;
+    $('lrPeak').textContent='peak '+bytes(max)+'/s';
+  }
+  function render(d){
+    snap=d; const h=HEALTH[d.health]||HEALTH.never;
+    $('lrDot').className='lr-dot '+h[0]; $('lrTitle').textContent=h[1]; $('lrSub').textContent=h[2];
+    $('lrBeat').textContent=d.heartbeat?('heartbeat '+ago(d.heartbeat)+(d.started?' · up since '+new Date(d.started).toLocaleString():'')):'no heartbeat yet';
+    $('kLive').textContent=d.counts.live; $('kPairs').textContent=d.counts.total; $('kBoxes').textContent='on '+d.counts.boxes+' box'+(d.counts.boxes==1?'':'es');
+    $('kCap').textContent=d.counts.total+' / '+d.capacity; $('kCapBar').style.width=Math.min(100,100*d.counts.total/Math.max(1,d.capacity))+'%';
+    const t=Date.now();
+    if(prev && d.bytes_total>=prev.b){const rate=(d.bytes_total-prev.b)/Math.max(1,(t-prev.t)/1000);series.push(rate);if(series.length>60)series.shift();$('kRate').textContent=bytes(rate)+'/s'}
+    prev={b:d.bytes_total,t};
+    $('kTotal').textContent=bytes(d.bytes_total)+' since the relay started';
+    check('cProc',d.health==='ok'||d.health==='warn', d.heartbeat?('Relay process — last heartbeat '+ago(d.heartbeat)):'Relay process — no heartbeat yet');
+    check('cBind',!d.errors.length, d.errors.length?(d.errors.length+' pair(s) could not open their ports (another program uses them?)'):(d.open+' of '+d.counts.total+' pairs open'), d.errors.length);
+    check('cDrop',true, (+d.dropped_total).toLocaleString()+' packets refused (not WireGuard, or over '+(d.kbps?Math.round(d.kbps/1000)+' Mbit/s':'no limit')+')');
+    spark(); rows();
+  }
+  function rows(){
+    if(!snap)return; const q=$('lrFilter').value.trim().toLowerCase();
+    const list=snap.pairs.filter(p=>!q||[p.business,p.router,p.device,p.phone_seen,p.box_seen].join(' ').toLowerCase().includes(q));
+    $('lrRows').innerHTML=list.length?list.map(p=>`<tr>
+      <td><span class="lr-pill ${p.state}">${p.state}</span></td>
+      <td>${p.business_id?`<a href="/platform/businesses/${p.business_id}/">${esc(p.business)}</a>`:'—'}<br><small class="text-secondary">${esc(p.router)}</small></td>
+      <td class="lr-mono">${esc(p.device)}</td>
+      <td class="lr-mono">${p.phone_port} → ${p.box_port}</td>
+      <td class="lr-mono">${esc(p.phone_seen)||'<span class="text-secondary">—</span>'}</td>
+      <td class="lr-mono">${esc(p.box_seen)||'<span class="text-secondary">—</span>'}</td>
+      <td class="text-end lr-flow">↓ ${bytes(p.to_box)} <small>/</small> ↑ ${bytes(p.to_phone)}</td>
+      <td class="text-end">${p.dropped?`<span class="text-warning fw-bold">${p.dropped}</span>`:'0'}</td>
+      <td class="text-nowrap">${ago(p.last)}</td>
+      <td class="text-end"><button class="btn btn-sm btn-outline-danger" data-rel="${p.id}" title="Free these ports; the box asks for new ones on its next refresh"><i class="bi bi-x-lg"></i></button></td></tr>`).join('')
+      :`<tr><td colspan="10" class="empty-table">${snap.pairs.length?'Nothing matches the filter.':'No phones use the relay yet. On a box: System → Phone app & tunnel → Relay: TapTap Network relay.'}</td></tr>`;
+  }
+  $('lrFilter').addEventListener('input',rows);
+  $('lrRows').addEventListener('click',async e=>{
+    const b=e.target.closest('[data-rel]'); if(!b)return;
+    if(!confirm('Release this pair? The phone loses the relay path until its box refreshes the tunnel.'))return;
+    b.disabled=true; await fetch(rel.replace('/0/release/','/'+b.dataset.rel+'/release/'),{method:'POST',headers:{'X-CSRFToken':csrf}}); load();
+  });
+  async function load(){try{const r=await fetch(api,{headers:{Accept:'application/json'}});if(r.ok)render(await r.json())}catch(e){}}
+  load(); setInterval(()=>{if(!document.hidden)load()},5000);
+})();
+</script>{% endblock %}
