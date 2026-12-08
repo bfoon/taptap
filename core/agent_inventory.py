@@ -358,6 +358,8 @@ def _users(router, rows, now):
     present = {str(_clean(r).get('name', '')).upper() for r in rows}
     from .online_pool import router_codes
     pooled = router_codes(router.pk)       # Online sales' hidden ready vouchers: not shown, not imported
+    from .ehs_sync import attach as ehs_attach, row_price as ehs_price
+    ehs_memo = {}                          # EasyHotSpot box batches, looked up once per sync
     for raw in rows:
         row = _clean(raw)
         username = str(row.get('name', '')).strip()
@@ -401,7 +403,7 @@ def _users(router, rows, now):
         )
         summary['pulled_users'] += 1
 
-        user_price = price_from_text(row.get('comment', ''), router.business.currency)
+        user_price = ehs_price(row) or price_from_text(row.get('comment', ''), router.business.currency)
         plan_price = plan.price if plan and plan.price else None
         if existing_voucher:
             if existing_voucher.business_id != router.business_id:
@@ -452,6 +454,11 @@ def _users(router, rows, now):
                 fields.append('price')
                 summary['prices_repaired'] += 1
             existing_voucher.save(update_fields=list(dict.fromkeys(fields)))
+            try:   # made on an EasyHotSpot box: into its TapTap batch (core/ehs_sync.py)
+                if ehs_attach(existing_voucher, row, router, ehs_memo) and existing_voucher.batch_id:
+                    summary['ehs_filed'] = summary.get('ehs_filed', 0) + 1
+            except Exception as exc:
+                summary['errors'].append(f'EasyHotSpot batch for {username}: {exc}')
             if _has_uptime(row.get('uptime')) and not existing_voucher.used_at:
                 try:
                     when = first_use_estimate(row.get('uptime'), now, existing_voucher.created_at if existing_voucher.source == 'taptap' else None)
@@ -476,6 +483,11 @@ def _users(router, rows, now):
                     mikrotik_sync_error='',
                 )
                 summary['pulled_vouchers'] += 1
+                try:   # made on an EasyHotSpot box: into its TapTap batch (core/ehs_sync.py)
+                    if ehs_attach(new_voucher, row, router, ehs_memo) and new_voucher.batch_id:
+                        summary['ehs_filed'] = summary.get('ehs_filed', 0) + 1
+                except Exception as exc:
+                    summary['errors'].append(f'EasyHotSpot batch for {username}: {exc}')
                 if _has_uptime(row.get('uptime')):
                     when = first_use_estimate(row.get('uptime'), now)
                     if router.sales_baseline_at:

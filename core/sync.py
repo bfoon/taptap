@@ -837,6 +837,9 @@ def sync_router(
             router.business
         )
 
+        from .ehs_sync import attach as ehs_attach, row_price as ehs_price
+        ehs_memo = {}   # EasyHotSpot box batches, looked up once per sync (core/ehs_sync.py)
+
         binned_seen = []
 
         renamed = code_aliases(
@@ -1051,7 +1054,7 @@ def sync_router(
                 'pulled_users'
             ] += 1
 
-            user_price = price_from_text(
+            user_price = ehs_price(row) or price_from_text(
                 row.get(
                     'comment',
                     '',
@@ -1251,6 +1254,12 @@ def sync_router(
                     )
                 )
 
+                try:   # made on an EasyHotSpot box: into its TapTap batch (core/ehs_sync.py)
+                    if ehs_attach(existing_voucher, row, router, ehs_memo) and existing_voucher.batch_id:
+                        summary['ehs_filed'] = summary.get('ehs_filed', 0) + 1
+                except Exception as exc:
+                    summary['errors'].append(f'EasyHotSpot batch for {username}: {exc}')
+
                 if (
                     _has_uptime(
                         row.get(
@@ -1339,6 +1348,12 @@ def sync_router(
                     summary[
                         'pulled_vouchers'
                     ] += 1
+
+                    try:   # made on an EasyHotSpot box: into its TapTap batch (core/ehs_sync.py)
+                        if ehs_attach(new_voucher, row, router, ehs_memo) and new_voucher.batch_id:
+                            summary['ehs_filed'] = summary.get('ehs_filed', 0) + 1
+                    except Exception as exc:
+                        summary['errors'].append(f'EasyHotSpot batch for {username}: {exc}')
 
                     if _has_uptime(
                         row.get(

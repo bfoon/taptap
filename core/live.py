@@ -246,6 +246,7 @@ def watch_router(router, force=False):
             plans[(p.mikrotik_profile_name or p.name).lower()] = p
             plans.setdefault(p.name.lower(), p)
         seen = set()
+        ehs_memo = {}   # EasyHotSpot box batches, looked up once per pass (core/ehs_sync.py)
         from .voucher_bin import deleted_codes, heal
         from .voucher_codes import aliases as code_aliases, heal as heal_codes
         binned, binned_seen = deleted_codes(business), []
@@ -300,7 +301,9 @@ def watch_router(router, force=False):
             v = vouchers.get(name.upper())
             if v is None:
                 plan = plans.get(profile.lower())
-                price = price_from_text(row.get('comment', ''), business.currency) or (plan.price if plan and plan.price else 0)
+                from .ehs_sync import row_price as ehs_price
+                price = (ehs_price(row) or price_from_text(row.get('comment', ''), business.currency)
+                         or (plan.price if plan and plan.price else 0))
                 try:
                     v = Voucher.objects.create(business=business, router=router, code=name, plan_name=profile, price=price or 0,
                                                duration_minutes=_routeros_minutes(row.get('limit-uptime', ''), plan.duration_minutes if plan else 1440),
@@ -310,6 +313,11 @@ def watch_router(router, force=False):
                     continue  # code already used by another business
                 vouchers[name.upper()] = v
                 summary['new_vouchers'] += 1
+                try:   # made on an EasyHotSpot box: into its TapTap batch (core/ehs_sync.py)
+                    from .ehs_sync import attach as ehs_attach
+                    ehs_attach(v, row, router, ehs_memo)
+                except Exception:
+                    logger.debug('easyhotspot batch for %s', name, exc_info=True)
                 push_event(business.pk, f'New voucher {name} ({profile}) appeared on {router.name}', 'new')
             elif v.source == 'mikrotik' and not v.frozen_at:   # a frozen voucher stays frozen, whatever the router says
                 want = 'expired' if v.status == 'expired' else ('disabled' if disabled else 'active')   # time ran out stays ran out

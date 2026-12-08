@@ -59,7 +59,10 @@ def delivery_order(others_first=False):
     from django.db.models import Case, IntegerField, Value, When
     if others_first:
         return Case(When(kind__in=VOUCHER_KINDS, then=Value(3)), default=Value(1), output_field=IntegerField())
-    return Case(When(kind__in=VOUCHER_KINDS, then=Value(0)), When(kind='inventory_piece', then=Value(2)),
+    return Case(When(kind__in=VOUCHER_KINDS, then=Value(0)),
+                # an EasyHotSpot box's voucher tables (core/ehs_sync.py) ride ahead of a running sync's other tables
+                When(kind='inventory_piece', params__ehs=True, then=Value(1)),
+                When(kind='inventory_piece', then=Value(2)),
                 default=Value(1), output_field=IntegerField())
 
 
@@ -1605,6 +1608,11 @@ def handle_poll(agent, data, ip, url):
         auto_sync(router, first)
     except Exception as exc:
         logger.info('link auto-sync %s: %s', router, exc)
+    try:   # an EasyHotSpot box made or changed vouchers itself: sync now, not at the next turn (core/ehs_sync.py)
+        from .ehs_sync import note_heartbeat
+        note_heartbeat(router, data)
+    except Exception as exc:
+        logger.info('easyhotspot sync signal %s: %s', router, exc)
     try:   # an older Internet Doctor could leave the router without internet when one line stopped
         from .wan_doctor import link_upgrade
         link_upgrade(router)

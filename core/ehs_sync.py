@@ -1,0 +1,193 @@
+"""EasyHotSpot appliances: what the box makes itself reaches TapTap at once, as TapTap batches.
+
+A MikroTik's own vouchers (Mikhmon, Winbox) reach TapTap at the next full sync. An EasyHotSpot box sells and makes
+vouchers by itself all day (its own batches, the shop counter, its resellers, mobile-money sales, its phone app), so:
+
+* **At once.** Its TapTap Link heartbeat carries ``uv``: the time of the box's last voucher change that did not come
+  from TapTap. When it moves, TapTap reads the box's two voucher tables again (plans and users) — not a full sync:
+  through the tunnel the next live pass (≤ 15 s) reads the user table; over TapTap Link the two tables are queued
+  like the first two of a sync and arrive with the box's next check-in. Bursts are merged (one read per
+  ``gap()`` seconds, longer for very big tables) and a change that has to wait is read at the first chance.
+  A MikroTik never sends ``uv``: nothing changes for it.
+* **As batches.** A voucher the box made carries ``ehs-batch`` / ``ehs-batch-name`` / ``ehs-batch-size`` and
+  ``ehs-price`` in its /ip/hotspot/user row (fields no RouterOS has). Every import path (full sync over the API or
+  the tunnel, TapTap Link inventory, the live watch) files it under one TapTap batch per box batch, at the box's
+  price. The batch is found again by its note, so a later sync never makes a second one; a batch deleted in TapTap
+  stays deleted.
+"""
+import logging
+from decimal import Decimal, InvalidOperation
+
+from django.core.cache import cache
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+NOTE = 'EasyHotSpot batch {}'
+SEEN_KEY = 'tt:ehs:uv:{}'          # last uv seen from this router
+DUE_KEY = 'tt:ehs:uv:due:{}'       # a box change waits to be read (ISO time it was noticed)
+LAST_KEY = 'tt:ehs:uv:last:{}'     # when the voucher tables were last asked for (epoch seconds)
+LOCK_KEY = 'tt:ehs:batch:{}:{}'
+TABLES = ('hotspot_user_profiles', 'hotspot_users')
+
+
+# ───────────────────────────────────────── the heartbeat signal ─────────────────────────────────────────
+
+def gap(router):
+    """Seconds between two reads of the box's voucher tables: a minute, five for a box with a very big table
+    (every read uploads the whole table)."""
+    try:
+        from .router_load import table_size
+        return 300 if table_size(router) > 5000 else 60
+    except Exception:
+        return 60
+
+
+def note_heartbeat(router, data, now=None):
+    """From core.agent.handle_poll. True when TapTap asked for the box's voucher tables again."""
+    raw = (data or {}).get('uv')
+    if raw in (None, ''):
+        return False                                   # a MikroTik, or a box without this update
+    try:
+        uv = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return False
+    import time
+    now = now or time.time()
+    seen_key, due_key, last_key = SEEN_KEY.format(router.pk), DUE_KEY.format(router.pk), LAST_KEY.format(router.pk)
+    last = cache.get(seen_key)
+    if last != uv:
+        cache.set(seen_key, uv, None)
+        if uv > 0:
+            # unknown before (TapTap restarted, or the first heartbeat with this field): read once to be sure
+            cache.set(due_key, timezone.now().isoformat(), 7 * 86400)
+    if not cache.get(due_key):
+        return False
+    asked = cache.get(last_key)
+    if asked is not None and now - float(asked) < gap(router):
+        return False                                   # merged with the next read
+    cache.set(last_key, now, 86400)
+    cache.delete(due_key)
+    return refresh_vouchers(router)
+
+
+def refresh_vouchers(router):
+    """Ask for the box's voucher tables again — not a full sync."""
+    try:
+        from .tunnel import tunnel_ready
+        tunnel = tunnel_ready(router)
+    except Exception:
+        tunnel = False
+    if tunnel:      # the live watch reads the box over the tunnel every few seconds: make its next pass a full read
+        from . import router_load
+        cache.delete(router_load._k(router.pk, 'full'))
+        logger.info('%s: vouchers changed on the EasyHotSpot box — next live pass reads them', router)
+        return True
+    from .agent import queue
+    from .agent_inventory import SOURCES
+    waiting = set(router.agent_commands.filter(kind='inventory_piece', status='queued', params__kind__in=TABLES)
+                  .values_list('params__kind', flat=True))
+    for kind in TABLES:
+        if kind in waiting:
+            continue                                   # not sent yet: it will carry the change
+        queue(router, 'inventory_piece', {'kind': kind, 'ehs': True},
+              label=f'{SOURCES[kind]["label"]} (changed on the EasyHotSpot box)', minutes=30)
+    logger.info('%s: vouchers changed on the EasyHotSpot box — voucher tables asked for', router)
+    return True
+
+
+def waiting(router):
+    """True while a change made on the box waits to be read (for pages and tests)."""
+    return bool(cache.get(DUE_KEY.format(router.pk)))
+
+
+# ───────────────────────────────────────── vouchers made on the box ─────────────────────────────────────────
+
+def is_box_row(row):
+    return bool(row) and any(k in row for k in ('ehs-price', 'ehs-batch'))
+
+
+def _price(value):
+    try:
+        p = Decimal(str(value or '').replace(',', '').strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return p if p > 0 else None
+
+
+def row_price(row):
+    """The price the box sells this voucher at (None for a MikroTik row or a free voucher)."""
+    return _price((row or {}).get('ehs-price'))
+
+
+def attach(voucher, row, router, memo=None):
+    """File a voucher the box made under its TapTap batch, at the box's price. Safe on every sync: it only fills
+    what is empty, never moves a voucher someone filed elsewhere, never touches a voucher TapTap made."""
+    if voucher is None or not is_box_row(row):
+        return False
+    if voucher.business_id != router.business_id or voucher.source != 'mikrotik':
+        return False
+    if voucher.router_id not in (None, router.pk):
+        return False
+    fields = []
+    price = row_price(row)
+    if price and not voucher.price and not voucher.sold_at:
+        voucher.price = price
+        fields.append('price')
+    bid = str(row.get('ehs-batch') or '').strip()[:64]
+    if bid and voucher.batch_id is None:
+        batch = batch_for(router, bid, row, voucher, memo)
+        if batch is not None:
+            voucher.batch = batch
+            fields.append('batch')
+            if batch.agent_id and not voucher.agent_id:
+                voucher.agent_id = batch.agent_id
+                fields.append('agent')
+    if fields:
+        voucher.save(update_fields=fields)
+    return bool(fields)
+
+
+def batch_for(router, bid, row, voucher=None, memo=None):
+    """The TapTap batch of one box batch: found by its note, made once. None when it was deleted in TapTap."""
+    from .models import VoucherBatch, VoucherPlan
+    key = (router.pk, bid)
+    if memo is not None and key in memo:
+        return memo[key]
+    note = NOTE.format(bid)
+    business = router.business
+
+    def find():
+        found = VoucherBatch.all_objects.filter(business=business, note=note).order_by('pk').first()
+        if found is not None and found.deleted_at:
+            return False                               # deleted in TapTap: stays deleted, vouchers stay loose
+        return found
+
+    batch = find()
+    if batch is None:
+        lock = LOCK_KEY.format(router.pk, bid)
+        got = cache.add(lock, 1, 30)
+        if not got:                                    # another sync is making it right now: give it a moment
+            import time
+            time.sleep(1.5)
+        try:
+            batch = find()                             # made by a sync running at the same time?
+            if batch is None:
+                profile = str((row or {}).get('profile') or (voucher.plan_name if voucher else '') or '')
+                plan = VoucherPlan.objects.filter(business=business, name__iexact=profile).first() if profile else None
+                try:
+                    size = max(0, int(str((row or {}).get('ehs-batch-size') or 0)))
+                except ValueError:
+                    size = 0
+                name = str((row or {}).get('ehs-batch-name') or '').strip()[:120] or f'EasyHotSpot {profile}'.strip()
+                batch = VoucherBatch.objects.create(
+                    business=business, name=name, plan=plan, quantity=size or 1, note=note,
+                    created_by_label=f'EasyHotSpot box {router.name}'[:150])
+        finally:
+            if got:
+                cache.delete(lock)
+    if batch is False:
+        batch = None
+    if memo is not None:
+        memo[key] = batch
+    return batch
