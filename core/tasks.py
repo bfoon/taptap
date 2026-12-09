@@ -222,6 +222,13 @@ def redeploy_portal(business_id):
 
 
 @shared_task(ignore_result=True)
+def push_ehs_designs(business_id):
+    """Voucher Studio designs changed: send them to the business's EasyHotSpot boxes (core/ehs_designs.py)."""
+    from .ehs_designs import push_business
+    push_business(business_id)
+
+
+@shared_task(ignore_result=True)
 def chat_email_missed():
     """Email chat messages people have not read (Chat settings → email me unread messages)."""
     from .chat import email_missed

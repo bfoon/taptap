@@ -44,6 +44,7 @@ SAFE_KINDS = {
     'binding_remove', 'limit', 'unlimit', 'reboot', 'shutdown', 'backup', 'inventory_piece', 'self_update', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
     'binding_upsert', 'security_fix', 'bridge_port', 'wan_dhcp_nat', 'hotspot_user_extend', 'portal_install', 'portal_reset',
     'hotspot_users_limit', 'hotspot_users_time', 'speed_queues', 'admin_password', 'port_blink', 'protection', 'site_probe', 'nettest', 'cleanup', 'filecopy', 'restore', 'online_signin', 'clock', 'member_profiles', 'fit_router_op', 'voucher_unstick',
+    'ehs_designs',
 }
 # Delivery order for queued commands: anything about vouchers first (a customer is waiting), then the rest,
 # and the pieces of a full inventory sync last — 61 of them must never hold up a voucher.
@@ -193,7 +194,7 @@ def _wants_turbo(router):
         return False
 TRAVEL_ALONE = {'reboot', 'shutdown', 'self_update'}
 NEVER_RESEND = {'restore'}     # a restore reboots the router before it can confirm: sending it again would restore twice
-ACK_WAIT = {'restore': 3600, 'filecopy': 3600, 'cleanup': 300, 'nettest': 240, 'portal_install': 300, 'inventory_piece': 600, 'backup': 3600, 'hotspot_users': 300, 'self_update': 300, 'clock': 120}   # seconds before a resend
+ACK_WAIT = {'restore': 3600, 'filecopy': 3600, 'cleanup': 300, 'nettest': 240, 'portal_install': 300, 'ehs_designs': 300, 'inventory_piece': 600, 'backup': 3600, 'hotspot_users': 300, 'self_update': 300, 'clock': 120}   # seconds before a resend
 NAME_RE = re.compile(r'^[\w.@:+/<>-]{1,64}$')
 MAC_RE = re.compile(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$')
 
@@ -1076,6 +1077,9 @@ def wrap(cmd, url, check):
     elif cmd.kind in ('portal_install', 'portal_reset'):
         from .portal_deploy import link_command_body
         body = link_command_body(cmd, check)
+    elif cmd.kind == 'ehs_designs':         # an EasyHotSpot box: Voucher Studio designs (core/ehs_designs.py)
+        from .ehs_designs import link_command_body as designs_body
+        body = designs_body(cmd, check)
     elif cmd.kind == 'self_update':
         body = self_update_body(url, check)
     elif cmd.kind == 'site_probe':
@@ -1613,6 +1617,11 @@ def handle_poll(agent, data, ip, url):
         note_heartbeat(router, data)
     except Exception as exc:
         logger.info('easyhotspot sync signal %s: %s', router, exc)
+    try:   # an EasyHotSpot box: what its customers see, and Voucher Studio designs it is missing (core/ehs_designs.py)
+        from .ehs_designs import note_heartbeat as designs_heartbeat
+        designs_heartbeat(router, data)
+    except Exception as exc:
+        logger.info('easyhotspot designs %s: %s', router, exc)
     try:   # an older Internet Doctor could leave the router without internet when one line stopped
         from .wan_doctor import link_upgrade
         link_upgrade(router)

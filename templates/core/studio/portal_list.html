@@ -239,8 +239,9 @@ html[data-theme="dark"] .pcl-day{background:#1f242b}html[data-theme="dark"] .pcl
       return '<div class="dep-r"><div class="top"><i class="bi bi-router"></i><b>'+esc(r.name)+'</b><span class="dep-st '+st+'">'+esc(label)+'</span></div>'+
         '<small>'+(r.mode==='agent'?'TapTap Link':'Direct')+(r.online?' · online':' · offline')+(when?' · '+esc(when):'')+(r.files.length?' · '+esc(r.files.map(function(f){return f+'.html';}).join(', ')):'')+'</small>'+
         (r.error?'<small class="text-danger">'+esc(r.error)+'</small>':'')+
+        (r.box?'<small class="text-primary"><i class="bi bi-hdd-stack"></i> EasyHotSpot box'+(r.box.label?' · '+esc(r.box.label):'')+' · voucher designs '+esc(r.box.vouchers)+'</small>':'')+
         '<div class="acts"><button class="btn btn-sm '+(r.status==='installed'&&!r.outdated?'btn-outline-primary':'btn-primary')+'" data-dep="'+r.id+'">'+(r.status==='installed'?(r.outdated?'Update now':'Re-install'):'Install')+'</button>'+
-        (r.status==='installed'||r.status==='queued'?'<button class="btn btn-sm btn-light" data-reset="'+r.id+'">Restore MikroTik default</button>':'')+'</div></div>';}).join('');
+        (r.status==='installed'||r.status==='queued'?'<button class="btn btn-sm btn-light" data-reset="'+r.id+'">'+(r.box?'Box default page':'Restore MikroTik default')+'</button>':'')+'</div></div>';}).join('');
     clearTimeout(timer); if(rows.some(function(r){return r.status==='queued';})) timer=setTimeout(load,5000);
   }
   function load(){fetch('{% url "portal_deploy_status" %}',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json();}).then(function(d){paint(d.routers);}).catch(function(){});}

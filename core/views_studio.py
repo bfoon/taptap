@@ -452,6 +452,7 @@ def voucher_designs(request):
         name = request.POST.get('name', '').strip() or VOUCHER_TEMPLATES.get(key, {}).get('label', 'My design')
         first = not business.voucher_designs.exists()
         dsg = VoucherDesign.objects.create(business=business, name=name[:120], template_key=key, config=voucher_template(key), is_default=first)
+        _boxes_need_designs(business)
         return redirect('voucher_design_editor', pk=dsg.pk)
     designs = list(business.voucher_designs.all())
     for x in designs: x.config_json = _safe_json(x.config)
@@ -471,6 +472,7 @@ def voucher_design_editor(request, pk):
         if data.get('is_default'):
             business.voucher_designs.exclude(pk=dsg.pk).update(is_default=False); dsg.is_default = True
         dsg.save()
+        _boxes_need_designs(business)
         return JsonResponse({'success': True, 'updated_at': timezone.localtime(dsg.updated_at).strftime('%H:%M:%S'), 'is_default': dsg.is_default})
     plans = [{'name': p.name, 'price': _money(p.price), 'duration': duration_text(p.duration_minutes),
               'devices': f'{p.max_devices} device{"s" if p.max_devices != 1 else ""}', 'speed': p.speed_limit or 'Full speed',
@@ -495,11 +497,22 @@ def voucher_design_action(request, pk):
         messages.success(request, 'Design deleted.')
     elif action == 'duplicate':
         c = VoucherDesign.objects.create(business=business, name=f'{dsg.name} (copy)'[:120], template_key=dsg.template_key, config=dsg.config)
+        _boxes_need_designs(business)
         return redirect('voucher_design_editor', pk=c.pk)
     elif action == 'default':
         business.voucher_designs.update(is_default=False); dsg.is_default = True; dsg.save(update_fields=['is_default'])
         messages.success(request, f'{dsg.name} is now the default print design.')
+    _boxes_need_designs(business)
     return redirect('voucher_designs')
+
+
+def _boxes_need_designs(business):
+    """EasyHotSpot boxes print with these designs too: they get the change (core/ehs_designs.py)."""
+    try:
+        from .ehs_designs import changed
+        changed(business)
+    except Exception:
+        pass
 
 
 def voucher_print_rows(business, qs):
@@ -618,8 +631,18 @@ def _deploy_rows(business):
         rows.append({'id': r.id, 'name': r.name, 'mode': r.connection_mode, 'online': r.status == 'Online',
                      'status': d.status if d else 'none', 'status_label': d.get_status_display() if d else 'Not installed',
                      'installed_at': d.installed_at.isoformat() if d and d.installed_at else None, 'error': d.error if d else '',
-                     'files': d.files if d else [], 'outdated': bool(d and d.status == 'installed' and d.version != current)})
+                     'files': d.files if d else [], 'outdated': bool(d and d.status == 'installed' and d.version != current),
+                     'box': _box_state(r)})
     return rows
+
+
+def _box_state(router):
+    """An EasyHotSpot box: what its customers see (it can show its own page instead of TapTap's)."""
+    try:
+        from .ehs_designs import box_state, is_box
+        return box_state(router) if is_box(router) else None
+    except Exception:
+        return None
 
 
 @login_required
