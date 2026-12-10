@@ -255,32 +255,12 @@ DROP_DEVICE = (':local drop do={ :local busy 0; :do { :set busy [:len [/ip hotsp
                ':do { :local f [:parse ($t . " remove [find mac-address=" . $m . "]")]; $f } on-error={} } } }; ')
 
 
-def free_login(user_expr, drop_cookies=True):
-    """RouterOS: end a user's sessions and cookies and free their devices (needs DROP_DEVICE first).
-
-    ``drop_cookies=False``: a phone that only has a COOKIE of this user (no session) keeps its Wi-Fi. When a voucher
-    runs out that phone is usually the customer's, at the login page with a new voucher: dropping it there broke the
-    login. The phones TapTap knows to free are sent by name instead (and filtered — see expiry.on_another_voucher)."""
-    cookie_drop = ' $drop m=$m' if drop_cookies else ''
+def free_login(user_expr):
+    """RouterOS: end a user's sessions and cookies and free their devices (needs DROP_DEVICE first)."""
     return (f':foreach a in=[/ip hotspot active find user={user_expr}] do={{ :local m [/ip hotspot active get $a mac-address]; '
             f':do {{ /ip hotspot active remove $a }} on-error={{}}; $drop m=$m }}; '
             f':foreach c in=[/ip hotspot cookie find user={user_expr}] do={{ :local m [/ip hotspot cookie get $c mac-address]; '
-            f':do {{ /ip hotspot cookie remove $c }} on-error={{}};{cookie_drop} }}')
-
-
-def _spare(cmd, macs):
-    """At the moment the command leaves (not when it was queued): drop from ``macs`` every phone another live voucher
-    holds. A customer may have typed a new voucher in the minutes this clean-up waited in the queue."""
-    macs = [str(m).upper() for m in (macs or []) if MAC_RE.match(str(m))]
-    if not macs or not getattr(cmd, 'router_id', None):
-        return macs
-    try:
-        from .expiry import on_another_voucher
-        keep = on_another_voucher(cmd.router.business_id, macs, (cmd.params or {}).get('names') or [])
-    except Exception:
-        logger.debug('spare macs for %s', getattr(cmd, 'pk', None), exc_info=True)
-        return macs
-    return [m for m in macs if m not in keep]
+            f':do {{ /ip hotspot cookie remove $c }} on-error={{}}; $drop m=$m }}')
 
 
 REL_MAX_ADD = 400 * 86400
@@ -949,9 +929,9 @@ def _catalogue_body(cmd):
             # Time ran out (core/expiry.py): also free the devices so phones — iPhones above all — see the login
             # page again (see MikroTikService.release_devices). Wi-Fi tables are reached through :parse so the
             # script still runs on routers without that package (an unknown menu would stop the whole script).
-            extra = ''.join(f' $drop m="{m}";' for m in _spare(cmd, p.get('macs')))
-            return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ /ip hotspot user set [find name=$n] disabled=yes; '
-                    f'{free_login("$n", drop_cookies=False)} }};' + extra)
+            extra = ''.join(f' $drop m="{m}";' for m in (p.get('macs') or []) if MAC_RE.match(str(m)))
+            return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ /ip hotspot user set [find name=$n] disabled=yes; {free_login("$n")} }};'
+                    + extra)
         if p.get('disabled'):
             return (f':foreach n in={{{names}}} do={{ /ip hotspot user set [find name=$n] disabled=yes; '
                     f':do {{ /ip hotspot active remove [find user=$n] }} on-error={{}} }}')
@@ -1011,18 +991,10 @@ def _catalogue_body(cmd):
     if k == 'hotspot_user_remove':
         return f'/ip hotspot user remove [find name={name()}]'
     if k == 'hotspot_users_remove':
-        # Deleted vouchers (recycle bin) and vouchers whose time ran out (core/expiry_purge.py). In this order:
-        #   1. switch the user off — from here on no cookie or MAC login can bring a session back;
-        #   2. end its sessions and delete its cookies, freeing its phones (guarded: a phone already signed in
-        #      with ANOTHER voucher is left alone — see DROP_DEVICE);
-        #   3. delete the user.
-        # The old script removed the session and then the user; a phone with a login cookie signed straight back
-        # in between, and the expired voucher kept a session on the router. Missing names are fine.
+        # Deleted vouchers (recycle bin): drop any session, then the user entry. Missing names are fine.
         names = ';'.join(rs(n) for n in p.get('names', []))
-        extra = ''.join(f' $drop m="{m}";' for m in _spare(cmd, p.get('macs')))
-        return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ '
-                f':do {{ /ip hotspot user set [find name=$n] disabled=yes }} on-error={{}}; {free_login("$n", drop_cookies=False)}; '
-                f'/ip hotspot user remove [find name=$n] }};' + extra)
+        return (f':foreach n in={{{names}}} do={{ :do {{ /ip hotspot active remove [find user=$n] }} on-error={{}}; '
+                f'/ip hotspot user remove [find name=$n] }}')
     if k == 'disconnect':
         return f'/ip hotspot active remove [find user={name("user")}]'
     if k == 'binding_set':
@@ -1048,14 +1020,8 @@ def _catalogue_body(cmd):
                     f'else={{ /interface bridge port set [find interface={name()}] bridge={rs(p["bridge"])} }}')
         return f'/interface bridge port remove [find interface={name()}]'
     if k == 'wan_dhcp_nat':
-        # A new line never ties with the lines TapTap manages: RouterOS's default DHCP route (distance 1, no health
-        # check) took about half of all connections — TapTap Link's check-ins too — and kept them on the new line
-        # even when it had no internet: customers could not log in. With a TapTap lines setup it adds no route
-        # (Internet lines adds it as a line, health-checked); without one it is a backup at distance 10.
-        route = 'add-default-route=no' if p.get('managed') else 'add-default-route=yes default-route-distance=10'
         return (f':if ([:len [/interface bridge port find interface={name()}]] > 0) do={{ /interface bridge port remove [find interface={name()}] }}; '
-                f':if ([:len [/ip dhcp-client find interface={name()}]] = 0) do={{ /ip dhcp-client add interface={name()} disabled=no {route} use-peer-dns=no comment="TapTap WAN" }} '
-                f'else={{ /ip dhcp-client set [find interface={name()}] disabled=no {route} }}; '
+                f':if ([:len [/ip dhcp-client find interface={name()}]] = 0) do={{ /ip dhcp-client add interface={name()} disabled=no comment="TapTap WAN" }}; '
                 f':if ([:len [/ip firewall nat find chain=srcnat action=masquerade out-interface={name()}]] = 0) do={{ /ip firewall nat add chain=srcnat action=masquerade out-interface={name()} comment="TapTap WAN" }}')
     if k == 'binding_remove':
         return f'/ip hotspot ip-binding remove [find mac-address={name("mac")}]'
@@ -1255,9 +1221,6 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
         elif p.get('kind') in LINE_KINDS:                # built by TapTap itself (core/line_speed.py); checked again here
             from .line_speed import validate as line_validate
             line_validate(p.get('kind'), p)
-        elif p.get('kind') == 'linefit':                 # built by TapTap itself (core/line_fit.py); checked again here
-            from .line_fit import validate as fit_validate
-            fit_validate(p)
         else:
             clean = clean_params(p.get('kind'), p)       # raises ValueError on anything odd
             if p.get('target') != clean.get('target') or any(p.get(k) != v for k, v in clean.items()):
@@ -1364,11 +1327,6 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
         raise ValueError('Invalid binding type.')
     if kind == 'bridge_port' and (params or {}).get('bridge') and not NAME_RE.match(str(params['bridge'])):
         raise ValueError('Invalid bridge name.')
-    if kind in COALESCE_FROM:
-        try:
-            _coalesce_time(router, params)
-        except Exception:
-            logger.debug('coalesce time corrections on %s', router, exc_info=True)
     mins = minutes or DEFAULT_EXPIRY.get(kind, 60)
     cmd = AgentCommand.objects.create(
         router=router,
@@ -1381,76 +1339,6 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
     if user:
         log(router.business, 'TapTap Link', f'{router.name}: queued {cmd.label}', router=router)
     return cmd
-
-
-# ─────────── time corrections: the newest wins (never a backlog) ───────────
-# A time correction ("limit-uptime = …") is a state, not an event: only the newest one per user matters. On a slow
-# router the same users were corrected again before the last correction had left — plan times every minute
-# (core/plan_limits.py) and router-time repairs after every inventory — and 518 such commands piled up in the
-# voucher lane of one router. Voucher commands leave oldest first, so every new voucher and every customer at the
-# login page waited behind them ("Waiting for the router"). Now a newer write for a user takes that user out of the
-# corrections still waiting, a waiting backlog is compacted at check-in, and corrections ride behind the other
-# voucher work.
-LIMIT_KINDS = ('hotspot_users_limit', 'hotspot_users_time')
-COALESCE_FROM = ('hotspot_users',) + LIMIT_KINDS
-
-
-def _row_names(params):
-    return {str(u.get('n', '')).upper() for u in (params or {}).get('users') or [] if isinstance(u, dict) and u.get('n')}
-
-
-def _coalesce_time(router, params):
-    """Take the users of a new write out of the time corrections still WAITING (not sent). Returns commands changed."""
-    names = _row_names(params)
-    if not names:
-        return 0
-    changed = 0
-    for c in AgentCommand.objects.filter(router=router, status='queued', kind__in=LIMIT_KINDS).only('pk', 'params'):
-        p = dict(c.params or {})
-        rows = p.get('users') or []
-        keep = [u for u in rows if not (isinstance(u, dict) and str(u.get('n', '')).upper() in names)]
-        if len(keep) == len(rows):
-            continue
-        if keep:
-            p['users'] = keep
-            AgentCommand.objects.filter(pk=c.pk, status='queued').update(params=p)
-        else:
-            AgentCommand.objects.filter(pk=c.pk, status='queued').update(
-                status='cancelled', result='Replaced by a newer change for the same vouchers', done_at=timezone.now())
-        changed += 1
-    return changed
-
-
-def compact_time(router, force=False):
-    """Fold the waiting time corrections of a router: the newest row per user stays, emptied commands are cancelled.
-    Runs at check-in (at most once a minute) when more than a few are waiting. Returns commands cancelled."""
-    if not force and not cache.add(f'tt:link:compact:{router.pk}', 1, 60):
-        return 0
-    waiting = list(AgentCommand.objects.filter(router=router, status='queued', kind__in=LIMIT_KINDS)
-                   .order_by('-created_at', '-pk').only('pk', 'params'))
-    if len(waiting) <= 3:
-        return 0
-    seen, cancelled, now = set(), 0, timezone.now()
-    for c in waiting:                                   # newest first: its rows win
-        p = dict(c.params or {})
-        rows = p.get('users') or []
-        keep = []
-        for u in rows:
-            key = str(u.get('n', '')).upper() if isinstance(u, dict) else ''
-            if key and key in seen:
-                continue
-            seen.add(key)
-            keep.append(u)
-        if not keep:
-            AgentCommand.objects.filter(pk=c.pk, status='queued').update(
-                status='cancelled', result='Replaced by a newer correction for the same vouchers', done_at=now)
-            cancelled += 1
-        elif len(keep) != len(rows):
-            p['users'] = keep
-            AgentCommand.objects.filter(pk=c.pk, status='queued').update(params=p)
-    if cancelled:
-        logger.info('Link queue of %s: %s stale time correction(s) folded away', router, cancelled)
-    return cancelled
 
 
 def _customer_first(router=None):
@@ -1648,14 +1536,7 @@ def handle_poll(agent, data, ip, url):
     agent.identity = str(data.get('id', ''))[:120]
     agent.ros_version = str(data.get('ver', ''))[:60]
     agent.board = str(data.get('board', ''))[:80]
-    before_up = agent.uptime
     agent.uptime = str(data.get('up', ''))[:40]
-    if not first:
-        try:   # uptime went down: the router restarted (a power cut, most of the time) — the owner is told (core/line_fit.py)
-            from .line_fit import note_uptime
-            note_uptime(router, before_up, agent.uptime, now)
-        except Exception:
-            logger.debug('restart check %s', router, exc_info=True)
     for f, key in (('cpu_load', 'cpu'), ('memory_free', 'mf'), ('memory_total', 'mt'), ('active_sessions', 'n')):
         try:
             setattr(agent, f, int(str(data.get(key, '')).strip() or 0))
@@ -1969,10 +1850,6 @@ def build_response(router, url):
         # Voucher commands still travel one batch at a time, so their order on the router is kept.
         voucher_only = True
     from .agent_inventory import send_function
-    try:
-        compact_time(router)
-    except Exception:
-        logger.debug('compact time corrections on %s', router, exc_info=True)
     parts, size, helper, voucher_work = [], 0, False, False
     pending = AgentCommand.objects.filter(router=router, status='queued')
     turn_key = f'tt:link:lastv:{router.pk}'
@@ -1994,17 +1871,7 @@ def build_response(router, url):
     # Fetched apart so a long voucher backlog can never push the other work out of the list.
     others = pending.exclude(kind__in=VOUCHER_KINDS)
     others = others.order_by('created_at') if others_turn else others.annotate(prio=delivery_order(False)).order_by('prio', 'created_at')
-    # Expired-voucher clean-up (core/expiry_purge.py) is voucher work no customer waits for: it rides LAST, one per
-    # check-in. Oldest-first used to put it ahead of the vouchers being sold and the one typed at the login page.
-    # (Picked out in Python: excluding a JSON key in SQL also drops every row WITHOUT that key — bin removals.)
-    cleanup = [c.pk for c in pending.filter(kind='hotspot_users_remove').only('pk', 'params')
-               if (c.params or {}).get('reason') == 'expired']
-    # Time corrections ride behind the other voucher work (a newer write for the same user already took that user
-    # out of them — see _coalesce_time — so the order cannot put an old limit over a new one).
-    lane = pending.filter(kind__in=VOUCHER_KINDS).exclude(pk__in=cleanup)
-    rows = (list(lane.exclude(kind__in=LIMIT_KINDS).order_by('created_at')[:40])
-            + list(lane.filter(kind__in=LIMIT_KINDS).order_by('created_at')[:20])
-            + list(pending.filter(pk__in=cleanup).order_by('created_at')[:1]) + list(others[:40]))
+    rows = list(pending.filter(kind__in=VOUCHER_KINDS).order_by('created_at')[:40]) + list(others[:40])
     keep = 0                    # room kept after the vouchers for work that must get through this time
     if not voucher_only:
         # Vouchers still lead every batch, but room is kept behind them for: a Network tools test a person is waiting
@@ -2223,10 +2090,7 @@ def ingest_sessions(router, rows, now):
     except Exception:
         logger.exception('fair usage (link) on %s', router)
     codes = [r['user'] for r in rows if r.get('user') and not r['user'].upper().startswith('T-')]
-    # Codes as the router spells them AND in TapTap's spellings: a session under "abc123" of voucher ABC123 was
-    # never matched, so an expired voucher typed in lower case stayed online unnoticed.
-    spellings = set(codes) | {c.upper() for c in codes} | {c.lower() for c in codes}
-    vouchers = {v.code.upper(): v for v in Voucher.objects.filter(business=router.business, router=router, code__in=spellings)}
+    vouchers = {v.code.upper(): v for v in Voucher.objects.filter(business=router.business, router=router, code__in=codes)}
     bad = {}
     lock_rows = []
     for s in rows:
@@ -2282,30 +2146,19 @@ def fix_incident_via_link(inc, user=None, by='user'):
     # While the router has not picked up the last disconnect/disable yet, the session is still reported
     # active and a new incident is opened at every heartbeat. Queue each command only once — copies
     # added every 10 seconds piled up at the front of the queue and held back everything else.
-    # ONE command, in the right order: switch the user off first, then end its sessions (and, when its time ran
-    # out, its cookies and phones). It used to be two commands — "disconnect", then "disable" — that could reach the
-    # router in different check-ins: a phone with a login cookie signed straight back in between, and as disabling
-    # a user does not end a live session, the expired voucher stayed online on the router.
-    expired = inc.reason == 'expired'
-    if not _already_pending(inc.router, 'hotspot_users_disable', names=[inc.username]):
-        params = {'names': [inc.username], 'disabled': True}
-        if expired:
-            params['reason'] = 'expired'
-            if MAC_RE.match(str(inc.mac_address or '')):
-                params['macs'] = [inc.mac_address.upper()]
-        queue(inc.router, 'hotspot_users_disable', params,
-              label=f'{"Time ran out" if expired else "Disable"}: switch off {inc.username} and end its session', minutes=60)
+    if not _already_pending(inc.router, 'disconnect', user=inc.username):
+        queue(inc.router, 'disconnect', {'user': inc.username}, label=f'Disconnect {inc.username}', minutes=10)
+    if not _already_pending(inc.router, 'hotspot_user_set', name=inc.username, disabled=True):
+        queue(inc.router, 'hotspot_user_set', {'name': inc.username, 'disabled': True}, label=f'Disable voucher {inc.username}', minutes=60)
     if inc.voucher_id:
         new_status = 'expired' if inc.reason == 'expired' else 'disabled'
         v = Voucher.objects.filter(pk=inc.voucher_id).first()
         if v:
             before = v.status
-            if before in ('expired', 'archived'):
-                new_status = before          # time that ran out stays ran out; an archived voucher stays archived
-            Voucher.objects.filter(pk=v.pk).exclude(status=new_status).update(status=new_status)
+            Voucher.objects.filter(pk=v.pk).update(status=new_status)
             from .voucher_history import record
             record(v, 'enforced', user=user, source='auto' if by == 'auto' else 'user', via='TapTap Link',
-                   reason=inc.get_reason_display(), router_result='Queued: switch off, then end its session',
+                   reason=inc.get_reason_display(), router_result='Queued: disconnect and disable',
                    status_before=before, status_after=new_status,
                    text=f'{inc.mac_address or inc.ip_address} on {inc.router.name}')
     inc.status, inc.fixed_at, inc.fixed_by, inc.fixed_user = 'fixed', timezone.now(), by, user

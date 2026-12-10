@@ -75,7 +75,7 @@ def voucher_problem(voucher, now):
     expires = voucher.expires_at
     if not expires and voucher.used_at and voucher.duration_minutes:
         expires = voucher.used_at + timedelta(minutes=voucher.duration_minutes)
-    if voucher.status in ('expired', 'archived') or (expires and expires <= now):
+    if voucher.status == 'expired' or (expires and expires <= now):
         late = now - expires if expires else None
         mins = int(late.total_seconds() // 60) if late else 0
         human = f'{mins // 1440}d {mins % 1440 // 60}h' if mins >= 1440 else (f'{mins // 60}h {mins % 60}m' if mins >= 60 else f'{mins} min')
@@ -96,26 +96,17 @@ def fix_incident(incident, svc=None, user=None, by='user'):
     try:
         if own:
             svc = MikroTikService(incident.router, timeout=getattr(settings, 'MIKROTIK_LIVE_TIMEOUT', 5)).connect()
-        # Switch the user off FIRST, then end its sessions: the other way round a phone with a login cookie signed
-        # back in between, and disabling a user does not end a live session — the expired voucher stayed online.
+        svc.reset_active_by_name(incident.username)
         try:
             svc.disable_voucher(incident.username)
         except Exception as exc:  # user may not exist on the router (e.g. RADIUS)
             logger.info('disable %s: %s', incident.username, exc)
-        release = getattr(svc, 'release_devices', None) if incident.reason == 'expired' else None
-        if release:      # time ran out: sessions, cookies and the phones themselves (a new voucher's session is kept)
-            release(incident.username, [incident.mac_address] if incident.mac_address else [],
-                    business_id=incident.business_id)
-        else:
-            svc.reset_active_by_name(incident.username)
         RouterHotspotUser.objects.filter(router=incident.router, username=incident.username).update(disabled=True)
         if incident.voucher_id:
             new_status = 'expired' if incident.reason == 'expired' else 'disabled'
             v = Voucher.objects.filter(pk=incident.voucher_id).first()
             if v:
                 before = v.status
-                if before in ('expired', 'archived'):
-                    new_status = before      # time that ran out stays ran out; an archived voucher stays archived
                 Voucher.objects.filter(pk=v.pk).exclude(status=new_status).update(status=new_status)
                 from .voucher_history import channel, record
                 record(v, 'enforced', user=user, source='auto' if by == 'auto' else 'user', via=channel(incident.router),

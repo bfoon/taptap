@@ -1163,8 +1163,8 @@ def sync_router(
                     )
 
                     existing_voucher.status = (
-                        _was
-                        if _was in ('expired', 'archived')
+                        'expired'
+                        if _was == 'expired'
                         else (
                             'disabled'
                             if disabled
@@ -3301,11 +3301,6 @@ def refresh_router_topology(
 
         if not created:
             cfg.load_balancing = lb
-        try:                                   # a line that stops customers: the owner hears it now
-            from .wan_analysis import alarm
-            alarm(router, lb)
-        except Exception:
-            pass
 
         sections = dict(
             cfg.sections

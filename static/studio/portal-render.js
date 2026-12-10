@@ -95,7 +95,7 @@
     instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/>',
     tiktok: '<path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5"/><path d="M14 3c.5 3 2.5 5 5.5 5"/>',
     gift: '<rect x="3" y="8" width="18" height="4"/><path d="M5 12v9h14v-9M12 8v13M12 8c-1-4-6-4-6-1s6 1 6 1zm0 0c1-4 6-4 6-1s-6 1-6 1z"/>',
-    bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+    printer: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>', bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
     trophy: '<path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/>',
     'cup-hot': '<path d="M4 10h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 12h1.5a2.5 2.5 0 0 1 0 5H17M8 3c0 1.5 1 1.5 1 3M12 3c0 1.5 1 1.5 1 3"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
@@ -209,6 +209,10 @@
       '.tp-note{display:flex;gap:10px;align-items:flex-start;text-align:left;padding:13px 14px;border-radius:' + Math.max(4, r * .5) + 'px;font-size:14px;line-height:1.45;background:' + hexA(t.accent, .1) + ';color:' + t.text + '}',
       '.tp-note.promo{background:' + t.accent + ';color:' + t.accent_text + '}.tp-note.warning{background:#fff4d6;color:#7a5200}',
       '.tp-note .tp-ico{flex:none;margin-top:1px}',
+      '.tp-print{display:flex;align-items:center;gap:12px;text-align:left;text-decoration:none;padding:13px 14px;border-radius:' + Math.max(6, r * .7) + 'px;background:' + hexA(t.accent, .1) + ';color:' + t.text + ';border:1px solid ' + hexA(t.accent, .28) + '}',
+      '.tp-print-i{width:44px;height:44px;border-radius:13px;background:' + t.accent + ';color:#fff;display:grid;place-items:center;flex:none}',
+      '.tp-print-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.tp-print-t small{font-size:12.5px;opacity:.75;line-height:1.35}',
+      '.tp-print-b{flex:none;background:' + t.accent + ';color:#fff;font-weight:700;font-size:13px;padding:8px 13px;border-radius:999px}',
       '.tp-section-t{font-size:13px;font-weight:700;color:' + t.muted + ';margin:0 0 10px}',
       '.tp-plans-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}',
       '.tp-plan{position:relative;border:1.5px solid ' + t.border + ';border-radius:' + Math.max(4, r * .5) + 'px;padding:14px 12px;text-align:left;background:' + hexA(t.input_bg, 1) + '}',
@@ -489,6 +493,15 @@
     var map = [['facebook', 'facebook', 'https://facebook.com/'], ['instagram', 'instagram', 'https://instagram.com/'], ['tiktok', 'tiktok', 'https://tiktok.com/@'], ['whatsapp', 'whatsapp', 'https://wa.me/']], out = '';
     map.forEach(function (m) { var v = b[m[0]]; if (!v) return; var url = /^https?:/.test(v) ? v : m[2] + String(v).replace(/^@/, '').replace(m[0] === 'whatsapp' ? /\D/g : /$^/, ''); out += '<a href="' + esc(url) + '" aria-label="' + m[0] + '">' + icon(m[1], 19) + '</a>'; });
     return out ? '<div class="tp-social">' + out + '</div>' : (ctx.mode === 'preview' ? '<div class="tp-ph">Add your social handles</div>' : '');
+  };
+  // EasyHotSpot "Print near you": the box serves /print/find/ itself, so an empty address works on a box.
+  B.print = function (b, ctx) {
+    var url = tok(b.url || '', ctx) || '/print/find/', back = '';
+    try { if (ctx.mode !== 'preview') back = (url.indexOf('?') < 0 ? '?' : '&') + 'back=' + encodeURIComponent(location.href.split('#')[0]); } catch (e) {}
+    var href = ctx.mode === 'preview' ? '#' : esc(url + back);
+    if (b.style === 'button') return '<a class="tp-btn outline" href="' + href + '">' + icon('printer') + ' ' + esc(b.button || b.title || 'Print') + '</a>';
+    return '<a class="tp-print" href="' + href + '"><span class="tp-print-i">' + icon('printer', 24) + '</span><span class="tp-print-t"><b>' + esc(tok(b.title || 'Print near you', ctx)) + '</b>' +
+      (b.text ? '<small>' + esc(tok(b.text, ctx)) + '</small>' : '') + '</span><span class="tp-print-b">' + esc(b.button || 'Print') + '</span></a>';
   };
   B.button = function (b, ctx) { var url = tok(b.url || '', ctx); if (!url && ctx.mode !== 'preview') url = ctx.dest || '#'; return '<a class="tp-btn ' + (b.style === 'outline' ? 'outline' : '') + '" href="' + esc(url || '#') + '">' + esc(b.text || 'Continue') + '</a>'; };
   B.terms = function (b) { return '<label class="tp-terms"><input type="checkbox" class="tp-terms-cb"' + (b.required ? ' data-req="1"' : '') + '><span>' + esc(b.text || 'I accept the terms of use.') + '</span></label>'; };
