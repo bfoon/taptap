@@ -246,9 +246,24 @@ def enable(voucher, user=None, reason='', add_hours=None, now=None, add_minutes=
         base = now if (not old_end or old_end <= now) else old_end
         voucher.expires_at = base + timedelta(minutes=minutes)
         fields.append('expires_at')
+    off_router = bool(voucher.router_id) and (before == 'archived' or voucher.router_removal == 'removed')
+    if off_router:
+        # Its time ran out and TapTap took it off the router (core/expiry_purge.py): extending it there would find
+        # nothing. It is sent again as a whole, with TapTap's time — the clock does not restart.
+        voucher.router_removal, voucher.router_removal_note, voucher.mikrotik_id = '', '', ''
+        fields += ['router_removal', 'router_removal_note', 'mikrotik_id']
     voucher.save(update_fields=fields)
-    via, result, ok = _router_apply(voucher, 'enable', user=user, minutes=minutes,
-                                    total=bool(not_started))
+    if off_router:
+        via = channel(voucher.router)
+        try:
+            from .voucher_push import push_vouchers
+            msgs = push_vouchers([voucher], user)
+            result, ok = ('; '.join(msgs.values()) or 'Sent to the router again'), True
+        except Exception as exc:
+            result, ok = f'Back on in TapTap; sending it to the router failed for now ({exc}) — it goes with the next sync', False
+    else:
+        via, result, ok = _router_apply(voucher, 'enable', user=user, minutes=minutes,
+                                        total=bool(not_started))
     if not_started:
         result = (result + ' · ' if result else '') + f'valid for {_mtext(voucher.duration_minutes)} from first login'
     record(voucher, 'extended' if minutes else 'enabled', user=user, reason=reason, via=via, router_result=result,

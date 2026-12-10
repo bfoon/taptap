@@ -991,10 +991,18 @@ def _catalogue_body(cmd):
     if k == 'hotspot_user_remove':
         return f'/ip hotspot user remove [find name={name()}]'
     if k == 'hotspot_users_remove':
-        # Deleted vouchers (recycle bin): drop any session, then the user entry. Missing names are fine.
+        # Deleted vouchers (recycle bin) and vouchers whose time ran out (core/expiry_purge.py). In this order:
+        #   1. switch the user off — from here on no cookie or MAC login can bring a session back;
+        #   2. end its sessions and delete its cookies, freeing its phones (guarded: a phone already signed in
+        #      with ANOTHER voucher is left alone — see DROP_DEVICE);
+        #   3. delete the user.
+        # The old script removed the session and then the user; a phone with a login cookie signed straight back
+        # in between, and the expired voucher kept a session on the router. Missing names are fine.
         names = ';'.join(rs(n) for n in p.get('names', []))
-        return (f':foreach n in={{{names}}} do={{ :do {{ /ip hotspot active remove [find user=$n] }} on-error={{}}; '
-                f'/ip hotspot user remove [find name=$n] }}')
+        extra = ''.join(f' $drop m="{m}";' for m in (p.get('macs') or []) if MAC_RE.match(str(m)))
+        return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ '
+                f':do {{ /ip hotspot user set [find name=$n] disabled=yes }} on-error={{}}; {free_login("$n")}; '
+                f'/ip hotspot user remove [find name=$n] }};' + extra)
     if k == 'disconnect':
         return f'/ip hotspot active remove [find user={name("user")}]'
     if k == 'binding_set':
@@ -2090,7 +2098,10 @@ def ingest_sessions(router, rows, now):
     except Exception:
         logger.exception('fair usage (link) on %s', router)
     codes = [r['user'] for r in rows if r.get('user') and not r['user'].upper().startswith('T-')]
-    vouchers = {v.code.upper(): v for v in Voucher.objects.filter(business=router.business, router=router, code__in=codes)}
+    # Codes as the router spells them AND in TapTap's spellings: a session under "abc123" of voucher ABC123 was
+    # never matched, so an expired voucher typed in lower case stayed online unnoticed.
+    spellings = set(codes) | {c.upper() for c in codes} | {c.lower() for c in codes}
+    vouchers = {v.code.upper(): v for v in Voucher.objects.filter(business=router.business, router=router, code__in=spellings)}
     bad = {}
     lock_rows = []
     for s in rows:
@@ -2146,19 +2157,30 @@ def fix_incident_via_link(inc, user=None, by='user'):
     # While the router has not picked up the last disconnect/disable yet, the session is still reported
     # active and a new incident is opened at every heartbeat. Queue each command only once — copies
     # added every 10 seconds piled up at the front of the queue and held back everything else.
-    if not _already_pending(inc.router, 'disconnect', user=inc.username):
-        queue(inc.router, 'disconnect', {'user': inc.username}, label=f'Disconnect {inc.username}', minutes=10)
-    if not _already_pending(inc.router, 'hotspot_user_set', name=inc.username, disabled=True):
-        queue(inc.router, 'hotspot_user_set', {'name': inc.username, 'disabled': True}, label=f'Disable voucher {inc.username}', minutes=60)
+    # ONE command, in the right order: switch the user off first, then end its sessions (and, when its time ran
+    # out, its cookies and phones). It used to be two commands — "disconnect", then "disable" — that could reach the
+    # router in different check-ins: a phone with a login cookie signed straight back in between, and as disabling
+    # a user does not end a live session, the expired voucher stayed online on the router.
+    expired = inc.reason == 'expired'
+    if not _already_pending(inc.router, 'hotspot_users_disable', names=[inc.username]):
+        params = {'names': [inc.username], 'disabled': True}
+        if expired:
+            params['reason'] = 'expired'
+            if MAC_RE.match(str(inc.mac_address or '')):
+                params['macs'] = [inc.mac_address.upper()]
+        queue(inc.router, 'hotspot_users_disable', params,
+              label=f'{"Time ran out" if expired else "Disable"}: switch off {inc.username} and end its session', minutes=60)
     if inc.voucher_id:
         new_status = 'expired' if inc.reason == 'expired' else 'disabled'
         v = Voucher.objects.filter(pk=inc.voucher_id).first()
         if v:
             before = v.status
-            Voucher.objects.filter(pk=v.pk).update(status=new_status)
+            if before in ('expired', 'archived'):
+                new_status = before          # time that ran out stays ran out; an archived voucher stays archived
+            Voucher.objects.filter(pk=v.pk).exclude(status=new_status).update(status=new_status)
             from .voucher_history import record
             record(v, 'enforced', user=user, source='auto' if by == 'auto' else 'user', via='TapTap Link',
-                   reason=inc.get_reason_display(), router_result='Queued: disconnect and disable',
+                   reason=inc.get_reason_display(), router_result='Queued: switch off, then end its session',
                    status_before=before, status_after=new_status,
                    text=f'{inc.mac_address or inc.ip_address} on {inc.router.name}')
     inc.status, inc.fixed_at, inc.fixed_by, inc.fixed_user = 'fixed', timezone.now(), by, user

@@ -1163,8 +1163,8 @@ def sync_router(
                     )
 
                     existing_voucher.status = (
-                        'expired'
-                        if _was == 'expired'
+                        _was
+                        if _was in ('expired', 'archived')
                         else (
                             'disabled'
                             if disabled

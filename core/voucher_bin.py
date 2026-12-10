@@ -367,3 +367,8 @@ def link_ack(cmd, ok):
     Voucher.all_objects.filter(pk__in=ids).update(
         router_removal='removed' if ok else 'failed',
         router_removal_note='Removed via TapTap Link' if ok else 'The router reported an error — retrying at the next sync')
+    if ok:      # TapTap's copy of the router's table follows at once (the archive heal reads it)
+        from .models import RouterHotspotUser
+        for name in (cmd.params or {}).get('names', []):
+            RouterHotspotUser.objects.filter(router_id=cmd.router_id, username__iexact=str(name)).update(
+                is_present=False, disabled=True, mac_address='')

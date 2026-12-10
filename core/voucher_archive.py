@@ -31,7 +31,7 @@ def policy_for(business):
     return policy
 
 
-def _mark_archived(vouchers, now, via='Automatic cleanup'):
+def _mark_archived(vouchers, now, via='Automatic cleanup', reason='Expired voucher retention period ended', removed_text=''):
     from .models import Voucher
     from .voucher_history import record
 
@@ -60,10 +60,10 @@ def _mark_archived(vouchers, now, via='Automatic cleanup'):
                 'archived',
                 source='auto',
                 via=via,
-                reason='Expired voucher retention period ended',
+                reason=reason,
                 status_before=before,
                 status_after='archived',
-                router_result=(
+                router_result=removed_text or (
                     'Removed from MikroTik; kept permanently in TapTap'
                     if voucher.router_id
                     else 'No router copy; kept permanently in TapTap'

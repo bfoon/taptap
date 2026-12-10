@@ -299,8 +299,8 @@ def start_agent_inventory_sync(job):
         )
 
     job.status = 'running'
-    job.progress = 5
-    job.phase = 'Waiting for TapTap Link — collecting RouterOS inventory'
+    job.progress = max(5, int(job.progress or 0))       # a tunnel sync that dropped half-way keeps its progress
+    job.phase = f'Sent to {router.name} — it uploads its tables at its next TapTap Link check-ins (0/{len(SOURCES)} arrived)'
     job.summary = {
         'transport': 'TapTap Link',
         'inventory_parts': len(SOURCES),
@@ -440,8 +440,9 @@ def _users(router, rows, now):
                 existing_voucher.duration_minutes = duration_minutes
                 existing_voucher.max_devices = max_devices
                 was = existing_voucher.status
-                # Time ran out stays ran out, whatever the router says. Only "Add time" in TapTap reopens it.
-                existing_voucher.status = 'expired' if was == 'expired' else ('disabled' if disabled else 'active')
+                # Time ran out stays ran out (and archived stays archived), whatever the router says. Only "Add time"
+                # in TapTap reopens it — an archived code someone re-typed in WinBox used to come back as Active.
+                existing_voucher.status = was if was in ('expired', 'archived') else ('disabled' if disabled else 'active')
                 if was != existing_voucher.status:
                     from .voucher_history import record
                     record(existing_voucher, 'router_disabled' if disabled else 'router_enabled', source='router',
@@ -877,7 +878,7 @@ def _record_piece(router, job_id, piece_summary):
         job.summary['inventory_parts'] = len(pieces)
         job.summary['inventory_received'] = len(received)
         job.summary['inventory_skipped'] = len(failed)
-        job.progress = min(95, 5 + int(done / max(1, len(pieces)) * 90))
+        job.progress = max(int(job.progress or 0), min(95, 5 + int(done / max(1, len(pieces)) * 90)))
         job.phase = f'TapTap Link inventory: {done}/{len(pieces)} sections'
         finished = pieces and done >= len(pieces)
         if not finished:

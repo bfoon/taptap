@@ -76,18 +76,22 @@ def sync_router_task(self, job_id):
     Agent routers use TapTap Tunnel first and automatically fall back to the
     existing TapTap Link inventory path if the tunnel is unhealthy.
     """
+    # Claim the job: only a QUEUED job is started. The task is acks_late, so Celery hands it out again after a
+    # worker restart (or a long queue): that second copy used to set a running — or even finished — sync back to
+    # "Background worker started" / "Waiting for TapTap Link", cancel the tables already on their way and start
+    # over. On screen the sync showed its progress, then jumped back to "waiting".
+    now = timezone.now()
+    if not RouterSyncJob.objects.filter(pk=job_id, status="queued").update(
+            status="running", progress=1, phase="Background worker started", started_at=now, error="", updated_at=now):
+        return {"skipped": "this sync is already running or finished"}
     job = RouterSyncJob.objects.select_related("router", "business").get(pk=job_id)
     router = job.router
-    job.status = "running"
-    job.progress = max(job.progress, 1)
-    job.phase = "Background worker started"
-    job.started_at = timezone.now()
-    job.error = ""
-    job.save(update_fields=["status", "progress", "phase", "started_at", "error", "updated_at"])
 
     def progress(percent, phase):
-        RouterSyncJob.objects.filter(pk=job.pk).update(
-            progress=percent,
+        # never backwards: the bar only moves forward while one sync runs
+        current = RouterSyncJob.objects.filter(pk=job.pk).values_list("progress", flat=True).first() or 0
+        RouterSyncJob.objects.filter(pk=job.pk, status="running").update(
+            progress=max(int(percent), int(current)),
             phase=phase,
             updated_at=timezone.now(),
         )
@@ -103,9 +107,11 @@ def sync_router_task(self, job_id):
                     return _complete_job(job, summary)
                 except Exception as tunnel_exc:
                     mark_tunnel_error(router, tunnel_exc)
-                    progress(5, "Tunnel unavailable — falling back to TapTap Link")
+                    progress(5, "The tunnel dropped — finishing the sync through TapTap Link "
+                                "(what already arrived is kept)")
 
             from .agent_inventory import start_agent_inventory_sync
+            job.refresh_from_db()
             return start_agent_inventory_sync(job)
 
         summary = sync_router(router, progress=progress)

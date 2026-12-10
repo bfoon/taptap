@@ -82,11 +82,13 @@ def mark_expired(vouchers, now, why, via, detail=''):
     changed = []
 
     for voucher in vouchers:
+        # router_removal starts afresh: a voucher that was once in the bin (or re-sent after an earlier
+        # removal) must not look "already removed from the router" now (core/expiry_purge.py).
         if not Voucher.objects.filter(
             pk=voucher.pk,
             status='active',
             frozen_at__isnull=True,
-        ).update(status='expired'):
+        ).update(status='expired', router_removal='', router_removal_note=''):
             continue
 
         before = 'active'
@@ -101,7 +103,8 @@ def mark_expired(vouchers, now, why, via, detail=''):
             status_before=before,
             status_after='expired',
             router_result=(
-                'Switching off on the router'
+                ('Switching off on the router' if voucher.is_member
+                 else 'Removing it from the router; its devices are released')
                 if voucher.router_id
                 else 'No router — marked expired in TapTap'
             ),
@@ -492,7 +495,19 @@ def sweep(
             )
         )
 
-    # 2. Make sure all expired router vouchers stay disabled.
+    # 2. Vouchers (not members) whose time ran out leave the router at once: switched off, sessions and cookies
+    #    ended, phones freed, user deleted — and TapTap lets go of their devices, keeping them in the history.
+    try:
+        from .expiry_purge import run as purge
+
+        done = purge(qs=qs, now=now)
+        summary['removed'] = done.get('sent', 0)
+        summary['archived'] += done.get('archived', 0)
+    except Exception:
+        logger.exception('expired voucher removal failed')
+
+    # 3. Make sure every expired router voucher that is still there stays disabled (members, and vouchers whose
+    #    removal has not got through yet — e.g. the router is offline).
     pending = (
         qs.filter(
             status='expired',
@@ -501,6 +516,9 @@ def sweep(
         )
         .exclude(
             router_id__in=list(watched)
+        )
+        .exclude(
+            router_removal__in=('queued', 'removed'),
         )
     )
 
@@ -593,7 +611,7 @@ def sweep(
             'eligible',
             0,
         )
-        summary['archived'] = result.get(
+        summary['archived'] += result.get(
             'archived',
             0,
         )
