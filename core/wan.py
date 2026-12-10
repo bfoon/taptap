@@ -17,6 +17,8 @@ from .routeros_analysis import parse_version
 
 TAG = 'TapTap WAN'
 UNDO_SCHEDULER = 'TapTap-WAN-undo'
+OWN_PREFIXES = ('TapTap WAN', 'TapTap Doctor')     # routes a lines apply never switches off (an older "TapTap check …" is not one)
+OWN_RE = '(TapTap WAN|TapTap Doctor)'
 LINK_OFF = ' ~tt-wan-off'          # marks a hand-made default route a TapTap Link apply switched off
 CHECK_HOSTS = [('8.8.8.8', 'Google DNS'), ('1.1.1.1', 'Cloudflare'), ('9.9.9.9', 'Quad9'),
                ('208.67.222.222', 'OpenDNS'), ('8.8.4.4', 'Google DNS 2'), ('1.0.0.1', 'Cloudflare 2')]
@@ -662,7 +664,11 @@ def op_lines(op, v7, run=None):
     if kind == 'disable_conflicting_hosts':
         out = []
         for h in op['hosts']:
-            where = f'dst-address={h}/32 and static and disabled=no and !(comment~"^TapTap")'
+            # Only TapTap's CURRENT setup and the Internet Doctor are left alone. Health-check routes from an older
+            # TapTap version ("TapTap check Starlink 2") also start with "TapTap"; they were skipped, stayed active
+            # next to the new ones and could pin a line's check host to the OTHER modem (seen on a hAP ax³:
+            # 8.8.8.8 → ether3 while the setup checked ether1 with 8.8.8.8).
+            where = f'dst-address={h}/32 and static and disabled=no and !(comment~"^{OWN_RE}")'
             if run:
                 out.append(f':foreach r in=[/ip route find where {where}] do={{ /ip route set $r disabled=yes '
                            f'comment=([:tostr [/ip route get $r comment]] . "{LINK_OFF}") }}')
@@ -851,7 +857,7 @@ def apply_plan(svc, plan, facts, original, undo_minutes=5, log=None):
                 res = svc.resource('/ip/route')
                 wanted = {f'{h}/32' for h in op['hosts']}
                 for row in res.get():
-                    if _s(row.get('dst-address')) not in wanted or _s(row.get('comment')).startswith('TapTap'):
+                    if _s(row.get('dst-address')) not in wanted or _s(row.get('comment')).startswith(OWN_PREFIXES):
                         continue
                     if _s(row.get('dynamic')).lower() in {'true', 'yes'} or _s(row.get('disabled')).lower() in {'true', 'yes'}:
                         continue

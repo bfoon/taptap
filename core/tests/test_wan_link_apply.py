@@ -74,7 +74,7 @@ class SafeOrder(Base):
         text = '\n'.join(c.params['source'] for c in self.cmds() if c.params['step'] == 'part')
         self.assertIn('dst-address=8.8.8.8/32 gateway="192.168.1.1%ether1"', text)
         self.assertIn('dst-address=1.1.1.1/32 gateway="192.168.1.1%ether3"', text)
-        self.assertIn('dst-address=8.8.8.8/32 and static and disabled=no and !(comment~"^TapTap")', text)
+        self.assertIn('dst-address=8.8.8.8/32 and static and disabled=no and !(comment~"^(TapTap WAN|TapTap Doctor)")', text)
         self.assertIn(wan.LINK_OFF, text)
 
     def test_every_command_fits_a_link_batch_and_parses_alone(self):

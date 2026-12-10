@@ -162,6 +162,14 @@ def needs_send(v, via=None):
         return True, 'on its way to the router', 'queued'
     if state != 'Synced':
         return True, 'not on the router yet', 'missing'
+    try:
+        # Its time on the router is still being corrected (the correction waits in the queue): send it exact, first.
+        # TapTap's copy already shows the corrected limit, so it cannot tell — the customer logged in on the old one.
+        from .router_time import pending_names
+        if v.code.upper() in pending_names(v.router_id):
+            return True, "its time on the router is still being corrected", 'limit'
+    except Exception:
+        logger.debug('pending time corrections for %s', v.code, exc_info=True)
     m = _mirror(v)
     if m is None:
         return False, 'on the router', 'ok'

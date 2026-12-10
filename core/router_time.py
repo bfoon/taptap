@@ -69,6 +69,7 @@ UNLIMITED_SHARED = 10      # shared-users=unlimited on the router: assume this m
 SHARED_TTL = 300
 TOLERANCE_S = 120          # headroom may be this much short before it counts as drift
 LINK_CHUNK = 4             # vouchers per Link time correction (keeps each command under agent.MAX_SCRIPT)
+UNUSED_CHUNK = 10          # never-used vouchers: no relative-time helper per row, so more fit (background lane)
 TIME_KINDS = ('hotspot_users_limit', 'hotspot_users_time')   # urgent lane · background lane (core/agent.py)
 REPAIR_EVERY_S = 600       # one repair per voucher per 10 minutes, at most
 UPTIME_TTL = 3 * 86400
@@ -558,7 +559,7 @@ def repair_link(router, now=None):
     waiting = {str(u.get('n', '')).upper()                      # a correction still on its way: do not queue another
                for c in AgentCommand.objects.filter(router=router, kind__in=TIME_KINDS, status__in=['queued', 'sent'])
                if (c.params or {}).get('router_time') for u in (c.params or {}).get('users') or []}
-    lanes, left_alone = {'urgent': [], 'checkpoint': []}, 0
+    lanes, left_alone = {'urgent': [], 'checkpoint': [], 'unused': []}, 0
     for v in Voucher.objects.filter(business=router.business, router=router, status='active', frozen_at__isnull=True,
                                     deleted_at__isnull=True):
         if not platform_owned(v):
@@ -578,22 +579,54 @@ def repair_link(router, now=None):
         add = add_seconds(v, plan, now)
         if add:
             row['add'] = add                                # the router adds it to its own live counter
-        lanes[verdict].append(row)
+        # A voucher nobody has used yet: its router time only matters at its first login, and the login page makes
+        # sure of it then (core/voucher_ready.needs_send pushes it first). Corrected in the background lane, in bigger
+        # batches that stay queued for a day. As "urgent" — 4 per command, expiring after an hour — a router with
+        # thousands of unsold vouchers queued ~500 commands, never got through them, and queued them again after
+        # every sync: 517 "Match router time to TapTap" commands sat in front of the vouchers being sold.
+        unused = verdict == 'urgent' and not (getattr(v, 'used_at', None) or getattr(v, 'expires_at', None))
+        lanes['unused' if unused else verdict].append(row)
         notes.append((v, m.limit_uptime, want, why(v, m.limit_uptime, m.uptime, plan, now)
-                      + (f' — {stage(v, now)} % checkpoint' if verdict == 'checkpoint' else ''), verdict))
+                      + (f' — {stage(v, now)} % checkpoint' if verdict == 'checkpoint' else '')
+                      + (' — not used yet: corrected in the background, and at its first login' if unused else ''), verdict))
     _tally(router.pk, 'wait', left_alone)
     # urgent ones in the voucher lane (before anything else); checkpoint ones in the background lane, behind every
     # voucher change and urgent command (core/agent.TIME_KINDS)
-    for verdict, kind in (('urgent', 'hotspot_users_limit'), ('checkpoint', 'hotspot_users_time')):
+    for verdict, kind in (('urgent', 'hotspot_users_limit'), ('checkpoint', 'hotspot_users_time'),
+                          ('unused', 'hotspot_users_time')):
         rows = lanes[verdict]
-        for i in range(0, len(rows), LINK_CHUNK):          # small commands: a Link batch is at most MAX_SCRIPT bytes
-            part = rows[i:i + LINK_CHUNK]
+        # small commands: a Link batch is at most MAX_SCRIPT bytes. Unused rows carry no relative-time helper, so
+        # more of them fit in one command.
+        chunk = UNUSED_CHUNK if verdict == 'unused' else LINK_CHUNK
+        for i in range(0, len(rows), chunk):
+            part = rows[i:i + chunk]
             queue(router, kind, {'users': part, 'profiles': [], 'router_time': True, 'lane': verdict},
                   label=(f'Match router time to TapTap ({len(part)} voucher{"s" if len(part) != 1 else ""})'
-                         + (' · 50/75 % check' if verdict == 'checkpoint' else '')), minutes=60 if verdict == 'urgent' else 180)
+                         + {'checkpoint': ' · 50/75 % check', 'unused': ' · not used yet'}.get(verdict, '')),
+                  minutes={'urgent': 60, 'checkpoint': 180, 'unused': 24 * 60}[verdict])
     for v, before, after, reason, verdict in notes:
         RouterHotspotUser.objects.filter(router=router, username__iexact=v.code).update(limit_uptime=after)
         _tally(router.pk, verdict)
         mark_checked(v, now)
         _record(v, before, after, reason, 'TapTap Link')
     return sum(len(r) for r in lanes.values())
+
+
+
+def pending_names(router_id):
+    """Codes with a time correction still on its way to this router (queued or sent), cached for 15 s.
+    The login page uses it: such a voucher is pushed exact and first instead of logging in on the old limit."""
+    from django.core.cache import cache as _cache
+    key = f'tt:rt:pending:{router_id}'
+    got = _cache.get(key)
+    if got is not None:
+        return got
+    from .models import AgentCommand
+    names = set()
+    for p in AgentCommand.objects.filter(router_id=router_id, kind__in=TIME_KINDS, status__in=['queued', 'sent']) \
+            .values_list('params', flat=True)[:2000]:
+        for u in (p or {}).get('users') or []:
+            if isinstance(u, dict) and u.get('n'):
+                names.add(str(u['n']).upper())
+    _cache.set(key, names, 15)
+    return names
