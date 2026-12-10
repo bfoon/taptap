@@ -104,6 +104,18 @@ def _carriers(router, vouchers):
     return queued, carried
 
 
+def front(router, vouchers):
+    """The queued Link commands that carry these vouchers leave first at the next check-in (added to the ones
+    already at the front, never replacing them). Returns how many commands were put first."""
+    queued, _ = _carriers(router, vouchers)
+    if queued:
+        try:
+            cache.set(_ckey(router.pk), sorted(command_ids(router) | queued), TTL)
+        except Exception:
+            logger.debug('priority front for %s', router, exc_info=True)
+    return len(queued)
+
+
 def _allowed(v):
     from .router_time import platform_owned
     if not v.router_id or v.deleted_at or v.status in ('expired', 'archived'):
@@ -121,11 +133,7 @@ def _send(router, vouchers, user=None):
         from .voucher_fastlane import sync_now
         out = sync_now([v.pk for v in vouchers], user=user, force=True)     # its own small command (members: exact push)
         link.mark_urgent(router, 180)                                     # the router checks in every few seconds
-        queued, _ = _carriers(router, vouchers)
-        try:
-            cache.set(_ckey(router.pk), sorted(queued), TTL)
-        except Exception:
-            pass
+        front(router, vouchers)          # merged: a customer's login push already at the front stays there
         return '; '.join(out.values()) or 'queued'
     from .voucher_ready import push_exact
     ok = 0

@@ -96,7 +96,11 @@ class SafeOrder(Base):
         self.assertIn(f'comment~"{wan.LINK_OFF}"', undo)
         self.assertIn('/ip dns set servers=8.8.8.8', undo)
         body = wan_link.body(self.cmds()[0].params)
-        self.assertIn('/system scheduler add name=TapTap-WAN-undo interval=8m', body)
+        # the timer outlasts delivering every part (one minute each on top of a base), never under MIN_MINUTES
+        minutes = self.cmds()[0].params['minutes']
+        parts = sum(1 for c in self.cmds() if c.params.get('step') == 'part')
+        self.assertEqual(minutes, max(wan_link.MIN_MINUTES, wan_link.PER_PART_BASE + parts))
+        self.assertIn(f'/system scheduler add name=TapTap-WAN-undo interval={minutes}m', body)
         self.assertNotIn('\n', body.split('on-event=')[1].split(' comment=')[0])
 
 

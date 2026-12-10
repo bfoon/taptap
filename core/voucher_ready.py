@@ -216,6 +216,14 @@ def _ready_link(v, why, state, force):
         if v.is_member:
             cache.delete(f'tt:mpush:{v.pk}')           # member sender: never skip a re-send the router needs
         sync_now([v.pk], force=True)
+    try:
+        # A customer is at the login page: this voucher leaves FIRST, ahead of any backlog (a big batch, clean-up).
+        # It used to queue behind them, oldest first — TapTap said "valid", the router did not have it yet, and
+        # the login failed with the phone already locked to the voucher.
+        from .voucher_priority import front
+        front(router, [v])
+    except Exception:
+        logger.debug('login push to the front on %s', router, exc_info=True)
     link.mark_urgent(router)
     return {'ready': False, 'wait': min(MAX_WAIT, _poll_seconds(router) + 8), 'why': why, 'via': 'TapTap Link'}
 

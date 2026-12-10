@@ -32,6 +32,7 @@ STEPS = {'arm', 'part', 'confirm', 'undo'}
 CHUNK = 1300               # raw characters of RouterOS per command (escaping roughly doubles it; Link batch budget)
 SETTLE = 60                # seconds the router must stay online on the new routes before TapTap confirms
 MIN_MINUTES = 8            # the undo timer must outlast delivering every part one check-in at a time
+PER_PART_BASE = 5          # minutes on top of one minute per part
 _INSTALLED = False
 
 
@@ -86,7 +87,13 @@ def body(params):
                 f'on-event={wan.q(str(params["undo"]).replace(chr(10), "; "))} '
                 f'comment="{wan.TAG} #{params["run"]} · automatic undo unless TapTap confirms"')
     if step == 'part':
-        return str(params['source'])
+        # Only while the safety timer is still armed. If it already fired (delivery took longer than the timer — a
+        # busy router sends voucher work first), the router is back on its earlier setup: a late part used to be
+        # applied on top of it anyway — half a load-balancing setup, DHCP default routes handed over, and no timer
+        # left to undo it. Now the part refuses, TapTap sees it fail and sends a clean undo.
+        return (f':if ([:len [/system scheduler find where name="{name}"]] = 0) do={{ '
+                ':error "TapTap: the safety timer already undid this change - part not applied" }\n'
+                + str(params['source']))
     if step == 'confirm':
         # The timer gone means the router already undid the change on its own: that must not count as confirmed.
         return (f':if ([:len [/system scheduler find where name="{name}"]] = 0) do={{ :error "TapTap: already undone" }}; '
@@ -103,11 +110,12 @@ def start(router, setup, cfg, facts, user=None, minutes=None):
     ensure_online(router)
     if pending(router):
         raise LinkApplyError('An Internet lines change is still being sent to the router — wait for it to finish.')
-    minutes = max(MIN_MINUTES, int(minutes or MIN_MINUTES))
     plan = wan.build_plan(cfg, facts)
     original = setup.original if setup.original and setup.status in {'pending', 'active'} else wan.original_from_facts(facts)
     undo = undo_text(original, plan['v7'])
     parts = chunks(plan_lines(plan))
+    # The timer must outlast delivering every part — about one check-in each, more on a busy router.
+    minutes = max(MIN_MINUTES, PER_PART_BASE + len(parts), int(minutes or MIN_MINUTES))
     ids = [send(router, LINK_KIND, {'step': 'arm', 'run': plan['run'], 'minutes': minutes, 'undo': undo},
                 label='Internet lines: safety timer (undoes the change unless confirmed)', user=user, minutes=30).pk]
     for k, src in enumerate(parts):
@@ -193,6 +201,9 @@ def progress(router, now=None):
     bad = [c for c in cmds.values() if c.status in {'failed', 'expired', 'cancelled'}]
     if bad:
         why = (bad[0].result or '').strip()[:200]
+        # the parts still waiting must not reach the router after the undo
+        AgentCommand.objects.filter(pk__in=list(cmds), status='queued').update(
+            status='cancelled', result='Not sent: an earlier part failed and the change is being undone', done_at=now)
         try:
             u = send(router, LINK_KIND, {'step': 'undo', 'undo': undo_text(setup.original, bool((setup.facts or {}).get('v7', True)))},
                      label='Internet lines: undo (a part failed)', minutes=30)

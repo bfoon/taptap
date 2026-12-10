@@ -104,7 +104,8 @@ def fix_incident(incident, svc=None, user=None, by='user'):
             logger.info('disable %s: %s', incident.username, exc)
         release = getattr(svc, 'release_devices', None) if incident.reason == 'expired' else None
         if release:      # time ran out: sessions, cookies and the phones themselves (a new voucher's session is kept)
-            release(incident.username, [incident.mac_address] if incident.mac_address else [])
+            release(incident.username, [incident.mac_address] if incident.mac_address else [],
+                    business_id=incident.business_id)
         else:
             svc.reset_active_by_name(incident.username)
         RouterHotspotUser.objects.filter(router=incident.router, username=incident.username).update(disabled=True)

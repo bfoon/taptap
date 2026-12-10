@@ -23,7 +23,7 @@ STATUS_RE = re.compile(r'(\S+)\s+(reachable|unreachable|recursive)(?:\s+via\s+(\
 MAX_RECURSION = 4
 # Bump whenever the analysis changes: saved analyses made by older code are redone (core/wan_analysis.py).
 # 2 = recursive gateways (1.1.1.1 / 8.8.8.8 check hosts) resolve to the real ISP port.
-ANALYSIS_VERSION = 5
+ANALYSIS_VERSION = 6      # 6: FastTrack guard must sit above the FastTrack rule
 # 5 = a recursive default route whose check host has no route of its own (gateway=8.8.8.8, no 8.8.8.8/32) is no
 #     longer drawn as a line called "8.8.8.8": it belongs to the one WAN port left without a route, shown as
 #     state 'broken' (or, when that cannot be told, as a broken route — never as an extra Internet line).
@@ -576,7 +576,10 @@ def analyze_wan(routes=None, mangle=None, bonding=None, routing_tables=None, rou
     if method in {'PCC', 'Policy routing'} and filter_rules:
         active = [r for r in filter_rules if not truthy(g(r, 'disabled', default='no'))]
         fasttrack = [r for r in active if str(g(r, 'action')) == 'fasttrack-connection']
-        guarded = {str(g(r, 'connection-mark')) for r in active
+        # A guard only works ABOVE the first FastTrack rule (rules are read top-down, in the router's order). One left
+        # below it — a FastTrack rule added or moved up after the lines were set up — used to count as "guarded".
+        first_ft = next((i for i, r in enumerate(active) if str(g(r, 'action')) == 'fasttrack-connection'), len(active))
+        guarded = {str(g(r, 'connection-mark')) for r in active[:first_ft]
                    if str(g(r, 'action')) == 'accept' and str(g(r, 'chain')) == 'forward' and str(g(r, 'connection-mark'))}
         marks = {str(g(r, 'new-connection-mark')) for r in mangle
                  if str(g(r, 'per-connection-classifier')).strip() and str(g(r, 'new-connection-mark'))}

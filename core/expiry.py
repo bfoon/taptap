@@ -157,9 +157,36 @@ def voucher_macs(voucher, macs=()):
     return sorted(known)[:10]
 
 
+def on_another_voucher(business_id, macs, codes=()):
+    """MACs a LIVE voucher of this business holds right now (other than ``codes``) — phones that must not be
+    thrown off Wi-Fi by the clean-up of an old voucher.
+
+    What people saw: "the voucher shows a device on it; the customer types it, it says valid, but they cannot
+    connect". The phone's OLD voucher had just run out. The customer bought a new one and typed it: TapTap locked
+    the phone to it (the device shown) and sent it to the login. Meanwhile the old voucher's clean-up reached the
+    router and freed "its" phones — every MAC it had seen in 3 days. The phone had no session yet (it was still
+    at the login page), so the router's "is it online?" guard let it through: the phone was dropped from Wi-Fi in
+    the middle of its login. TapTap knows better than the router here: a phone locked to a live voucher is kept."""
+    want = {str(m).upper() for m in macs or () if m}
+    if not want:
+        return set()
+    from .models import VoucherDeviceBinding
+    skip = {str(c).upper() for c in codes or ()}
+    rows = (VoucherDeviceBinding.objects.filter(business_id=business_id, voucher__deleted_at__isnull=True)
+            .exclude(voucher__status__in=('expired', 'archived', 'disabled'))
+            .filter(current_mac__in=want).values_list('current_mac', 'voucher__code'))
+    return {m.upper() for m, code in rows if str(code).upper() not in skip}
+
+
+def spare_macs(voucher, macs):
+    """``macs`` without the phones another live voucher holds (see on_another_voucher)."""
+    keep = on_another_voucher(voucher.business_id, macs, [voucher.code])
+    return [m for m in macs if str(m).upper() not in keep]
+
+
 def _free_devices(svc, voucher, macs=()):
     """Drop sessions/cookies/hosts so customers get the login page again."""
-    known = set(voucher_macs(voucher, macs))
+    known = set(spare_macs(voucher, voucher_macs(voucher, macs)))
 
     release = getattr(svc, 'release_devices', None)
     if release:
@@ -666,7 +693,8 @@ def _queue_link(router, vouchers):
                     'disabled': True,
                     'reason': 'expired',
                     # phones to free even when the router already dropped the session (no active / cookie left)
-                    'macs': sorted({m for v in vouchers if v.code in part for m in voucher_macs(v)})[:300],
+                    # (never a phone already locked to a NEW voucher — it may be at the login page right now)
+                    'macs': sorted({m for v in vouchers if v.code in part for m in spare_macs(v, voucher_macs(v))})[:300],
                 },
                 label=(
                     f'Switch off {len(part)} voucher'

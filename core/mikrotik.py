@@ -372,7 +372,7 @@ class MikroTikService:
     WIFI_REG_TABLES = ('/interface/wireless/registration-table', '/caps-man/registration-table',
                        '/interface/wifi/registration-table', '/interface/wifiwave2/registration-table')
 
-    def release_devices(self, code, macs=()):
+    def release_devices(self, code, macs=(), business_id=None):
         """A voucher ended: free its devices so they see the login page again — iPhones above all.
 
         An iPhone looks for a login page only when it joins the Wi-Fi (captive.apple.com). If the voucher
@@ -407,6 +407,15 @@ class MikroTikService:
                     want.discard(norm(row.get('mac-address')))
         except Exception:
             pass
+        # A phone TapTap has locked to another live voucher is at its login page right now (no session yet): it keeps
+        # its Wi-Fi. Dropping it there broke that login — "valid, but cannot connect" (core/expiry.on_another_voucher).
+        bid = business_id if business_id is not None else getattr(getattr(self, 'router', None), 'business_id', None)
+        if want and bid:
+            try:
+                from .expiry import on_another_voucher
+                want -= on_another_voucher(bid, want, [code])
+            except Exception:
+                pass
         if not want:
             return 0
         try:

@@ -255,12 +255,32 @@ DROP_DEVICE = (':local drop do={ :local busy 0; :do { :set busy [:len [/ip hotsp
                ':do { :local f [:parse ($t . " remove [find mac-address=" . $m . "]")]; $f } on-error={} } } }; ')
 
 
-def free_login(user_expr):
-    """RouterOS: end a user's sessions and cookies and free their devices (needs DROP_DEVICE first)."""
+def free_login(user_expr, drop_cookies=True):
+    """RouterOS: end a user's sessions and cookies and free their devices (needs DROP_DEVICE first).
+
+    ``drop_cookies=False``: a phone that only has a COOKIE of this user (no session) keeps its Wi-Fi. When a voucher
+    runs out that phone is usually the customer's, at the login page with a new voucher: dropping it there broke the
+    login. The phones TapTap knows to free are sent by name instead (and filtered — see expiry.on_another_voucher)."""
+    cookie_drop = ' $drop m=$m' if drop_cookies else ''
     return (f':foreach a in=[/ip hotspot active find user={user_expr}] do={{ :local m [/ip hotspot active get $a mac-address]; '
             f':do {{ /ip hotspot active remove $a }} on-error={{}}; $drop m=$m }}; '
             f':foreach c in=[/ip hotspot cookie find user={user_expr}] do={{ :local m [/ip hotspot cookie get $c mac-address]; '
-            f':do {{ /ip hotspot cookie remove $c }} on-error={{}}; $drop m=$m }}')
+            f':do {{ /ip hotspot cookie remove $c }} on-error={{}};{cookie_drop} }}')
+
+
+def _spare(cmd, macs):
+    """At the moment the command leaves (not when it was queued): drop from ``macs`` every phone another live voucher
+    holds. A customer may have typed a new voucher in the minutes this clean-up waited in the queue."""
+    macs = [str(m).upper() for m in (macs or []) if MAC_RE.match(str(m))]
+    if not macs or not getattr(cmd, 'router_id', None):
+        return macs
+    try:
+        from .expiry import on_another_voucher
+        keep = on_another_voucher(cmd.router.business_id, macs, (cmd.params or {}).get('names') or [])
+    except Exception:
+        logger.debug('spare macs for %s', getattr(cmd, 'pk', None), exc_info=True)
+        return macs
+    return [m for m in macs if m not in keep]
 
 
 REL_MAX_ADD = 400 * 86400
@@ -929,9 +949,9 @@ def _catalogue_body(cmd):
             # Time ran out (core/expiry.py): also free the devices so phones — iPhones above all — see the login
             # page again (see MikroTikService.release_devices). Wi-Fi tables are reached through :parse so the
             # script still runs on routers without that package (an unknown menu would stop the whole script).
-            extra = ''.join(f' $drop m="{m}";' for m in (p.get('macs') or []) if MAC_RE.match(str(m)))
-            return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ /ip hotspot user set [find name=$n] disabled=yes; {free_login("$n")} }};'
-                    + extra)
+            extra = ''.join(f' $drop m="{m}";' for m in _spare(cmd, p.get('macs')))
+            return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ /ip hotspot user set [find name=$n] disabled=yes; '
+                    f'{free_login("$n", drop_cookies=False)} }};' + extra)
         if p.get('disabled'):
             return (f':foreach n in={{{names}}} do={{ /ip hotspot user set [find name=$n] disabled=yes; '
                     f':do {{ /ip hotspot active remove [find user=$n] }} on-error={{}} }}')
@@ -999,9 +1019,9 @@ def _catalogue_body(cmd):
         # The old script removed the session and then the user; a phone with a login cookie signed straight back
         # in between, and the expired voucher kept a session on the router. Missing names are fine.
         names = ';'.join(rs(n) for n in p.get('names', []))
-        extra = ''.join(f' $drop m="{m}";' for m in (p.get('macs') or []) if MAC_RE.match(str(m)))
+        extra = ''.join(f' $drop m="{m}";' for m in _spare(cmd, p.get('macs')))
         return (DROP_DEVICE + f':foreach n in={{{names}}} do={{ '
-                f':do {{ /ip hotspot user set [find name=$n] disabled=yes }} on-error={{}}; {free_login("$n")}; '
+                f':do {{ /ip hotspot user set [find name=$n] disabled=yes }} on-error={{}}; {free_login("$n", drop_cookies=False)}; '
                 f'/ip hotspot user remove [find name=$n] }};' + extra)
     if k == 'disconnect':
         return f'/ip hotspot active remove [find user={name("user")}]'
@@ -1879,7 +1899,13 @@ def build_response(router, url):
     # Fetched apart so a long voucher backlog can never push the other work out of the list.
     others = pending.exclude(kind__in=VOUCHER_KINDS)
     others = others.order_by('created_at') if others_turn else others.annotate(prio=delivery_order(False)).order_by('prio', 'created_at')
-    rows = list(pending.filter(kind__in=VOUCHER_KINDS).order_by('created_at')[:40]) + list(others[:40])
+    # Expired-voucher clean-up (core/expiry_purge.py) is voucher work no customer waits for: it rides LAST, one per
+    # check-in. Oldest-first used to put it ahead of the vouchers being sold and the one typed at the login page.
+    # (Picked out in Python: excluding a JSON key in SQL also drops every row WITHOUT that key — bin removals.)
+    cleanup = [c.pk for c in pending.filter(kind='hotspot_users_remove').only('pk', 'params')
+               if (c.params or {}).get('reason') == 'expired']
+    rows = (list(pending.filter(kind__in=VOUCHER_KINDS).exclude(pk__in=cleanup).order_by('created_at')[:40])
+            + list(pending.filter(pk__in=cleanup).order_by('created_at')[:1]) + list(others[:40]))
     keep = 0                    # room kept after the vouchers for work that must get through this time
     if not voucher_only:
         # Vouchers still lead every batch, but room is kept behind them for: a Network tools test a person is waiting

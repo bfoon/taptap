@@ -246,6 +246,15 @@ def enable(voucher, user=None, reason='', add_hours=None, now=None, add_minutes=
         base = now if (not old_end or old_end <= now) else old_end
         voucher.expires_at = base + timedelta(minutes=minutes)
         fields.append('expires_at')
+    if voucher.router_id and voucher.router_removal == 'queued':
+        # Its time ran out and its removal is waiting in the Link queue: take it out of that removal (clean-up rides
+        # behind the other voucher work, so it would otherwise delete the user AFTER it was switched back on).
+        from .expiry_purge import withdraw
+        if withdraw(voucher):
+            voucher.router_removal, voucher.router_removal_note = '', ''
+            fields += ['router_removal', 'router_removal_note']
+        else:
+            voucher.router_removal = 'removed'        # already on its way: send it again as a whole
     off_router = bool(voucher.router_id) and (before == 'archived' or voucher.router_removal == 'removed')
     if off_router:
         # Its time ran out and TapTap took it off the router (core/expiry_purge.py): extending it there would find

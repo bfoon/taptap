@@ -12,8 +12,9 @@ and kept there for the archive retention (7 days by default). In that week:
 What happens now (core/expiry.py runs this on every expiry pass)
 ---------------------------------------------------------------
 1. Router — in ONE command, in this order: switch the user off, end its sessions, delete its cookies, free its
-   phones (a phone already signed in with a NEW voucher is left alone), then DELETE the user. TapTap Link: one
-   ``hotspot_users_remove`` command per 50 codes; Direct API / Tunnel: over one connection.
+   phones (a phone already signed in with a NEW voucher, or locked to one at the login page, is left alone), then
+   DELETE the user. TapTap Link: one small ``hotspot_users_remove`` at a time, behind every other voucher change;
+   Direct API / Tunnel: over one connection.
 2. TapTap — the voucher's sessions are forgotten (live lists, open session incidents, per-device speed lanes) and
    its devices are taken off the voucher. Before that, every device is written into the voucher's history
    (MAC, model, when it was first and last seen), so nothing about who used it is lost.
@@ -36,7 +37,12 @@ from django.utils import timezone
 
 logger = logging.getLogger('taptap.expiry')
 
-LINK_CHUNK = 50                  # codes per TapTap Link command
+LINK_CHUNK = 20                  # codes per TapTap Link command — small: it rides behind the vouchers being sold
+# Clean-up is background work. At most ONE removal command per router is on its way at a time, and the Link queue
+# sends it only behind every other voucher change (agent.build_response). The first version queued up to 10 big
+# removal commands per router every 2 minutes; voucher commands leave oldest first, so newly sold vouchers and the
+# voucher a customer was typing at the login page waited behind them ("Waiting for the router").
+CLEANUP = {'kind': 'hotspot_users_remove', 'params__reason': 'expired'}
 RETRY_SECONDS = 120              # per router: how often a removal that did not get through is tried again
 STALE_QUEUED = timedelta(minutes=30)
 BATCH = 500                      # vouchers per router per pass
@@ -147,11 +153,43 @@ def forget_devices(voucher, now=None, via=''):
 
 # ─────────────────────────────── router side ───────────────────────────────
 
+def cleanup_in_flight(router):
+    from .models import AgentCommand
+    return AgentCommand.objects.filter(router=router, status__in=('queued', 'sent'), **CLEANUP).exists()
+
+
+def withdraw(voucher):
+    """Take this voucher out of a removal still WAITING in the Link queue (it got time again). True when it was
+    taken out (or no removal carries it): the router still has the user. False: the removal already left."""
+    from .models import AgentCommand
+    if not voucher.router_id:
+        return True
+    sent = False
+    for cmd in AgentCommand.objects.filter(router_id=voucher.router_id, status__in=('queued', 'sent'), **CLEANUP):
+        p = dict(cmd.params or {})
+        names = [n for n in p.get('names', []) if str(n).upper() != voucher.code.upper()]
+        if len(names) == len(p.get('names', [])):
+            continue
+        if cmd.status == 'sent':
+            sent = True
+            continue
+        p['names'], p['ids'] = names, [i for i in p.get('ids', []) if i != voucher.pk]
+        if names:
+            AgentCommand.objects.filter(pk=cmd.pk, status='queued').update(params=p)
+        else:
+            AgentCommand.objects.filter(pk=cmd.pk, status='queued').update(
+                status='cancelled', result='The voucher got time again before the removal left')
+    return not sent
+
+
 def _remove_link(router, vouchers, macs):
     from .agent import NAME_RE
+    from .expiry import spare_macs
     from .linkops import send
     from .models import Voucher
-    ok = [v for v in vouchers if NAME_RE.match(v.code)]
+    if cleanup_in_flight(router):
+        return 0                     # one at a time — the rest go at the next passes
+    ok = [v for v in vouchers if NAME_RE.match(v.code)][:LINK_CHUNK]
     odd = [v.pk for v in vouchers if not NAME_RE.match(v.code)]
     if odd:      # a code TapTap Link cannot carry safely: it stays switched off (core/expiry.py) instead
         Voucher.objects.filter(pk__in=odd).update(router_removal='failed',
@@ -160,7 +198,7 @@ def _remove_link(router, vouchers, macs):
     try:
         for i in range(0, len(ok), LINK_CHUNK):
             part = ok[i:i + LINK_CHUNK]
-            want = sorted({m for v in part for m in macs.get(v.pk, ())})[:300]
+            want = sorted({m for v in part for m in spare_macs(v, macs.get(v.pk, ()))})[:60]
             send(router, 'hotspot_users_remove',
                  {'names': [v.code for v in part], 'ids': [v.pk for v in part], 'reason': 'expired', 'macs': want},
                  label=f'Time ran out: remove {len(part)} voucher{"s" if len(part) != 1 else ""} from the router',
@@ -194,7 +232,7 @@ def _remove_api(router, vouchers, macs, via):
             try:
                 release = getattr(svc, 'release_devices', None)
                 if release:
-                    release(v.code, macs.get(v.pk, ()))
+                    release(v.code, macs.get(v.pk, ()), business_id=v.business_id)
                 else:
                     svc.reset_active_by_name(v.code)
             except Exception:
@@ -248,11 +286,14 @@ def run(qs=None, now=None):
     for router in Router.objects.filter(pk__in=todo.order_by().values('router_id').distinct()):
         if not cache.add(f'tt:exp:purge:{router.pk}', 1, RETRY_SECONDS):
             continue
+        via = channel(router)
+        if via == 'TapTap Link' and cleanup_in_flight(router):
+            continue                 # its devices are forgotten when its turn comes, together with the removal
+        size = LINK_CHUNK if via == 'TapTap Link' else BATCH
         vouchers = list(todo.filter(router=router).select_related('router', 'business')
-                        .defer('business__logo_data').order_by('expires_at', 'pk')[:BATCH])
+                        .defer('business__logo_data').order_by('expires_at', 'pk')[:size])
         if not vouchers:
             continue
-        via = channel(router)
         macs = {}
         for v in vouchers:
             try:

@@ -136,7 +136,7 @@ class ApiPurgeTests(Base):
         svc = mock.Mock()
         order = []
         svc.disable_voucher.side_effect = lambda c: order.append('off')
-        svc.release_devices.side_effect = lambda c, m: order.append('free')
+        svc.release_devices.side_effect = lambda c, m, **kw: order.append('free')
         with mock.patch('core.mikrotik.MikroTikService') as M, \
                 mock.patch('core.voucher_bin.remove_with_service', side_effect=lambda s, c: (order.append('delete'), (c, []))[1]):
             M.return_value.connect.return_value = svc
