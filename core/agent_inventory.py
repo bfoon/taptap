@@ -674,6 +674,8 @@ def _rebuild_topology_and_analysis(router, snap, now, topology=True):
         from .wan_analysis import analyze_sections
         snap.load_balancing = analyze_sections(router, sections, interfaces=data['interfaces'])
         snap.save(update_fields=['load_balancing', 'updated_at'])
+        from .wan_analysis import alarm
+        alarm(router, snap.load_balancing)          # a line that stops customers: the owner hears it now
         from django.core.cache import cache
         cache.delete(f'tt:lb:{router.pk}')        # the live view shows the new analysis at once
     except Exception:

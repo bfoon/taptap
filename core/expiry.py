@@ -545,7 +545,9 @@ def sweep(
             router_id__in=list(watched)
         )
         .exclude(
-            router_removal__in=('queued', 'removed'),
+            # a removal still on its way does not free the phones in time: they are freed here at once, and the
+            # per-code gate (LINK_REQUEUE_SECONDS) keeps it to one switch-off per voucher
+            router_removal='removed',
         )
     )
 
@@ -656,8 +658,9 @@ def sweep(
     return summary
 
 
-def _queue_link(router, vouchers):
-    """TapTap Link batch disable for newly/previously expired vouchers."""
+def _queue_link(router, vouchers, macs=None):
+    """TapTap Link batch disable for newly/previously expired vouchers. ``macs``: {voucher pk: [MAC]} read before
+    the voucher's devices were forgotten (core/expiry_purge.py); otherwise read now."""
     from .linkops import send
 
     names = [
@@ -694,7 +697,8 @@ def _queue_link(router, vouchers):
                     'reason': 'expired',
                     # phones to free even when the router already dropped the session (no active / cookie left)
                     # (never a phone already locked to a NEW voucher — it may be at the login page right now)
-                    'macs': sorted({m for v in vouchers if v.code in part for m in spare_macs(v, voucher_macs(v))})[:300],
+                    'macs': sorted({m for v in vouchers if v.code in part
+                                    for m in spare_macs(v, (macs or {}).get(v.pk) if macs and v.pk in macs else voucher_macs(v))})[:300],
                 },
                 label=(
                     f'Switch off {len(part)} voucher'

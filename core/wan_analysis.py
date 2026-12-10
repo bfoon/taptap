@@ -97,6 +97,7 @@ def current_load_balancing(snap, router=None):
     from .models import RouterConfigSnapshot
     RouterConfigSnapshot.objects.filter(pk=snap.pk).update(load_balancing=fresh)
     snap.load_balancing = fresh
+    alarm(router or snap.router, fresh)
     try:
         from django.core.cache import cache
         cache.delete(f'tt:lb:{snap.router_id}')        # the live view must not keep serving the old answer
@@ -111,3 +112,22 @@ def for_router(router):
     from .models import RouterConfigSnapshot
     snap = RouterConfigSnapshot.objects.filter(router=router).first()
     return current_load_balancing(snap, router) if snap else {}
+
+
+def alarm(router, lb):
+    """Tell the owner at once when the analysis finds a line that stops customers (routeros_analysis.line_dangers).
+    Once per problem per router every 6 hours. Never raises."""
+    try:
+        dangers = (lb or {}).get('dangers') or []
+        if not dangers or not getattr(router, 'business_id', None):
+            return 0
+        from .notify import notify
+        n = 0
+        for d in dangers:
+            if notify(router.business, 'line_danger', f'{router.name}: an internet line is stopping customers',
+                      d['text'], severity='critical', link=f'/routers/{router.pk}/internet/', key=f'line:{router.pk}:{d["key"]}'):
+                n += 1
+        return n
+    except Exception:
+        logger.exception('line danger alarm for %s', router)
+        return 0

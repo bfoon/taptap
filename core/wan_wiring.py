@@ -454,3 +454,11 @@ def link_body(p):
         raise ValueError('Nothing to repair.')
     out.append(f':log warning "TapTap: wiring of {iface} repaired through TapTap Link"')
     return '; '.join(out)
+
+
+def lines_managed(router):
+    """True when TapTap's Internet lines setup runs this router's lines (a new line must then add no route of its own)."""
+    try:
+        return router.wan_setup.status in ('active', 'pending')
+    except Exception:
+        return False

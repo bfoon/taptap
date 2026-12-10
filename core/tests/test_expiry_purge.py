@@ -63,8 +63,12 @@ class LinkPurgeTests(Base):
         inc.refresh_from_db()
         self.assertEqual(inc.status, 'ended')
         self.assertEqual([r['user'] for r in cache.get(f'tt:linkactive:{self.link.pk}')], ['NEW1'])
-        # no second "switch off" command for a voucher that is being removed
-        self.assertFalse(AgentCommand.objects.filter(router=self.link, kind='hotspot_users_disable').exists())
+        # its phones are freed AT ONCE in the voucher lane (with the MAC read before the devices were forgotten):
+        # a phone whose session the router already ended must get its login page back now, not after the removal
+        fast = AgentCommand.objects.get(router=self.link, kind='hotspot_users_disable')
+        self.assertEqual(fast.params['names'], ['OLD999'])
+        self.assertIn(PHONE, fast.params['macs'])
+        self.assertIn(f'$drop m="{PHONE}"', agent.command_body(fast))
 
         # the router confirms → archived, kept in TapTap
         voucher_bin.link_ack(cmd, True)

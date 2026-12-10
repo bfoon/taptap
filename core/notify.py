@@ -41,6 +41,7 @@ EVENTS = OrderedDict([
     ('voucher_shared', ('Voucher used on too many devices', 'A voucher was seen on more devices than its plan allows (and warned, if automatic).', 'instant', 'warning', 'Hotspot')),
     ('session_enforced', ('Expired voucher disconnected', 'Automatic fixes of sessions whose voucher ran out or was disabled.', 'digest', 'info', 'Hotspot')),
     ('router_schedule', ('Scheduled restart / shutdown', 'Heads-up before a scheduled router restart or shutdown, and whether it came back (Routers → Schedules).', 'instant', 'info', 'Routers')),
+    ('line_danger', ('An internet line stops customers', 'A new or changed line breaks logins: a default route with no health check next to TapTap\u2019s lines, or a modem on the customers\u2019 network.', 'instant', 'critical', 'Routers')),
     ('sync_failed', ('Router sync fails', 'A full synchronisation could not finish.', 'instant', 'warning', 'Routers')),
     ('backup_done', ('Backup saved', 'Manual and nightly router backups.', 'digest', 'info', 'Routers')),
     ('backup_failed', ('Backup failed', 'A router backup could not be saved.', 'instant', 'warning', 'Routers')),
@@ -50,7 +51,7 @@ EVENTS = OrderedDict([
     ('stock_low', ('Voucher stock running low', 'A plan has fewer than 20 unsold vouchers (checked each morning).', 'digest', 'warning', 'Business')),
     ('subscription', ('TapTap subscription ending', 'Reminder 3 days and 1 day before your subscription ends.', 'instant', 'warning', 'Business')),
 ])
-COOLDOWN_MIN = {'router_offline': 15, 'router_online': 15, 'router_unstable': 60, 'link_outage': 60, 'device_offline': 30, 'device_online': 30, 'link_ip_change': 360,
+COOLDOWN_MIN = {'line_danger': 360, 'router_offline': 15, 'router_online': 15, 'router_unstable': 60, 'link_outage': 60, 'device_offline': 30, 'device_online': 30, 'link_ip_change': 360,
                 'link_rejected': 60, 'fit_monitor': 5, 'traffic_guard': 30, 'stock_low': 1440, 'subscription': 1440}
 SEVERITY_COLOR = {'critical': '#d64545', 'warning': '#f59e0b', 'info': '#1769e0', 'good': '#18a66a'}
 

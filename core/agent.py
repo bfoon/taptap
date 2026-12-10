@@ -1048,8 +1048,14 @@ def _catalogue_body(cmd):
                     f'else={{ /interface bridge port set [find interface={name()}] bridge={rs(p["bridge"])} }}')
         return f'/interface bridge port remove [find interface={name()}]'
     if k == 'wan_dhcp_nat':
+        # A new line never ties with the lines TapTap manages: RouterOS's default DHCP route (distance 1, no health
+        # check) took about half of all connections — TapTap Link's check-ins too — and kept them on the new line
+        # even when it had no internet: customers could not log in. With a TapTap lines setup it adds no route
+        # (Internet lines adds it as a line, health-checked); without one it is a backup at distance 10.
+        route = 'add-default-route=no' if p.get('managed') else 'add-default-route=yes default-route-distance=10'
         return (f':if ([:len [/interface bridge port find interface={name()}]] > 0) do={{ /interface bridge port remove [find interface={name()}] }}; '
-                f':if ([:len [/ip dhcp-client find interface={name()}]] = 0) do={{ /ip dhcp-client add interface={name()} disabled=no comment="TapTap WAN" }}; '
+                f':if ([:len [/ip dhcp-client find interface={name()}]] = 0) do={{ /ip dhcp-client add interface={name()} disabled=no {route} use-peer-dns=no comment="TapTap WAN" }} '
+                f'else={{ /ip dhcp-client set [find interface={name()}] disabled=no {route} }}; '
                 f':if ([:len [/ip firewall nat find chain=srcnat action=masquerade out-interface={name()}]] = 0) do={{ /ip firewall nat add chain=srcnat action=masquerade out-interface={name()} comment="TapTap WAN" }}')
     if k == 'binding_remove':
         return f'/ip hotspot ip-binding remove [find mac-address={name("mac")}]'

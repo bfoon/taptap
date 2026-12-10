@@ -294,13 +294,28 @@ def run(qs=None, now=None):
                         .defer('business__logo_data').order_by('expires_at', 'pk')[:size])
         if not vouchers:
             continue
+        # Phones first, at once: read every MAC while the voucher still knows its devices, and free them in the fast
+        # voucher lane (switch off + end sessions + drop from Wi-Fi so the login page comes back). Only DELETING the
+        # user waits in the clean-up lane. The first version forgot the devices first and freed the phones only with
+        # the slow removal: a phone whose session the router had already ended stayed "connected" with no internet
+        # and no login page — QR code included — until the removal finally left.
+        from .expiry import _queue_link, voucher_macs
         macs = {}
         for v in vouchers:
             try:
-                macs[v.pk] = forget_devices(v, now, via)
+                macs[v.pk] = voucher_macs(v)
+            except Exception:
+                macs[v.pk] = []
+        if via == 'TapTap Link':
+            try:
+                _queue_link(router, vouchers, macs)
+            except Exception:
+                logger.exception('expiry purge: free the phones on %s', router.name)
+        for v in vouchers:
+            try:
+                macs[v.pk] = sorted(set(macs[v.pk]) | set(forget_devices(v, now, via)))
             except Exception:
                 logger.exception('expiry purge: forget devices of %s', v.code)
-                macs[v.pk] = []
         try:
             if via == 'TapTap Link':
                 out['sent'] += _remove_link(router, vouchers, macs)

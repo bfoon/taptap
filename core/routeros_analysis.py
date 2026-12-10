@@ -23,7 +23,7 @@ STATUS_RE = re.compile(r'(\S+)\s+(reachable|unreachable|recursive)(?:\s+via\s+(\
 MAX_RECURSION = 4
 # Bump whenever the analysis changes: saved analyses made by older code are redone (core/wan_analysis.py).
 # 2 = recursive gateways (1.1.1.1 / 8.8.8.8 check hosts) resolve to the real ISP port.
-ANALYSIS_VERSION = 6      # 6: FastTrack guard must sit above the FastTrack rule
+ANALYSIS_VERSION = 7      # 6: FastTrack guard must sit above the FastTrack rule; 7: line dangers
 # 5 = a recursive default route whose check host has no route of its own (gateway=8.8.8.8, no 8.8.8.8/32) is no
 #     longer drawn as a line called "8.8.8.8": it belongs to the one WAN port left without a route, shown as
 #     state 'broken' (or, when that cannot be told, as a broken route — never as an extra Internet line).
@@ -232,6 +232,85 @@ def _route_source(route, iface, interfaces):
     if truthy(g(route, 'dynamic', default='no')):
         return 'dynamic'
     return 'static'
+
+
+def _iface_of(route):
+    """The port a default route leaves through, from its immediate gateway or its gateway%port."""
+    for key in ('immediate-gw', 'gateway'):
+        v = str(g(route, key))
+        if '%' in v:
+            return v.rsplit('%', 1)[1].strip()
+    return ''
+
+
+def line_dangers(routes=None, dhcp_clients=None, addresses=None, hotspot_servers=None):
+    """Two ways a new internet line silently breaks customers — both seen after "I connected my second link":
+
+    * ``unchecked_tie``: TapTap manages the lines (health-checked routes), and another default route — usually a DHCP
+      client added by hand or by the old quick recipe, which adds its own route at distance 1 — sits at the SAME (or a
+      better) distance with no health check. RouterOS then sends about half of all connections out of it (all, when
+      better), TapTap Link's own check-ins included, and never moves them back if that line has no real internet.
+    * ``customer_net``: a line's modem handed the router an address in the customers' own network (the HotSpot
+      network), or a DHCP client runs on the HotSpot port itself — customers and the modem clash, logins fail.
+    Returns [{'key', 'port', 'text'}]."""
+    out = []
+    defaults = []
+    for r in routes or []:
+        if str(g(r, 'dst-address')) not in DEFAULT_DST or truthy(g(r, 'disabled', default='no')):
+            continue
+        table = str(g(r, 'routing-table', 'routing-mark') or 'main')
+        if table != 'main' or not truthy(g(r, 'active', default='true')):
+            continue
+        try:
+            d = int(re.sub(r'\D', '', str(g(r, 'distance', default='1'))) or 1)
+        except ValueError:
+            d = 1
+        defaults.append((d, r))
+    ours = [d for d, r in defaults if str(g(r, 'comment')).startswith('TapTap WAN')]
+    if ours:
+        best = min(ours)
+        for d, r in defaults:
+            if str(g(r, 'comment')).startswith('TapTap') or d > best:
+                continue
+            if str(g(r, 'check-gateway')).strip():
+                continue
+            port = _iface_of(r) or str(g(r, 'gateway')).split('%')[0]
+            share = 'every connection' if d < best else 'about half of all connections'
+            out.append({'key': f'unchecked_tie:{port}', 'port': port, 'text': (
+                f'{port} adds its own default route (distance {d}) next to the lines TapTap manages, with no health check. '
+                f'{share[0].upper() + share[1:]} — TapTap Link\'s own check-ins too — leave through {port}, and if that '
+                f'line has no real internet they fail and nothing moves them back. Customers then cannot log in or '
+                f'browse. Add {port} as a line on the Internet lines page (or set its DHCP client to "add default '
+                f'route: no"), then apply.')})
+    hs_ifaces = {str(g(h, 'interface')) for h in hotspot_servers or [] if not truthy(g(h, 'disabled', default='no'))}
+    customer = []
+    for a in addresses or []:
+        if str(g(a, 'interface')) in hs_ifaces and not truthy(g(a, 'disabled', default='no')):
+            try:
+                customer.append(ipaddress.ip_interface(str(g(a, 'address'))).network)
+            except ValueError:
+                pass
+    for c in dhcp_clients or []:
+        if truthy(g(c, 'disabled', default='no')):
+            continue
+        port = str(g(c, 'interface'))
+        if port in hs_ifaces:
+            out.append({'key': f'customer_net:{port}', 'port': port, 'text': (
+                f'A DHCP client runs on {port}, the port your HotSpot customers use. A modem plugged into the customer '
+                f'side hands out its own addresses there: phones get the modem as gateway, skip the login page and '
+                f'cannot enter vouchers. Plug the modem into a free port that is not part of the customer bridge.')})
+            continue
+        try:
+            net = ipaddress.ip_interface(str(g(c, 'address'))).network
+        except ValueError:
+            continue
+        hit = next((x for x in customer if x.overlaps(net)), None)
+        if hit:
+            out.append({'key': f'customer_net:{port}', 'port': port, 'text': (
+                f'The modem on {port} gave the router {net}, the same network as your HotSpot customers ({hit}). '
+                f'Customers and the modem clash: logins and browsing fail. Change the modem\'s LAN range (e.g. to '
+                f'192.168.100.0/24) or the HotSpot network.')})
+    return out
 
 
 def analyze_wan(routes=None, mangle=None, bonding=None, routing_tables=None, routing_rules=None,
@@ -677,8 +756,11 @@ def analyze_wan(routes=None, mangle=None, bonding=None, routing_tables=None, rou
     if down:
         warnings.append('Down: ' + ', '.join(l['label'] for l in down))
 
+    dangers = line_dangers(routes, dhcp_clients, addresses, hotspot_servers)
+    warnings = [d['text'] for d in dangers] + warnings      # the ones that stop customers come first
     return {
         'version': ANALYSIS_VERSION,
+        'dangers': dangers,
         'method': method,
         'description': description,
         'configured': method not in {'Single WAN', 'No default route'},

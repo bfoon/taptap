@@ -800,7 +800,8 @@ def router_quick_recipe(request,pk):
         from .linkops import send, QUEUED
         try:
             if recipe=='wan_dhcp_nat':
-                send(router,'wan_dhcp_nat',{'name':iface},label=f'{iface}: DHCP WAN with NAT',user=request.user);RouterInterfaceRole.objects.update_or_create(router=router,interface_name=iface,defaults={'role':'wan'})
+                from .wan_wiring import lines_managed
+                send(router,'wan_dhcp_nat',{'name':iface,'managed':lines_managed(router)},label=f'{iface}: DHCP WAN with NAT',user=request.user);RouterInterfaceRole.objects.update_or_create(router=router,interface_name=iface,defaults={'role':'wan'})
             elif recipe in ('enable','disable'):
                 send(router,'interface_set',{'name':iface,'enabled':recipe=='enable'},label=f'{recipe.capitalize()} {iface}',user=request.user)
                 if recipe=='disable': RouterInterfaceRole.objects.update_or_create(router=router,interface_name=iface,defaults={'role':'disabled'})

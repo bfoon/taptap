@@ -540,17 +540,24 @@ class MikroTikService:
             ports.remove(id=row['id'])
         return len(rows)
 
-    def configure_wan_dhcp_nat(self, interface_name):
-        """Explicit quick recipe: enable port, remove it from bridge, add DHCP client + masquerade."""
+    def configure_wan_dhcp_nat(self, interface_name, managed=None):
+        """Explicit quick recipe: enable port, remove it from bridge, add DHCP client + masquerade.
+
+        The line never ties with the lines TapTap manages (see agent.command_body 'wan_dhcp_nat'): with a TapTap
+        Internet lines setup it adds no default route; without one it is a backup at distance 10."""
+        if managed is None:
+            from .wan_wiring import lines_managed
+            managed = lines_managed(self.router)
+        route = {'add_default_route': 'no'} if managed else {'add_default_route': 'yes', 'default_route_distance': '10'}
         self.set_interface_disabled(interface_name, False)
         removed = self.remove_bridge_port(interface_name)
         dhcp = self.resource('/ip/dhcp-client')
         existing = dhcp.get(interface=interface_name)
         if existing:
-            dhcp.set(id=existing[0]['id'], disabled='no')
+            dhcp.set(id=existing[0]['id'], disabled='no', **route)
             dhcp_action = 'updated'
         else:
-            dhcp.add(interface=interface_name, disabled='no', add_default_route='yes', use_peer_dns='yes')
+            dhcp.add(interface=interface_name, disabled='no', use_peer_dns='no', **route)
             dhcp_action = 'created'
         nat = self.resource('/ip/firewall/nat')
         rules = nat.get(chain='srcnat')
