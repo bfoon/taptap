@@ -1361,6 +1361,11 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
         raise ValueError('Invalid binding type.')
     if kind == 'bridge_port' and (params or {}).get('bridge') and not NAME_RE.match(str(params['bridge'])):
         raise ValueError('Invalid bridge name.')
+    if kind in COALESCE_FROM:
+        try:
+            _coalesce_time(router, params)
+        except Exception:
+            logger.debug('coalesce time corrections on %s', router, exc_info=True)
     mins = minutes or DEFAULT_EXPIRY.get(kind, 60)
     cmd = AgentCommand.objects.create(
         router=router,
@@ -1373,6 +1378,76 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
     if user:
         log(router.business, 'TapTap Link', f'{router.name}: queued {cmd.label}', router=router)
     return cmd
+
+
+# ─────────── time corrections: the newest wins (never a backlog) ───────────
+# A time correction ("limit-uptime = …") is a state, not an event: only the newest one per user matters. On a slow
+# router the same users were corrected again before the last correction had left — plan times every minute
+# (core/plan_limits.py) and router-time repairs after every inventory — and 518 such commands piled up in the
+# voucher lane of one router. Voucher commands leave oldest first, so every new voucher and every customer at the
+# login page waited behind them ("Waiting for the router"). Now a newer write for a user takes that user out of the
+# corrections still waiting, a waiting backlog is compacted at check-in, and corrections ride behind the other
+# voucher work.
+LIMIT_KINDS = ('hotspot_users_limit', 'hotspot_users_time')
+COALESCE_FROM = ('hotspot_users',) + LIMIT_KINDS
+
+
+def _row_names(params):
+    return {str(u.get('n', '')).upper() for u in (params or {}).get('users') or [] if isinstance(u, dict) and u.get('n')}
+
+
+def _coalesce_time(router, params):
+    """Take the users of a new write out of the time corrections still WAITING (not sent). Returns commands changed."""
+    names = _row_names(params)
+    if not names:
+        return 0
+    changed = 0
+    for c in AgentCommand.objects.filter(router=router, status='queued', kind__in=LIMIT_KINDS).only('pk', 'params'):
+        p = dict(c.params or {})
+        rows = p.get('users') or []
+        keep = [u for u in rows if not (isinstance(u, dict) and str(u.get('n', '')).upper() in names)]
+        if len(keep) == len(rows):
+            continue
+        if keep:
+            p['users'] = keep
+            AgentCommand.objects.filter(pk=c.pk, status='queued').update(params=p)
+        else:
+            AgentCommand.objects.filter(pk=c.pk, status='queued').update(
+                status='cancelled', result='Replaced by a newer change for the same vouchers', done_at=timezone.now())
+        changed += 1
+    return changed
+
+
+def compact_time(router, force=False):
+    """Fold the waiting time corrections of a router: the newest row per user stays, emptied commands are cancelled.
+    Runs at check-in (at most once a minute) when more than a few are waiting. Returns commands cancelled."""
+    if not force and not cache.add(f'tt:link:compact:{router.pk}', 1, 60):
+        return 0
+    waiting = list(AgentCommand.objects.filter(router=router, status='queued', kind__in=LIMIT_KINDS)
+                   .order_by('-created_at', '-pk').only('pk', 'params'))
+    if len(waiting) <= 3:
+        return 0
+    seen, cancelled, now = set(), 0, timezone.now()
+    for c in waiting:                                   # newest first: its rows win
+        p = dict(c.params or {})
+        rows = p.get('users') or []
+        keep = []
+        for u in rows:
+            key = str(u.get('n', '')).upper() if isinstance(u, dict) else ''
+            if key and key in seen:
+                continue
+            seen.add(key)
+            keep.append(u)
+        if not keep:
+            AgentCommand.objects.filter(pk=c.pk, status='queued').update(
+                status='cancelled', result='Replaced by a newer correction for the same vouchers', done_at=now)
+            cancelled += 1
+        elif len(keep) != len(rows):
+            p['users'] = keep
+            AgentCommand.objects.filter(pk=c.pk, status='queued').update(params=p)
+    if cancelled:
+        logger.info('Link queue of %s: %s stale time correction(s) folded away', router, cancelled)
+    return cancelled
 
 
 def _customer_first(router=None):
@@ -1884,6 +1959,10 @@ def build_response(router, url):
         # Voucher commands still travel one batch at a time, so their order on the router is kept.
         voucher_only = True
     from .agent_inventory import send_function
+    try:
+        compact_time(router)
+    except Exception:
+        logger.debug('compact time corrections on %s', router, exc_info=True)
     parts, size, helper, voucher_work = [], 0, False, False
     pending = AgentCommand.objects.filter(router=router, status='queued')
     turn_key = f'tt:link:lastv:{router.pk}'
@@ -1910,7 +1989,11 @@ def build_response(router, url):
     # (Picked out in Python: excluding a JSON key in SQL also drops every row WITHOUT that key — bin removals.)
     cleanup = [c.pk for c in pending.filter(kind='hotspot_users_remove').only('pk', 'params')
                if (c.params or {}).get('reason') == 'expired']
-    rows = (list(pending.filter(kind__in=VOUCHER_KINDS).exclude(pk__in=cleanup).order_by('created_at')[:40])
+    # Time corrections ride behind the other voucher work (a newer write for the same user already took that user
+    # out of them — see _coalesce_time — so the order cannot put an old limit over a new one).
+    lane = pending.filter(kind__in=VOUCHER_KINDS).exclude(pk__in=cleanup)
+    rows = (list(lane.exclude(kind__in=LIMIT_KINDS).order_by('created_at')[:40])
+            + list(lane.filter(kind__in=LIMIT_KINDS).order_by('created_at')[:20])
             + list(pending.filter(pk__in=cleanup).order_by('created_at')[:1]) + list(others[:40]))
     keep = 0                    # room kept after the vouchers for work that must get through this time
     if not voucher_only:

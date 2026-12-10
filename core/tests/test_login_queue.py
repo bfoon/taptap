@@ -188,3 +188,54 @@ class FastTrackGuardPosition(Base):
             self.skipTest('analysis needs routes to call this PCC')
         self.assertFalse(warn(above))
         self.assertTrue(warn(below))
+
+
+@override_settings(CACHES=CACHE)
+class TimeCorrectionsNeverPileUp(Base):
+    """518 'hotspot_users_limit' commands waited on one router: new vouchers and logins waited behind them."""
+
+    def limit(self, rows, minutes_ago=0):
+        c = link.queue(self.router, 'hotspot_users_limit', {'users': [{'n': n, 'lim': lim} for n, lim in rows], 'profiles': []},
+                       label='Give users their plan')
+        if minutes_ago:
+            old(c, minutes_ago)
+        return c
+
+    def test_the_same_users_corrected_again_replace_the_waiting_correction(self):
+        first = self.limit([('AAA', '1h'), ('BBB', '1h')], minutes_ago=5)
+        self.limit([('AAA', '2h'), ('BBB', '2h')])
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'cancelled')
+        self.assertEqual(AgentCommand.objects.filter(kind='hotspot_users_limit', status='queued').count(), 1)
+
+    def test_a_partial_overlap_keeps_the_other_users(self):
+        first = self.limit([('AAA', '1h'), ('CCC', '1h')], minutes_ago=5)
+        self.limit([('AAA', '2h')])
+        first.refresh_from_db()
+        self.assertEqual([u['n'] for u in first.params['users']], ['CCC'])
+
+    def test_an_existing_backlog_is_folded_at_check_in(self):
+        rows = [('U%03d' % i, '1h') for i in range(10)]
+        for k in range(50):                               # the same 10 users, queued 50 times (as on Hap Ax3)
+            AgentCommand.objects.create(router=self.router, kind='hotspot_users_limit', label='x',
+                                        params={'users': [{'n': n, 'lim': lim} for n, lim in rows], 'profiles': []},
+                                        expires_at=timezone.now() + timedelta(hours=1))
+        self.assertEqual(link.compact_time(self.router, force=True), 49)
+        self.assertEqual(AgentCommand.objects.filter(kind='hotspot_users_limit', status='queued').count(), 1)
+
+    def test_a_new_voucher_leaves_before_an_older_correction_backlog(self):
+        for i in range(30):
+            self.limit([('OLD%02d' % i, '1h')], minutes_ago=60 - i)
+        self.voucher('NEW123', mikrotik_sync_status='Pending')
+        link.push_pending_vouchers(self.router)
+        script = link.build_response(self.router, URL)
+        self.assertIn('NEW123', script)
+        if 'OLD00' in script:
+            self.assertLess(script.index('NEW123'), script.index('OLD00'))
+
+    def test_a_voucher_push_takes_its_user_out_of_an_older_correction(self):
+        first = self.limit([('SAME1', '1h'), ('OTHER', '1h')], minutes_ago=5)
+        link.queue(self.router, 'hotspot_users', {'users': [{'n': 'SAME1', 'p': 'SAME1'}], 'profiles': [], 'ids': []},
+                   label='Send 1 voucher')
+        first.refresh_from_db()
+        self.assertEqual([u['n'] for u in first.params['users']], ['OTHER'])
