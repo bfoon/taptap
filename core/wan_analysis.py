@@ -116,7 +116,13 @@ def for_router(router):
 
 def alarm(router, lb):
     """Tell the owner at once when the analysis finds a line that stops customers (routeros_analysis.line_dangers).
-    Once per problem per router every 6 hours. Never raises."""
+    Once per problem per router every 6 hours. Never raises.
+    Also lets Line fit look at the lines (core/line_fit.auto: first time, new ports, or once a day)."""
+    try:
+        from .line_fit import auto
+        auto(router)
+    except Exception:
+        logger.debug('line fit auto', exc_info=True)
     try:
         dangers = (lb or {}).get('dangers') or []
         if not dangers or not getattr(router, 'business_id', None):

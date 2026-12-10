@@ -23,7 +23,7 @@ STATUS_RE = re.compile(r'(\S+)\s+(reachable|unreachable|recursive)(?:\s+via\s+(\
 MAX_RECURSION = 4
 # Bump whenever the analysis changes: saved analyses made by older code are redone (core/wan_analysis.py).
 # 2 = recursive gateways (1.1.1.1 / 8.8.8.8 check hosts) resolve to the real ISP port.
-ANALYSIS_VERSION = 7      # 6: FastTrack guard must sit above the FastTrack rule; 7: line dangers
+ANALYSIS_VERSION = 8      # 6: FastTrack guard above FastTrack; 7: line dangers; 8: crossed health checks
 # 5 = a recursive default route whose check host has no route of its own (gateway=8.8.8.8, no 8.8.8.8/32) is no
 #     longer drawn as a line called "8.8.8.8": it belongs to the one WAN port left without a route, shown as
 #     state 'broken' (or, when that cannot be told, as a broken route — never as an extra Internet line).
@@ -243,7 +243,7 @@ def _iface_of(route):
     return ''
 
 
-def line_dangers(routes=None, dhcp_clients=None, addresses=None, hotspot_servers=None):
+def line_dangers(routes=None, dhcp_clients=None, addresses=None, hotspot_servers=None, hints=None):
     """Two ways a new internet line silently breaks customers — both seen after "I connected my second link":
 
     * ``unchecked_tie``: TapTap manages the lines (health-checked routes), and another default route — usually a DHCP
@@ -282,6 +282,21 @@ def line_dangers(routes=None, dhcp_clients=None, addresses=None, hotspot_servers
                 f'line has no real internet they fail and nothing moves them back. Customers then cannot log in or '
                 f'browse. Add {port} as a line on the Internet lines page (or set its DHCP client to "add default '
                 f'route: no"), then apply.')})
+    # ``crossed_check``: a health-check address of the Internet lines setup (8.8.8.8 checks ether1) pinned by an OLDER
+    # route — hand-made or from an earlier TapTap ("TapTap check Starlink 2") — to ANOTHER port. Each line is then
+    # tested through the other modem: a dead line looks alive and customers keep being sent into it.
+    for host, want in (hints or {}).items():
+        for r in routes or []:
+            if str(g(r, 'dst-address')) != f'{host}/32' or truthy(g(r, 'disabled', default='no')):
+                continue
+            if str(g(r, 'routing-table', 'routing-mark') or 'main') != 'main' or str(g(r, 'comment')).startswith('TapTap WAN'):
+                continue
+            port = _iface_of(r)
+            if port and want and port != want and truthy(g(r, 'active', default='true')):
+                out.append({'key': f'crossed_check:{host}', 'port': want, 'text': (
+                    f'{host} is the health check of {want}, but an older route ("{g(r, "comment") or "no comment"}") sends it out '
+                    f'of {port}. {want} is then tested through the other modem: if {want} fails, customers keep being sent '
+                    'into it. Apply the Internet lines setup again — TapTap switches the old route off (undoable).')})
     hs_ifaces = {str(g(h, 'interface')) for h in hotspot_servers or [] if not truthy(g(h, 'disabled', default='no'))}
     customer = []
     for a in addresses or []:
@@ -756,7 +771,7 @@ def analyze_wan(routes=None, mangle=None, bonding=None, routing_tables=None, rou
     if down:
         warnings.append('Down: ' + ', '.join(l['label'] for l in down))
 
-    dangers = line_dangers(routes, dhcp_clients, addresses, hotspot_servers)
+    dangers = line_dangers(routes, dhcp_clients, addresses, hotspot_servers, hints)
     warnings = [d['text'] for d in dangers] + warnings      # the ones that stop customers come first
     return {
         'version': ANALYSIS_VERSION,

@@ -176,6 +176,12 @@ def progress(router, now=None):
         elif status in {'undone', 'failed'}:
             setup.confirm_by = None
         setup.save()
+        if status == 'active':
+            try:   # new routes on the router: check every line's packet size and port power at once (core/line_fit.py)
+                from .line_fit import FitError, start as fit_start
+                fit_start(router, None, fix=True, auto=True)
+            except Exception as exc:
+                logger.info('Line fit after the lines change on %s: %s', router, exc)
         if status in {'active', 'undone'} or stage == 'undone':
             # read the router again: the load-balancing view and Line Hub work from TapTap's copy of its menus
             try:

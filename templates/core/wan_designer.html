@@ -9,6 +9,9 @@
 {# Speed & main line: each line's speed, TapTap ↔ router, which line is main — by hand or automatic (core/line_speed.py) #}
 <section class="ls" id="lineSpeed" aria-label="Speed and main line"></section>
 
+{# Line fit: every line's packet size and port power, checked and fixed on the router; restarts (core/line_fit.py) #}
+<section class="lf card border-0 shadow-sm mb-3" id="lineFit" aria-label="Line fit"></section>
+
 {# Line Hub: every gateway live, who is on which line, moves, NAT / firewall / DHCP / TapTap's line (core/line_hub.py) #}
 <section class="lh" id="lineHub" aria-label="Gateway control room"></section>
 
@@ -69,6 +72,7 @@
 <script id="wanUrls" type="application/json">{"detect":"{% url 'wan_detect' router.id %}","preview":"{% url 'wan_preview' router.id %}","apply":"{% url 'wan_apply' router.id %}","confirm":"{% url 'wan_confirm' router.id %}","undo":"{% url 'wan_undo' router.id %}","status":"{% url 'wan_status' router.id %}","router":"{{ router.name|escapejs }}"}</script>
 <script id="doctorUrls" type="application/json">{"status":"{% url 'wan_doctor_status' router.id %}","check":"{% url 'wan_doctor_check' router.id %}","install":"{% url 'wan_doctor_install' router.id %}","remove":"{% url 'wan_doctor_remove' router.id %}","fix":"{% url 'wan_doctor_fix' router.id %}","router":"{{ router.name|escapejs }}"}</script>
 <script id="lsUrls" type="application/json">{"state":"{% url 'line_speed' router.id %}","live":"{% url 'line_speed_live' router.id %}","tests":"{% url 'line_speed_tests' router.id %}","main":"{% url 'line_speed_preview' router.id %}"}</script>
+<script id="lfUrls" type="application/json">{"fit":"{% url 'line_fit' router.id %}","router":"{{ router.name|escapejs }}"}</script>
 <script id="lhUrls" type="application/json">{"state":"{% url 'line_hub' router.id %}","pulse":"{% url 'line_hub_pulse' router.id %}","action":"{% url 'line_hub_action' router.id %}","move":"{% url 'line_hub_move' router.id %}","doctor":"{% url 'wan_doctor_fix' router.id %}","router":"{{ router.name|escapejs }}","router_id":{{ router.id }}}</script>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/wan-designer.js' %}?v=4"></script><script src="{% static 'js/wan-doctor.js' %}?v=3"></script><script src="{% static 'js/line-board.js' %}?v=1"></script><script src="{% static 'js/line-hub.js' %}?v=3"></script><script src="{% static 'js/line-speed.js' %}?v=1"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/wan-designer.js' %}?v=4"></script><script src="{% static 'js/wan-doctor.js' %}?v=3"></script><script src="{% static 'js/line-board.js' %}?v=1"></script><script src="{% static 'js/line-hub.js' %}?v=3"></script><script src="{% static 'js/line-speed.js' %}?v=1"></script><script src="{% static 'js/line-fit.js' %}?v=1"></script>{% endblock %}

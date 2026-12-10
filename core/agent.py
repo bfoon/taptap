@@ -1255,6 +1255,9 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
         elif p.get('kind') in LINE_KINDS:                # built by TapTap itself (core/line_speed.py); checked again here
             from .line_speed import validate as line_validate
             line_validate(p.get('kind'), p)
+        elif p.get('kind') == 'linefit':                 # built by TapTap itself (core/line_fit.py); checked again here
+            from .line_fit import validate as fit_validate
+            fit_validate(p)
         else:
             clean = clean_params(p.get('kind'), p)       # raises ValueError on anything odd
             if p.get('target') != clean.get('target') or any(p.get(k) != v for k, v in clean.items()):
@@ -1645,7 +1648,14 @@ def handle_poll(agent, data, ip, url):
     agent.identity = str(data.get('id', ''))[:120]
     agent.ros_version = str(data.get('ver', ''))[:60]
     agent.board = str(data.get('board', ''))[:80]
+    before_up = agent.uptime
     agent.uptime = str(data.get('up', ''))[:40]
+    if not first:
+        try:   # uptime went down: the router restarted (a power cut, most of the time) — the owner is told (core/line_fit.py)
+            from .line_fit import note_uptime
+            note_uptime(router, before_up, agent.uptime, now)
+        except Exception:
+            logger.debug('restart check %s', router, exc_info=True)
     for f, key in (('cpu_load', 'cpu'), ('memory_free', 'mf'), ('memory_total', 'mt'), ('active_sessions', 'n')):
         try:
             setattr(agent, f, int(str(data.get(key, '')).strip() or 0))
