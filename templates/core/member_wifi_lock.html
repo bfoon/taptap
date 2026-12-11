@@ -1,0 +1,63 @@
+{% extends 'core/base.html' %}{% load static %}
+{% block title %}Wi-Fi router lock — Members — TapTap{% endblock %}{% block heading %}Members{% endblock %}
+{% block extra_head %}<style>
+.wl-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.7rem;margin-bottom:1rem}
+.wl-kpi{background:var(--panel,#fff);border:1px solid var(--border,#e3e9f1);border-radius:16px;padding:.8rem 1rem}
+.wl-kpi small{display:block;color:#64748b;font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em}.wl-kpi b{font-size:1.5rem}
+.wl-card{background:var(--panel,#fff);border:1px solid var(--border,#e3e9f1);border-radius:18px;padding:1rem 1.1rem;margin-bottom:1rem}
+.wl-card h3{font-size:1rem;font-weight:800;margin:0 0 .25rem;display:flex;gap:.45rem;align-items:center}.wl-card h3 i{color:#1769e0}
+.wl-card p.lead{font-size:.84rem;color:#64748b;margin:0 0 .8rem}
+@media (max-width:640px){.wl-kpis{grid-template-columns:1fr}}
+</style>{% endblock %}
+{% block content %}
+<div class="mb-2"><a href="{% url 'members' %}" class="small text-decoration-none"><i class="bi bi-arrow-left"></i> All members</a></div>
+<div class="wl-card">
+  <h3><i class="bi bi-router"></i> Wi-Fi router lock</h3>
+  <p class="lead mb-0">A locked member’s login works only through their own Wi-Fi router (its MAC and/or IP address as your router sees it).
+    Shared with someone somewhere else, it is refused on the login page and disconnected within seconds — so they buy a voucher instead.
+    Nothing changes on your routers: TapTap enforces it on MikroTik and EasyHotSpot alike.</p>
+</div>
+<div class="wl-kpis">
+  <div class="wl-kpi"><small>Members locked</small><b>{{ locked }}</b></div>
+  <div class="wl-kpi"><small>Logins from other places stopped</small><b>{{ stopped }}</b></div>
+  <div class="wl-kpi"><small>Possibly shared, not locked</small><b class="{% if radar %}text-danger{% endif %}">{{ radar|length }}</b></div>
+</div>
+
+<div class="wl-card">
+  <h3><i class="bi bi-radar"></i> Sharing radar</h3>
+  <p class="lead">Members seen in the last 7 days at more places (MAC addresses) than their plan has devices. Lock them to the router of their next login —
+    the place they really live or work — and the others stop.</p>
+  {% if radar %}<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Member</th><th>Places seen</th><th>Devices allowed</th><th>Last seen</th><th></th></tr></thead><tbody>
+  {% for r in radar %}<tr><td><a href="{% url 'member_detail' r.v.id %}#wifi-lock" class="fw-bold">{{ r.v.code }}</a> <small class="text-secondary">{{ r.v.customer_name }}</small></td>
+    <td><span class="badge text-bg-danger">{{ r.places }}</span></td><td>{{ r.allowed }}</td><td class="small">{{ r.last|timesince }} ago</td>
+    <td class="text-end">{% if can_support %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="learn"><input type="hidden" name="member" value="{{ r.v.id }}">
+      <button class="btn btn-sm btn-outline-danger py-0"><i class="bi bi-lock"></i> Lock to next login</button></form>{% endif %}
+      <a class="btn btn-sm btn-outline-secondary py-0" href="{% url 'member_detail' r.v.id %}#wifi-lock">Choose router</a></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="small text-secondary mb-0"><i class="bi bi-check-circle text-success"></i> No member was seen at more places than they have devices.</p>{% endif %}
+</div>
+
+<div class="wl-card">
+  <h3><i class="bi bi-card-checklist"></i> Member Plan rules</h3>
+  <p class="lead">Lock every member of a plan to the router(s) of their first login(s), automatically. Members who connect straight to your own Wi-Fi
+    (no router of their own) are recognised by their phone instead — give them as many routers as devices.</p>
+  {% if plans %}<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Plan</th><th>Lock members to their first router · recognise by · how many routers</th></tr></thead><tbody>
+  {% for p in plans %}<tr><td class="fw-bold">{{ p.name }} <small class="text-secondary d-block fw-normal">{{ p.max_devices }} device{{ p.max_devices|pluralize }}</small></td>
+    <td>{% if can_create %}<form method="post" class="d-flex flex-wrap align-items-center gap-2">{% csrf_token %}<input type="hidden" name="action" value="plan_rule"><input type="hidden" name="plan" value="{{ p.id }}">
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" role="switch" name="learn_first" value="1" id="pr{{ p.id }}" {% if p.wl_rule.learn_first %}checked{% endif %}><label class="form-check-label small" for="pr{{ p.id }}">{% if p.wl_rule.learn_first %}On{% else %}Off{% endif %}</label></div>
+      <select name="match" class="form-select form-select-sm w-auto"><option value="mac" {% if p.wl_rule.match != 'mac_ip' and p.wl_rule.match != 'ip' %}selected{% endif %}>MAC</option><option value="mac_ip" {% if p.wl_rule.match == 'mac_ip' %}selected{% endif %}>MAC and IP</option><option value="ip" {% if p.wl_rule.match == 'ip' %}selected{% endif %}>IP</option></select>
+      <input type="number" name="places" min="1" max="{{ max_places }}" value="{{ p.wl_rule.places|default:1 }}" class="form-control form-control-sm" style="width:4.5rem" aria-label="Routers">
+      <div class="form-check m-0"><input class="form-check-input" type="checkbox" name="apply_now" value="1" id="pa{{ p.id }}"><label class="form-check-label small" for="pa{{ p.id }}">also current members</label></div>
+      <button class="btn btn-sm btn-dark">Save</button></form>{% else %}{% if p.wl_rule.learn_first %}On · {{ p.wl_rule.get_match_display }} · {{ p.wl_rule.places }}{% else %}Off{% endif %}{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="small text-secondary mb-0">No active Member Plans.</p>{% endif %}
+</div>
+
+<div class="wl-card">
+  <h3><i class="bi bi-lock"></i> Locked members</h3>
+  {% if locks %}<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Member</th><th>Routers</th><th>Stopped</th><th>Last stopped</th></tr></thead><tbody>
+  {% for lk in locks %}<tr><td><a href="{% url 'member_detail' lk.member_id %}#wifi-lock" class="fw-bold">{{ lk.member.code }}</a>{% if lk.from_plan %} <small class="badge text-bg-light">plan rule</small>{% endif %}</td>
+    <td class="small font-monospace">{% for p in lk.places.all %}{{ p.label|default:"" }} {{ p.mac }}{% if p.mac and p.ip %} / {% endif %}{{ p.ip }}{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="text-secondary font-sans-serif"><i class="bi bi-magic"></i> learning at next login</span>{% endfor %}</td>
+    <td>{% if lk.refused %}<span class="badge text-bg-warning">{{ lk.refused }}</span>{% else %}0{% endif %}</td>
+    <td class="small">{% if lk.last_refused_at %}{{ lk.last_refused_at|timesince }} ago <span class="font-monospace text-secondary">{{ lk.last_refused_mac }} {{ lk.last_refused_ip }}</span>{% else %}—{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="small text-secondary mb-0">No member is locked yet. Open a member › <b>Wi-Fi router lock</b>, or use the radar and plan rules above.</p>{% endif %}
+</div>
+{% endblock %}

@@ -416,6 +416,11 @@ def watch_router(router, force=False):
                 summary['locked_out'] = enforce_sessions(router, lock_rows, svc=svc)
             except Exception:
                 logger.exception('device lock on %s', router.name)
+            try:      # members locked to their own Wi-Fi router (core/member_wifi_lock.py)
+                from .member_wifi_lock import enforce as wifi_lock
+                summary['wifi_locked_out'] = wifi_lock(router, lock_rows, svc=svc)
+            except Exception:
+                logger.exception('wifi lock on %s', router.name)
 
         incidents = {(i.username.upper(), i.mac_address.upper()): i for i in
                      SessionIncident.objects.filter(router=router, status__in=['open', 'ignored'])}

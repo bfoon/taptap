@@ -275,6 +275,10 @@ def portal_check(request, slug):
     lock = device_lock.claim(v, mac=data.get('mac', ''), fp=data.get('fp', ''), source='portal', hints=device_lock.online_hints(v))
     if not lock.allowed:
         return JsonResponse(device_lock.portal_block(v, lock.message), status=403)
+    from .member_wifi_lock import portal_block as wifi_block     # members locked to their own Wi-Fi router
+    wb = wifi_block(v, data.get('mac', ''), data.get('ip', '')) if v.is_member else None
+    if wb:
+        return JsonResponse(wb, status=403)
     stale_wait = device_lock.release_stale(v, data.get('mac', ''))   # its own old session would block the router login
     PortalPage.objects.filter(pk=page.pk).update(connects=page.connects + 1)
     if data.get('fp'):

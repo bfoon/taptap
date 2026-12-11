@@ -2114,6 +2114,11 @@ def ingest_sessions(router, rows, now):
             enforce_sessions(router, lock_rows)
         except Exception:
             logger.exception('device lock (link) on %s', router)
+        try:      # members locked to their own Wi-Fi router (core/member_wifi_lock.py)
+            from .member_wifi_lock import enforce as wifi_lock
+            wifi_lock(router, lock_rows)
+        except Exception:
+            logger.exception('wifi lock (link) on %s', router)
     business = router.business
     open_ = {(i.username.upper(), i.mac_address.upper()): i for i in SessionIncident.objects.filter(router=router, status__in=['open', 'ignored'])}
     grace = timedelta(minutes=business.enforce_grace_minutes or 0)

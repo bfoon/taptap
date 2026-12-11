@@ -39,6 +39,7 @@ from . import views_profiles as vprof
 from . import views_chat as vchat
 from . import views_members as vmem
 from . import views_member_detail as vmd
+from . import views_wifi_lock as vwl
 from . import page_presence as ppres
 from . import views_topology as vtopo
 from . import views_geo as vgeo
@@ -219,6 +220,7 @@ urlpatterns = [
     # Support › Help Center guides
     path('support/guides/<slug:slug>/',vhelp.support_guide,name='support_guide'),
     # Members (username + password logins), agent cash-flow statements, batch receipts
+    path('members/wifi-lock/',vwl.member_wifi_lock,name='member_wifi_lock'),
     path('members/',vmem.members,name='members'), path('members/<int:pk>/',vmd.member_detail,name='member_detail'), path('presence/ping/',ppres.ping,name='page_presence_ping'), path('presence/leave/',ppres.leave,name='page_presence_leave'), path('members/<int:pk>/support/',vmd.member_support,name='member_support'), path('members/<int:pk>/password/',vmem.member_password,name='member_password'),
     path('vouchers/<int:pk>/live/',vinstant.voucher_live,name='voucher_live'),   # the live router badge (core/instant.py)
     path('members/<int:pk>/to-voucher/',vmconv.member_to_voucher,name='member_to_voucher'), path('members/converted/<int:pk>/restore/',vmconv.member_restore,name='member_restore'),

@@ -139,7 +139,7 @@ html[data-theme="dark"] .md-paused{background:#13233a;border-color:#244a7a}html[
 {% endif %}
 {% if can_support %}{% include 'core/partials/wifi_callers.html' %}{% endif %}
 
-<nav class="md-nav" aria-label="Sections"><a href="#pause"><i class="bi bi-pause-circle"></i> Pause</a><a href="#access"><i class="bi bi-key"></i> Password &amp; access</a><a href="#devices"><i class="bi bi-phone"></i> Devices</a>
+<nav class="md-nav" aria-label="Sections"><a href="#pause"><i class="bi bi-pause-circle"></i> Pause</a><a href="#access"><i class="bi bi-key"></i> Password &amp; access</a><a href="#devices"><i class="bi bi-phone"></i> Devices</a>{% if wifi %}<a href="#wifi-lock"><i class="bi bi-router"></i> Wi-Fi lock{% if wifi.lock.enabled %} <i class="bi bi-lock-fill text-success"></i>{% endif %}</a>{% endif %}
   <a href="#details"><i class="bi bi-person-lines-fill"></i> Details</a><a href="#billing"><i class="bi bi-receipt"></i> Billing</a><a href="#security"><i class="bi bi-shield-lock"></i> Security</a>
   <a href="#notes"><i class="bi bi-sticky"></i> Notes</a><a href="#history"><i class="bi bi-clock-history"></i> History</a>{% if convert and can_create %}<a href="#to-voucher"><i class="bi bi-ticket-perforated"></i> Change to voucher</a>{% endif %}</nav>
 
@@ -230,6 +230,58 @@ html[data-theme="dark"] .md-paused{background:#13233a;border-color:#244a7a}html[
   {% if can_support and bindings %}<form method="post" action="{% url 'member_support' v.id %}" class="d-flex gap-2" data-confirm="Free every device slot of {{ v.code }}? Their devices are signed out and the next devices to log in take the slots.">{% csrf_token %}<input type="hidden" name="action" value="devices">
     <input class="form-control form-control-sm" name="reason" placeholder="Why, e.g. new phone"><button class="btn btn-sm btn-outline-danger text-nowrap"><i class="bi bi-arrow-counterclockwise"></i> Free all slots</button></form>{% endif %}
 </section>
+
+<!-- ── Wi-Fi router lock (core/member_wifi_lock.py) ── -->
+{% if wifi %}{% with lk=wifi.lock %}
+<section class="md-card wide" id="wifi-lock">
+  <h3><i class="bi bi-router"></i> Wi-Fi router lock {% if lk.enabled %}<span class="md-pill stock"><i class="bi bi-lock-fill"></i> On</span>{% else %}<span class="md-pill expired">Off</span>{% endif %}</h3>
+  <p class="lead">Lock {{ v.code }} to their own Wi-Fi router: the login then works only through it. Shared with a friend somewhere else, it is refused on the
+    login page and disconnected within seconds — so the friend buys a voucher. A home router plugged into your network shows up with <b>its</b> MAC and IP address.</p>
+  {% if lk.enabled and lk.refused %}<div class="alert alert-warning py-2 small mb-2"><i class="bi bi-shield-exclamation"></i> <b>{{ lk.refused }} login{{ lk.refused|pluralize }} from other places stopped</b>{% if lk.last_refused_at %} · last {{ lk.last_refused_at|timesince }} ago from <code>{{ lk.last_refused_mac|default:"?" }}</code> {{ lk.last_refused_ip }}{% endif %}.</div>{% endif %}
+  {% if lk.enabled and lk.learn and not wifi.places %}<div class="alert alert-info py-2 small mb-2"><i class="bi bi-magic"></i> Waiting for {{ v.code }}’s next login — the router it comes from becomes theirs{% if lk.from_plan %} (rule of their Member Plan){% endif %}.</div>{% endif %}
+  {% if can_support %}
+  <form method="post" action="{% url 'member_support' v.id %}" id="wlForm">{% csrf_token %}<input type="hidden" name="action" value="wifi_lock">
+    <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" role="switch" name="enabled" id="wlOn" value="1" {% if lk.enabled or not lk %}checked{% endif %}><label class="form-check-label" for="wlOn">Lock is on</label></div>
+      <label class="d-flex align-items-center gap-2 m-0">Recognise the router by
+        <select class="form-select form-select-sm w-auto" name="match" id="wlMatch">
+          <option value="mac" {% if not lk or lk.match == 'mac' %}selected{% endif %}>MAC address (recommended)</option>
+          <option value="mac_ip" {% if lk.match == 'mac_ip' %}selected{% endif %}>MAC and IP address</option>
+          <option value="ip" {% if lk.match == 'ip' %}selected{% endif %}>IP address only</option></select></label>
+    </div>
+    <div class="table-responsive"><table class="table table-sm align-middle mb-1" id="wlRows"><thead><tr><th>Name</th><th data-wl="mac">Router MAC</th><th data-wl="ip">Router IP · network · range</th><th></th></tr></thead><tbody>
+    {% for p in wifi.places %}<tr><td><input class="form-control form-control-sm" name="place_label" value="{{ p.label }}" maxlength="60" placeholder="Home, shop…"></td>
+      <td data-wl="mac"><input class="form-control form-control-sm font-monospace" name="place_mac" value="{{ p.mac }}" placeholder="1C:3B:F3:12:AB:7E"></td>
+      <td data-wl="ip"><input class="form-control form-control-sm font-monospace" name="place_ip" value="{{ p.ip }}" placeholder="10.5.50.23"></td>
+      <td class="small text-secondary text-nowrap">{% if p.learned %}<i class="bi bi-magic"></i> learned{% endif %}{% if p.last_ok_at %} · used {{ p.last_ok_at|timesince }} ago{% endif %}
+        <button type="button" class="btn btn-sm btn-link text-danger p-0 ms-1" data-wl-del title="Remove"><i class="bi bi-x-lg"></i></button></td></tr>{% endfor %}
+    {% for _ in wifi.blank_rows %}<tr><td><input class="form-control form-control-sm" name="place_label" maxlength="60" placeholder="Home, shop…"></td>
+      <td data-wl="mac"><input class="form-control form-control-sm font-monospace" name="place_mac" placeholder="1C:3B:F3:12:AB:7E"></td>
+      <td data-wl="ip"><input class="form-control form-control-sm font-monospace" name="place_ip" placeholder="10.5.50.23 · 10.5.60.0/24 · 10.5.50.10-10.5.50.20"></td><td></td></tr>{% endfor %}
+    </tbody></table></div>
+    <button type="button" class="btn btn-sm btn-link px-0 mb-2" id="wlAdd"><i class="bi bi-plus-lg"></i> Another router</button>
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+      <div class="form-check m-0"><input class="form-check-input" type="checkbox" name="learn" id="wlLearn" value="1" {% if lk.learn %}checked{% endif %}><label class="form-check-label fw-normal" for="wlLearn">Learn the router of their next login</label></div>
+      <label class="d-flex align-items-center gap-1 m-0 fw-normal small">up to <input type="number" class="form-control form-control-sm" style="width:4.2rem" name="max_places" min="1" max="{{ wifi.max_places }}" value="{{ lk.max_places|default:1 }}"> router(s)</label>
+    </div>
+    <div class="form-text mb-2" id="wlHint"></div>
+    <button class="btn btn-sm btn-dark"><i class="bi bi-lock"></i> Save Wi-Fi lock</button>
+    {% if lk.enabled %}<button class="btn btn-sm btn-outline-secondary" form="wlOff"><i class="bi bi-unlock"></i> Turn off</button>{% endif %}
+  </form>
+  {% if lk.enabled %}<form method="post" action="{% url 'member_support' v.id %}" id="wlOff">{% csrf_token %}<input type="hidden" name="action" value="wifi_lock_off"></form>{% endif %}
+  {% endif %}
+  <h6 class="small fw-bold mt-3 mb-1"><i class="bi bi-geo"></i> Where {{ v.code }} connected from (30 days)</h6>
+  {% if wifi.seen %}<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>MAC</th><th>IP</th><th>On</th><th>Last seen</th><th></th></tr></thead><tbody>
+  {% for s in wifi.seen %}<tr><td class="font-monospace small">{{ s.mac }}</td><td class="font-monospace small">{{ s.ip|default:"—" }}</td><td class="small">{{ s.router.name|default:"—" }}</td>
+    <td class="small">{{ s.last_seen|timesince }} ago <span class="text-secondary">· {{ s.seen }}×</span></td>
+    <td class="text-end">{% if lk.enabled and s.allowed %}<span class="badge text-bg-success"><i class="bi bi-check2"></i> allowed</span>{% elif can_support %}
+      <form method="post" action="{% url 'member_support' v.id %}" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="wifi_lock_here"><input type="hidden" name="sighting" value="{{ s.id }}"><input type="hidden" name="match" value="{{ lk.match|default:'mac' }}">
+        <button class="btn btn-sm btn-outline-primary py-0"><i class="bi bi-lock"></i> Lock to this</button></form>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="small text-secondary mb-0">Not seen yet — places appear here as soon as live sync sees {{ v.code }} online.</p>{% endif %}
+  <p class="small mt-2 mb-0"><a href="{% url 'member_wifi_lock' %}"><i class="bi bi-radar"></i> Sharing radar &amp; plan rules</a></p>
+</section>
+{% endwith %}{% endif %}
 
 <!-- ── Details ── -->
 <section class="md-card" id="details">
@@ -400,6 +452,19 @@ html[data-theme="dark"] .md-paused{background:#13233a;border-color:#244a7a}html[
 <script>(function(){var i=document.getElementById('tvConfirm'),b=document.getElementById('tvGo');if(!i||!b)return;i.addEventListener('input',function(){b.disabled=i.value.trim().toLowerCase()!==i.dataset.must;});})();</script>{% endif %}
 {% endblock %}
 {% block scripts %}{% if v.router and can_support %}<script src="{% static 'js/lanes.js' %}?v=1"></script>{% endif %}<script>
+(function(){
+  // Wi-Fi router lock: show the columns the chosen match uses, add/remove router rows
+  var m=document.getElementById('wlMatch'),rows=document.getElementById('wlRows');if(!m||!rows)return;
+  var hint=document.getElementById('wlHint');
+  var tips={mac:'The router’s MAC never changes — the safest choice. Every phone behind the member’s router uses it.',
+    mac_ip:'Both must match. Give the router a fixed IP (static DHCP lease) first, or the lock breaks when its IP changes.',
+    ip:'Use for a network or range that belongs to the member (e.g. their own VLAN). A single IP can be handed to someone else by DHCP.'};
+  function show(){var v=m.value;rows.querySelectorAll('[data-wl]').forEach(function(el){el.hidden=(v==='mac'&&el.dataset.wl==='ip')||(v==='ip'&&el.dataset.wl==='mac');});hint.textContent=tips[v]||'';}
+  m.addEventListener('change',show);show();
+  document.getElementById('wlAdd').addEventListener('click',function(){var b=rows.querySelector('tbody'),last=b.lastElementChild;if(!last||b.children.length>={{ wifi.max_places|default:5 }})return;
+    var r=last.cloneNode(true);r.querySelectorAll('input').forEach(function(i){i.value='';});var t=r.lastElementChild;t.innerHTML='';b.appendChild(r);show();});
+  rows.addEventListener('click',function(e){var d=e.target.closest('[data-wl-del]');if(!d)return;var tr=d.closest('tr');tr.querySelectorAll('input').forEach(function(i){i.value='';});tr.hidden=true;});
+})();
 (function(){
   // Pause: schedule or now; date or days-left
   var act=document.getElementById('pauseAction'),btn=document.getElementById('pauseBtn'),later=document.getElementById('pauseLater');

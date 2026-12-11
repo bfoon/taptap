@@ -1529,3 +1529,4 @@ from .models_wave_pay import HotspotLease, LeaseListing, PayoutNumber, PlatformW
 from .models_community import (CommunityFollow, CommunityImage, CommunityMember, CommunityNotice, CommunityPost,  # noqa: E402,F401
                               CommunityReaction, CommunityReply, CommunityReport, CommunitySpace, CommunityVote)
 from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest, LinkRelayPair, LinkRelayStatus, SocialRelayBlock, SocialRelayNode, SocialRelayTx  # noqa: E402,F401
+from .models_wifi_lock import MemberWifiLock, MemberWifiPlace, MemberWifiSighting, PlanWifiLock  # noqa: E402,F401

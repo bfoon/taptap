@@ -63,7 +63,8 @@ html[data-theme="dark"] .plan-lock-note,html[data-theme="dark"] .locked-note{bac
 
 <section class="member-plan-shell" id="member-plans">
   <div class="member-plan-head"><div><h3>Member Plans</h3><p>These plans are only for members. They do not appear in the normal voucher-plan list.</p></div>
-    {% if 'plans.manage' in tt_perms %}<button class="btn btn-primary btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#planModal" data-plan-new="1"><i class="bi bi-plus-lg"></i> Create Member Plan</button>{% endif %}
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-dark btn-sm" href="{% url 'member_wifi_lock' %}" title="Lock members to their own Wi-Fi router; see who shares"><i class="bi bi-router"></i> Wi-Fi lock &amp; sharing radar</a>
+    {% if 'plans.manage' in tt_perms %}<button class="btn btn-primary btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#planModal" data-plan-new="1"><i class="bi bi-plus-lg"></i> Create Member Plan</button>{% endif %}</div>
   </div>
   {% if plan_rows %}<div class="member-plan-grid">
     {% for pr in plan_rows %}{% with p=pr.plan %}<article class="member-plan-card {% if not p.active %}inactive{% endif %}{% if p.lock_kind %} locked lk-{{ p.lock_kind }}{% endif %}">

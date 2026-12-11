@@ -354,6 +354,32 @@ def unlock_on_router(voucher):
     _router_mac(voucher, '')
 
 
+def remove_session(router, voucher, mac, svc=None, label=''):
+    """Remove one MAC's session and login cookie of a voucher/member from its router (raises on failure).
+    TapTap Link routers get it as a queued command; others through the API (svc, or a connection of its own)."""
+    from .voucher_history import channel
+    if svc is None and channel(router) == 'TapTap Link':
+        from .linkops import send
+        send(router, 'hotspot_kick', {'user': voucher.code, 'mac': mac}, label=label or f'Remove {mac} from {voucher.code}', minutes=30)
+        return
+    own = svc is None
+    if own:
+        from .mikrotik import MikroTikService
+        svc = MikroTikService(router).connect()
+    try:
+        act = svc.resource('/ip/hotspot/active')
+        for row in act.get(user=voucher.code):
+            if norm_mac(row.get('mac-address')) == mac:
+                act.remove(id=row['id'])
+        cookies = svc.resource('/ip/hotspot/cookie')
+        for c in cookies.get(user=voucher.code):
+            if norm_mac(c.get('mac-address')) == mac:
+                cookies.remove(id=c['id'])
+    finally:
+        if own:
+            svc.close()
+
+
 def kick(router, voucher, mac, session_id='', svc=None, quiet=False):
     """Disconnect one foreign device from a voucher (keeps the locked devices online)."""
     if protected_member(voucher):
@@ -363,27 +389,7 @@ def kick(router, voucher, mac, session_id='', svc=None, quiet=False):
         return False
     cache.set(key, 1, KICK_EVERY)       # every live pass, so a refused phone cannot sit on the voucher
     try:
-        from .voucher_history import channel
-        if svc is None and channel(router) == 'TapTap Link':
-            from .linkops import send
-            send(router, 'hotspot_kick', {'user': voucher.code, 'mac': mac}, label=f'Remove {mac} from {voucher.code} (locked voucher)', minutes=30)
-        else:
-            own = svc is None
-            if own:
-                from .mikrotik import MikroTikService
-                svc = MikroTikService(router).connect()
-            try:
-                act = svc.resource('/ip/hotspot/active')
-                for row in act.get(user=voucher.code):
-                    if norm_mac(row.get('mac-address')) == mac:
-                        act.remove(id=row['id'])
-                cookies = svc.resource('/ip/hotspot/cookie')
-                for c in cookies.get(user=voucher.code):
-                    if norm_mac(c.get('mac-address')) == mac:
-                        cookies.remove(id=c['id'])
-            finally:
-                if own:
-                    svc.close()
+        remove_session(router, voucher, mac, svc=svc, label=f'Remove {mac} from {voucher.code} (locked voucher)')
     except Exception as exc:
         logger.info('kick %s from %s: %s', mac, voucher.code, exc)
         return False

@@ -264,6 +264,24 @@ safely even when the filter list is empty.
   a server-side warning (UDP blocked, wrong endpoint, interface down).
 * The manager picks the same iptables backend (nft/legacy) as the host's Docker.
 
+## Members locked to their own Wi-Fi router (`/members/wifi-lock/`)
+
+Members who share their username and password cost voucher sales. A member can be locked to their own Wi-Fi router —
+its MAC, its IP (or a network / range), or both, as the router sees it (a home router plugged into the hotspot does
+NAT, so every phone behind it shows its MAC and IP).
+
+* **Portal:** a login from another place is refused ("This membership works on its own Wi-Fi").
+* **Live sync:** a locked member's session from anywhere else is removed with its cookie after two readings in a row —
+  on MikroTik (API or TapTap Link command) and EasyHotSpot boxes alike. Nothing changes on the router.
+* **Learning:** lock a member to the router of their next login(s); **plan rule:** every member of a Member Plan is
+  locked to the router of their first login. **Sharing radar:** members seen at more places (MACs) than their plan
+  has devices in the last 7 days. Member page › *Wi-Fi router lock* shows where they connected from, with
+  "Lock to this".
+* Members stay protected from every other automatic disconnection (`device_lock.protected_member`).
+
+Code: `core/member_wifi_lock.py`, `core/views_wifi_lock.py`, migration `0154_member_wifi_lock`
+(the three pending memberpaymentintent/memberportalevent field changes are again left out).
+
 ## EHS Social relay — EasyHotSpot boxes behind NAT reach each other
 
 EasyHotSpot boxes on an EHS Social network (the LBE ledger) check in at `/api/appliance/v1/social-relay/` with

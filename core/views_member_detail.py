@@ -136,7 +136,13 @@ def member_detail(request, pk):
         wifi_callers = callers_for_voucher(v.business, v)
     except Exception:
         wifi_callers = []
+    try:                                          # Wi-Fi router lock (core/member_wifi_lock.py)
+        from .member_wifi_lock import page_data
+        wifi = page_data(v)
+    except Exception:
+        wifi = None
     return render(request, 'core/member_detail.html', {
+        'wifi': wifi,
         'wifi_callers': wifi_callers,
         'shield': shield,
         'v': v, 'plan': plan, 'pref': pref, 'email': (pref.email if pref else ''),
@@ -178,7 +184,8 @@ def member_support(request, pk):
     anchor = {'pause_now': 'pause', 'unpause': 'pause', 'schedule': 'pause', 'schedule_resume': 'pause', 'cancel': 'pause',
               'password': 'access', 'portal_link': 'access', 'portal_signout': 'access', 'wifi_signout': 'access',
               'devices': 'devices', 'block': 'security', 'unblock': 'security', 'details': 'details', 'plan': 'details',
-              'note': 'notes', 'charge': 'billing', 'waive': 'billing'}.get(act, '')
+              'note': 'notes', 'charge': 'billing', 'waive': 'billing',
+              'wifi_lock': 'wifi-lock', 'wifi_lock_here': 'wifi-lock', 'wifi_lock_off': 'wifi-lock'}.get(act, '')
     back = redirect(reverse('member_detail', args=[v.pk]) + (f'#{anchor}' if anchor else ''))
     try:
         if act == 'pause_now':
@@ -265,6 +272,24 @@ def member_support(request, pk):
                     charge, due = ma.waive_charge(v, request.POST.get('charge'), reason=reason, user=user)
                     messages.success(request, f'{charge.label}: {charge.currency}{due:,.2f} waived.')
             except ma.BalanceError as exc:
+                raise ms.SupportError(str(exc))
+        elif act in ('wifi_lock', 'wifi_lock_here', 'wifi_lock_off'):
+            if not _can(request, 'vouchers.support'):
+                raise ms.SupportError('Your role cannot change the Wi-Fi router lock.')
+            from . import member_wifi_lock as wl
+            try:
+                if act == 'wifi_lock':
+                    lock = wl.save(v, request.POST, user=user)
+                    messages.success(request, f'{v.code} can now only connect through {wl.describe(lock)}'
+                                              + (' — the router of their next login is learned.' if lock.learn and not lock.places.exists() else '.')
+                                     if lock.enabled else f'Wi-Fi router lock of {v.code} is off.')
+                elif act == 'wifi_lock_here':
+                    lock = wl.lock_here(v, request.POST.get('sighting'), user=user, match=request.POST.get('match', 'mac'))
+                    messages.success(request, f'{v.code} can now only connect through {wl.describe(lock)}.')
+                else:
+                    wl.turn_off(v, user=user)
+                    messages.success(request, f'Wi-Fi router lock of {v.code} is off — they can log in anywhere again.')
+            except wl.LockError as exc:
                 raise ms.SupportError(str(exc))
         elif act == 'note':
             ms.add_note(v, request.POST.get('text', ''), user=user)
