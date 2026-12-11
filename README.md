@@ -264,6 +264,13 @@ safely even when the filter list is empty.
   a server-side warning (UDP blocked, wrong endpoint, interface down).
 * The manager picks the same iptables backend (nft/legacy) as the host's Docker.
 
+## EHS Social relay — EasyHotSpot boxes behind NAT reach each other
+
+EasyHotSpot boxes on an EHS Social network (the LBE ledger) check in at `/api/appliance/v1/social-relay/` with
+their TapTap token: they hand in blocks and signed transactions, take in the other boxes', and download heavier
+chains. TapTap checks hashes and signatures and cannot alter anything. Plain HTTPS on the web container; apply with
+`python manage.py migrate`. See `APPLY-social-relay.md`.
+
 ## Chat: calls, secure screen sharing and photos
 
 **Calls** — 📞 voice and 🎥 video in direct messages and TapTap Support (support calls ring every active agent; the first to answer takes it). The call runs in its own small window, so you can keep using TapTap while you talk; a green pill on every TapTap tab shows the call and brings the window back. If pop-ups are blocked, the call opens over the page instead.

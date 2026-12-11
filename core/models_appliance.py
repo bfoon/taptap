@@ -117,3 +117,51 @@ class LinkRelayStatus(models.Model):
 
     def __str__(self):
         return f'Link relay · {self.heartbeat_at}'
+
+
+# ─────────────────────────── EHS Social relay (core/social_relay.py) ───────────────────────────
+class SocialRelayNode(models.Model):
+    """An EasyHotSpot box taking part in an EHS Social network, as it last checked in through TapTap.
+
+    `node` is the box's ledger key; the box proves it holds the key on every check-in."""
+    node = models.CharField(max_length=64, unique=True)
+    router = models.ForeignKey('core.Router', on_delete=models.CASCADE, related_name='social_nodes')
+    chain = models.CharField(max_length=64, db_index=True, help_text='Hash of the network\'s block 0')
+    network = models.CharField(max_length=80, blank=True)
+    name = models.CharField(max_length=80, blank=True)
+    height = models.BigIntegerField(default=0)
+    td = models.BigIntegerField(default=0, help_text='Weight of the box\'s chain (the heaviest chain wins)')
+    head = models.CharField(max_length=64, blank=True)
+    first_seen = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(db_index=True)
+
+    def __str__(self):
+        return f'{self.name or self.node[:12]} · {self.network} · block {self.height}'
+
+
+class SocialRelayBlock(models.Model):
+    """A ledger block a box handed in. Hash and signature are checked on arrival; the boxes check the rest."""
+    chain = models.CharField(max_length=64)
+    hash = models.CharField(max_length=64)
+    height = models.BigIntegerField()
+    prev = models.CharField(max_length=64)
+    body = models.TextField()
+    router = models.ForeignKey('core.Router', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['chain', 'hash'], name='social_relay_block_once')]
+        indexes = [models.Index(fields=['chain', 'height'], name='social_relay_block_h')]
+
+
+class SocialRelayTx(models.Model):
+    """A signed transaction passed from one box to the others of its network (kept a day)."""
+    chain = models.CharField(max_length=64)
+    hash = models.CharField(max_length=64)
+    node = models.CharField(max_length=64, help_text='The box that handed it in')
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['chain', 'hash'], name='social_relay_tx_once')]
+        indexes = [models.Index(fields=['chain', 'id'], name='social_relay_tx_feed')]

@@ -9,6 +9,7 @@ from . import views_help as vhelp
 from . import views_ads, views_ports, views_live, views_traffic, views_missing, views_link
 from . import appliance
 from . import link_relay
+from . import social_relay
 from . import views_link_relay as vlr
 from . import views_router_move as vmove
 from . import views_server as vserver
@@ -167,6 +168,8 @@ urlpatterns = [
     path('appliance/release/<str:token>/',appliance.release_page,name='appliance_release'),
     path('api/appliance/v1/link-relay/alloc',link_relay.api_alloc,name='link_relay_alloc'), path('api/appliance/v1/link-relay/release',link_relay.api_release,name='link_relay_release'),
     path('api/appliance/v1/link-relay/health',link_relay.api_health,name='link_relay_health'),
+    path('api/appliance/v1/social-relay/hello',social_relay.api_hello,name='social_relay_hello'), path('api/appliance/v1/social-relay/blocks',social_relay.api_blocks,name='social_relay_blocks'),
+    path('api/appliance/v1/social-relay/networks',social_relay.api_networks,name='social_relay_networks'),
     path('api/agent/v1/poll',views_link.agent_poll,name='agent_poll'), path('api/agent/v1/ack',views_link.agent_ack,name='agent_ack'),
     path('api/agent/v1/inventory',views_link.agent_inventory,name='agent_inventory'), path('api/agent/v1/probe',views_link.agent_probe,name='agent_probe'), path('api/agent/v1/nettest',views_link.agent_nettest,name='agent_nettest'), path('api/agent/v1/cleanup',views_link.agent_cleanup,name='agent_cleanup'), path('api/agent/v1/hello',views_link.agent_hello,name='agent_hello'), path('api/agent/v1/clock',vclock.agent_clock,name='agent_clock'),
     path('routers/<int:pk>/link/',views_link.router_link,name='router_link'), path('routers/<int:pk>/link/action/',views_link.router_link_action,name='router_link_action'),
