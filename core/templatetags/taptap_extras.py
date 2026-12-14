@@ -317,3 +317,27 @@ def sales_agents_switch(context, active):
         out['n_sales'] = business.sales.filter(sold_at__date=today).count()
         out['n_agents'] = business.agents.filter(active=True).count()
     return out
+
+
+@register.simple_tag
+def ehs_box_help_open():
+    """Platform nav: help requests from EasyHotSpot boxes that wait for TapTap support (core/ehs_fleet.py)."""
+    try:
+        from core.ehs_fleet import open_count
+        return open_count()
+    except Exception:
+        return 0
+
+
+@register.filter
+def iso(value):
+    """An ISO 8601 text (as EasyHotSpot boxes send it) → a datetime the |date filter can show; '' when it is not one."""
+    from django.utils.dateparse import parse_datetime
+    try:
+        d = parse_datetime(str(value or ''))
+    except ValueError:
+        return ''
+    if d is None:
+        return ''
+    from django.utils import timezone as tz
+    return tz.localtime(d) if tz.is_aware(d) else d

@@ -1,0 +1,36 @@
+{% extends 'core/platform/base.html' %}
+{% block title %}Box help — Platform{% endblock %}{% block heading %}Help from EasyHotSpot boxes{% endblock %}
+{% block extra_head %}<style>
+.bh-tabs{display:flex;gap:.4rem;flex-wrap:wrap}.bh-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.28rem .85rem;font-size:.82rem;text-decoration:none;color:#344256;background:#fff}
+.bh-tabs a.on{background:#102033;border-color:#102033;color:#fff}
+.bh-row{display:grid;grid-template-columns:auto 1fr auto;gap:.9rem;align-items:center;padding:.8rem .4rem;border-bottom:1px solid #eef1f5;text-decoration:none;color:inherit}
+.bh-row:hover{background:#f7f9fb}.bh-row:last-child{border-bottom:0}
+.bh-ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:1.1rem;background:#eef4ff;color:#1558b8}
+.bh-ic.urgent{background:#fdeaea;color:#b42323}.bh-ic.solved{background:#e4f7ee;color:#138453}
+.bh-row b{display:block}.bh-row small{color:#6b7c8f}
+.bh-st{font-size:.72rem;font-weight:700;border-radius:999px;padding:.12rem .6rem;white-space:nowrap}
+.bh-st.new{background:#fdeaea;color:#b42323}.bh-st.waiting{background:#fff4dc;color:#9a6200}.bh-st.open{background:#eef4ff;color:#1558b8}.bh-st.solved{background:#e4f7ee;color:#138453}
+</style>{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'platform_boxes' %}"><i class="bi bi-arrow-left"></i> EasyHotSpot boxes</a></p>
+<div class="panel">
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+    <div class="bh-tabs">
+      <a href="?show=open" class="{% if show == 'open' %}on{% endif %}">Open · {{ counts.open }}</a>
+      <a href="?show=mine" class="{% if show == 'mine' %}on{% endif %}">Mine · {{ counts.mine }}</a>
+      <a href="?show=solved" class="{% if show == 'solved' %}on{% endif %}">Solved</a>
+      <a href="?show=all" class="{% if show == 'all' %}on{% endif %}">All</a>
+    </div>
+    <span class="ms-auto small text-secondary">Anyone on a box asks from Help › Ask TapTap support. Every support agent with an email address is told at once; a box on a TapTap account also gets a note in that business's support chat.</span>
+  </div>
+  {% for h in items %}
+  <a class="bh-row" href="{% url 'platform_box_help' h.ref %}">
+    <span class="bh-ic {% if h.status == 'solved' %}solved{% elif h.urgent %}urgent{% endif %}"><i class="bi {% if h.status == 'solved' %}bi-check2{% elif h.urgent %}bi-exclamation-octagon{% else %}bi-life-preserver{% endif %}"></i></span>
+    <span><b>{% if h.urgent and h.status != 'solved' %}<span class="text-danger">Urgent · </span>{% endif %}{{ h.message|truncatechars:120 }}</b>
+      <small><span class="font-monospace">{{ h.ref }}</span> · {{ h.box.name|default:h.box.appliance_id }} · {{ h.business.business_name|default:"not connected to an account" }} · {{ h.get_category_display }}
+        · {{ h.contact_name|default:h.sent_by }}{% if h.assigned_to %} · with {{ h.assigned_to.first_name|default:h.assigned_to.email }}{% endif %}</small></span>
+    <span class="text-end"><span class="bh-st {{ h.status }}">{{ h.get_status_display }}</span><br><small class="text-secondary">{{ h.updated_at|timesince }} ago</small></span>
+  </a>
+  {% empty %}<p class="text-secondary small p-3 mb-0">{% if show == 'solved' %}Nothing solved yet.{% else %}Nobody is waiting. 🎉{% endif %}</p>{% endfor %}
+</div>
+{% endblock %}

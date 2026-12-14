@@ -1,0 +1,91 @@
+{% extends 'core/platform/base.html' %}{% load taptap_extras %}
+{% block title %}{{ hr.ref }} — Box help{% endblock %}{% block heading %}Box help {{ hr.ref }}{% endblock %}
+{% block extra_head %}<style>
+.bh-thread{display:grid;gap:.65rem}.bh-msg{max-width:86%;border-radius:16px;padding:.65rem .9rem;background:#f2f5f9}
+.bh-msg.box{justify-self:start;border-bottom-left-radius:4px}.bh-msg.sup{justify-self:end;background:#102033;color:#e8f0f8;border-bottom-right-radius:4px}
+.bh-msg .who{font-size:.72rem;font-weight:700;display:flex;justify-content:space-between;gap:.8rem;opacity:.8}
+.bh-msg .body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:.15rem}
+.bh-msg .tick{font-size:.7rem;opacity:.75}
+.bh-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:.55rem}.bh-facts div{background:#f7f9fb;border-radius:12px;padding:.5rem .7rem}
+.bh-facts small{display:block;font-size:.64rem;font-weight:800;color:#8a9aab;text-transform:uppercase;letter-spacing:.04em}
+.bh-st{font-size:.75rem;font-weight:700;border-radius:999px;padding:.15rem .65rem}
+.bh-st.new{background:#fdeaea;color:#b42323}.bh-st.waiting{background:#fff4dc;color:#9a6200}.bh-st.open{background:#eef4ff;color:#1558b8}.bh-st.solved{background:#e4f7ee;color:#138453}
+.bh-wan{display:inline-flex;align-items:center;gap:.3rem;border:1px solid #e3e9f1;border-radius:999px;padding:.05rem .5rem;font-size:.75rem;margin:.1rem}
+.bh-wan i{width:7px;height:7px;border-radius:50%;background:#dc2626}.bh-wan i.up{background:#16a34a}
+</style>{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'platform_box_help_list' %}"><i class="bi bi-arrow-left"></i> All help requests</a></p>
+<div class="row g-3">
+  <div class="col-xl-7">
+    <div class="panel mb-3">
+      <div class="d-flex flex-wrap gap-2 align-items-start mb-2">
+        <div class="flex-grow-1"><div class="fw-bold">{% if hr.urgent %}<span class="text-danger"><i class="bi bi-exclamation-octagon"></i> Urgent — customers are offline · </span>{% endif %}{{ hr.get_category_display }}</div>
+          <div class="small text-secondary">Asked {{ hr.asked_at|date:"d M Y H:i" }} by {{ hr.contact_name|default:hr.sent_by|default:"someone on the box" }}{% if hr.page %} on <code>{{ hr.page }}</code>{% endif %}</div></div>
+        <span class="bh-st {{ hr.status }}">{{ hr.get_status_display }}</span>
+      </div>
+      <div class="bh-thread">
+        {% for m in msgs %}<div class="bh-msg {% if m.from_support %}sup{% else %}box{% endif %}">
+          <div class="who"><span>{% if m.from_support %}{{ m.author_name|default:"TapTap support" }}{% else %}{{ m.author_name|default:"The box" }}{% endif %}</span><span>{{ m.created_at|date:"d M H:i" }}</span></div>
+          <div class="body">{{ m.body }}</div>
+          {% if m.from_support %}<div class="tick text-end">{% if m.delivered_at %}<i class="bi bi-check2-all"></i> on the box {{ m.delivered_at|date:"H:i" }}{% else %}<i class="bi bi-clock"></i> waiting for the box's next check-in{% endif %}</div>{% endif %}
+        </div>{% endfor %}
+      </div>
+      <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="action" value="answer">
+        <textarea name="body" rows="4" class="form-control" maxlength="4000" required placeholder="Your answer — it appears on the box's Help page and as a notification there."></textarea>
+        <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+          <button class="btn btn-primary"><i class="bi bi-send"></i> Send to the box</button>
+          <div class="form-check ms-1"><input class="form-check-input" type="checkbox" name="solve" id="bhSolve"><label class="form-check-label small" for="bhSolve">and close it</label></div>
+          <span class="small text-secondary ms-auto">{% if j.online %}The box is online — it gets this within a minute.{% else %}The box is offline — it gets this when it is back.{% endif %}</span>
+        </div>
+      </form>
+      <form method="post" class="d-flex gap-2 mt-3 border-top pt-3">{% csrf_token %}
+        {% if hr.status == "solved" %}<button name="action" value="reopen" class="btn btn-sm btn-light">Open again</button>
+        {% else %}<button name="action" value="solve" class="btn btn-sm btn-outline-success"><i class="bi bi-check2"></i> Close without answering</button>{% endif %}
+        {% if hr.assigned_to != user %}<button name="action" value="take" class="btn btn-sm btn-light"><i class="bi bi-person-check"></i> Take it</button>{% endif %}
+        <span class="small text-secondary ms-auto align-self-center">{% if hr.assigned_to %}With {{ hr.assigned_to.first_name|default:hr.assigned_to.email }}{% else %}Nobody has taken it yet{% endif %}</span>
+      </form>
+    </div>
+    {% if others %}<div class="panel"><div class="panel-head"><div><h3>Earlier requests from this box</h3></div></div>
+      {% for o in others %}<a class="d-flex gap-2 py-1 small text-decoration-none" href="{% url 'platform_box_help' o.ref %}"><code>{{ o.ref }}</code><span class="text-body flex-grow-1">{{ o.message|truncatechars:80 }}</span><span class="text-secondary">{{ o.get_status_display }}</span></a>{% endfor %}
+    </div>{% endif %}
+  </div>
+
+  <div class="col-xl-5">
+    <div class="panel mb-3"><div class="panel-head"><div><h3>Who to call</h3></div></div>
+      <div class="bh-facts">
+        <div><small>Name</small>{{ hr.contact_name|default:"—" }}</div>
+        <div><small>Phone / WhatsApp</small>{% if hr.contact_phone %}<a href="tel:{{ hr.contact_phone }}">{{ hr.contact_phone }}</a>{% else %}—{% endif %}</div>
+        <div><small>Email</small>{% if hr.contact_email %}<a href="mailto:{{ hr.contact_email }}?subject={{ hr.ref|urlencode }}">{{ hr.contact_email }}</a>{% else %}—{% endif %}</div>
+        <div><small>Business</small>{% if box.business %}<a href="{% url 'platform_business' box.business.pk %}">{{ box.business.business_name }}</a>{% else %}{{ box.owner_name|default:"not on an account" }}{% endif %}</div>
+      </div>
+    </div>
+    <div class="panel mb-3"><div class="panel-head"><div><h3><a href="{{ j.url }}">{{ j.name }}</a></h3><p>{{ j.place|default:"place unknown" }} · <span class="font-monospace">{{ box.appliance_id }}</span></p></div>
+      <span class="small {% if j.online %}text-success fw-bold{% else %}text-secondary{% endif %}">{% if j.online %}● working{% else %}offline{% endif %}</span></div>
+      <div class="bh-facts mb-2">
+        <div><small>Updates</small>{{ j.verdict_label }}</div>
+        <div><small>Runs</small><span class="font-monospace">{{ j.commit|default:"?" }}</span></div>
+        <div><small>Online now</small>{{ j.sessions|default_if_none:"—" }}</div>
+        <div><small>Links up</small>{{ j.wans_up }}/{{ j.wans }}</div>
+      </div>
+      <form method="post">{% csrf_token %}<button name="action" value="check_updates" class="btn btn-sm btn-outline-dark" {% if box.wants_update_check %}disabled{% endif %}><i class="bi bi-cloud-arrow-down"></i> {% if box.wants_update_check %}Asked to check for updates{% else %}Ask it to check for updates{% endif %}</button></form>
+    </div>
+    <div class="panel"><div class="panel-head"><div><h3>Health report sent with it</h3><p>{% if health %}As it was at {{ health.at|iso|date:"d M Y H:i"|default:"the time of asking" }}{% else %}The person left it out{% endif %}</p></div></div>
+      {% if health %}
+      <div class="bh-facts mb-2">
+        <div><small>Version</small>v{{ hbox.version|default:"?" }} <span class="font-monospace small">{{ hupd.commit|slice:":8" }}</span></div>
+        <div><small>Updater</small>{{ hupd.state|default:"—" }}{% if hupd.newest_title %}<div class="small">{{ hupd.newest_title|truncatechars:40 }}</div>{% endif %}</div>
+        <div><small>Up for</small>{{ hbox.uptime|duration_short|default:"—" }}</div>
+        <div><small>Load · mem · disk</small>{{ hbox.load|default_if_none:"?" }}% · {{ hbox.mem|default_if_none:"?" }}% · {{ hbox.disk|default_if_none:"?" }}%</div>
+        <div><small>Online then</small>{{ hbox.sessions|default_if_none:"—" }}</div>
+        <div><small>TapTap Link</small>{% if htap.enabled %}{% if htap.last_ok %}OK{% else %}failing{% endif %}{% else %}not connected{% endif %}</div>
+      </div>
+      <div>{% for w in hbox.wans %}<span class="bh-wan"><i class="{% if w.up %}up{% endif %}"></i>{{ w.name }}</span>{% endfor %}</div>
+      {% if hupd.error %}<div class="alert alert-warning small py-2 mt-2 mb-0">Updates: {{ hupd.error }}</div>{% endif %}
+      {% if htap.error %}<div class="alert alert-warning small py-2 mt-2 mb-0">TapTap Link: {{ htap.error }}</div>{% endif %}
+      {% if alerts %}<div class="small fw-bold mt-2">Alerts on the box</div><ul class="small mb-0 ps-3">{% for a in alerts %}<li><span class="{% if a.level == 'critical' %}text-danger{% elif a.level == 'warning' %}text-warning{% endif %}">{{ a.level }}</span> · {{ a.title }} <span class="text-secondary">{{ a.at|iso|date:"d M H:i" }}</span></li>{% endfor %}</ul>{% endif %}
+      <details class="mt-2 small"><summary class="text-secondary">Everything the box sent</summary><pre class="small bg-light p-2 rounded mt-1" style="max-height:300px;overflow:auto">{{ health|pprint }}</pre></details>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

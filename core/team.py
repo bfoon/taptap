@@ -257,6 +257,10 @@ class TeamAccessMiddleware:
         return name
 
     # ── permission gate ──
+    # Platform pages a support agent (not a superuser) may open: the EasyHotSpot fleet and its help requests
+    AGENT_PLATFORM = frozenset({'platform_boxes', 'platform_boxes_api', 'platform_box', 'platform_box_help_list',
+                                'platform_box_help'})
+
     def _gate(self, request):
         if any(request.path.startswith(prefix) for prefix in SKIP_PREFIXES):
             return None
@@ -268,6 +272,9 @@ class TeamAccessMiddleware:
 
         if name and name.startswith('platform_'):
             if not request.user.is_superuser:
+                from .chat import is_agent       # support agents work the help requests of EasyHotSpot boxes too
+                if name in self.AGENT_PLATFORM and is_agent(request.user):
+                    return None
                 return self._deny(request, name)
             return None
 

@@ -1,0 +1,195 @@
+"""Platform › EasyHotSpot boxes (core/ehs_fleet.py): the map of every working box, each box's page, and the help
+requests boxes send. For the TapTap support team: superusers and support agents."""
+from functools import wraps
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.db.models import Count, Q
+from django.http import HttpResponseForbidden, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+
+from . import ehs_fleet as F
+from . import ip_geo
+from .models_fleet import EhsBox, EhsBoxHelp
+from .team import _ip
+
+SHOWS = [('working', 'Working now'), ('behind', 'Behind / updating'), ('failed', 'Update failed'), ('help', 'Asking for help'),
+         ('offline', 'Offline'), ('all', 'All boxes')]
+
+
+def agent_required(view):
+    @login_required
+    @wraps(view)
+    def inner(request, *a, **kw):
+        from .chat import is_agent
+        if not is_agent(request.user):
+            return HttpResponseForbidden('TapTap support team only.')
+        return view(request, *a, **kw)
+    return inner
+
+
+def _audit(request, box, action, details=''):
+    from .models_team import PlatformAudit
+    PlatformAudit.objects.create(actor=request.user, business=box.business if box and box.business_id else None,
+                                 action=action[:80], details=str(details)[:500], ip=_ip(request))
+
+
+def _boxes():
+    return list(EhsBox.objects.select_related('business', 'router')
+                .annotate(open_help=Count('help_requests', filter=~Q(help_requests__status='solved')))
+                .order_by('-last_seen')[:3000])
+
+
+def _filter(boxes, show, q, now):
+    q = (q or '').strip().lower()
+    out = []
+    for b in boxes:
+        on = F.online(b, now)
+        if show == 'working' and not on:
+            continue
+        if show == 'offline' and (on or b.private):
+            continue
+        if show == 'behind' and not (on and b.verdict in ('behind', 'ready', 'installing')):
+            continue
+        if show == 'failed' and b.verdict != 'failed':
+            continue
+        if show == 'help' and not b.open_help:
+            continue
+        if show != 'all' and show != 'help' and b.private:
+            continue
+        if q and q not in ' '.join([b.name, b.hostname, b.appliance_id, b.owner_name, b.ip, b.geo_city, b.geo_country,
+                                    b.business.business_name if b.business_id else '', b.commit]).lower():
+            continue
+        out.append(b)
+    return out
+
+
+@agent_required
+def boxes(request):
+    now = timezone.now()
+    show = request.GET.get('show') if request.GET.get('show') in dict(SHOWS) else 'working'
+    q = request.GET.get('q', '')
+    every = _boxes()
+    shown = _filter(every, show, q, now)
+    s = F.summary(every, now)
+    return render(request, 'core/platform/boxes.html', {
+        'shows': SHOWS, 'show': show, 'q': q, 's': s, 'rows': [F.box_json(b, now) for b in shown[:500]],
+        'points': [F.box_json(b, now) for b in shown if not b.private], 'head': F.newest(),
+        'help_open': F.open_count(), 'help_recent': EhsBoxHelp.objects.select_related('box', 'assigned_to')
+        .exclude(status='solved').order_by('-urgent', '-updated_at')[:6],
+        'more': max(0, len(shown) - 500)})
+
+
+@agent_required
+def boxes_api(request):
+    """The map's data for its 60-second refresh."""
+    now = timezone.now()
+    show = request.GET.get('show') if request.GET.get('show') in dict(SHOWS) else 'working'
+    every = _boxes()
+    shown = _filter(every, show, request.GET.get('q', ''), now)
+    return JsonResponse({'summary': F.summary(every, now), 'help_open': F.open_count(),
+                         'points': [F.box_json(b, now) for b in shown if not b.private]})
+
+
+@agent_required
+def box_detail(request, pk):
+    box = get_object_or_404(EhsBox.objects.select_related('business', 'router', 'pin_by'), pk=pk)
+    if request.method == 'POST':
+        act = request.POST.get('action')
+        if act == 'pin':
+            try:
+                lat, lng = float(request.POST.get('lat')), float(request.POST.get('lng'))
+                if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                    raise ValueError
+            except (TypeError, ValueError):
+                messages.error(request, 'That is not a place on the map.')
+                return redirect(box_url(box))
+            box.pin_lat, box.pin_lng, box.pin_by, box.pin_at = round(lat, 6), round(lng, 6), request.user, timezone.now()
+            box.save(update_fields=['pin_lat', 'pin_lng', 'pin_by', 'pin_at'])
+            _audit(request, box, 'ehs-box.pin', f'{box.appliance_id} → {lat:.5f},{lng:.5f}')
+            messages.success(request, 'Pinned. The box stays here on the map, whatever its address says.')
+        elif act == 'unpin':
+            box.pin_lat = box.pin_lng = box.pin_by = box.pin_at = None
+            box.save(update_fields=['pin_lat', 'pin_lng', 'pin_by', 'pin_at'])
+            messages.info(request, 'Back to the place its internet address gives.')
+        elif act == 'locate':
+            F.geolocate(box)
+            messages.info(request, 'Looked up again from its internet address.')
+        elif act == 'check_updates':
+            EhsBox.objects.filter(pk=box.pk).update(wants_update_check=True)
+            _audit(request, box, 'ehs-box.check-updates', box.appliance_id)
+            messages.success(request, 'Asked. The box looks for updates at its next check-in (within 10 minutes) — '
+                                      'from its own update source, as always.')
+        elif act == 'note':
+            box.note = request.POST.get('note', '')[:300]
+            box.save(update_fields=['note'])
+            messages.success(request, 'Note saved.')
+        elif act == 'forget' and request.user.is_superuser:
+            _audit(request, box, 'ehs-box.forget', box.appliance_id)
+            box.delete()
+            messages.info(request, 'Forgotten. If the box is still running it appears again at its next check-in.')
+            return redirect('platform_boxes')
+        return redirect(box_url(box))
+    now = timezone.now()
+    lat, lng, how = F.place(box)
+    return render(request, 'core/platform/box_detail.html', {
+        'box': box, 'j': F.box_json(box, now), 'online': F.online(box, now), 'lat': lat, 'lng': lng, 'how': how,
+        'head': F.newest(), 'upd': box.update or {}, 'st': box.stats or {},
+        'helps': box.help_requests.select_related('assigned_to').order_by('-updated_at')[:20],
+        'flag': ip_geo.flag(box.geo_cc)})
+
+
+def box_url(box):
+    return f'/platform/boxes/{box.pk}/'
+
+
+@agent_required
+def box_help_list(request):
+    show = request.GET.get('show', 'open')
+    qs = EhsBoxHelp.objects.select_related('box', 'business', 'assigned_to')
+    if show == 'open':
+        qs = qs.exclude(status='solved')
+    elif show == 'mine':
+        qs = qs.exclude(status='solved').filter(assigned_to=request.user)
+    elif show == 'solved':
+        qs = qs.filter(status='solved')
+    return render(request, 'core/platform/box_help_list.html', {
+        'items': qs.order_by('-urgent', '-updated_at')[:300] if show != 'solved' else qs.order_by('-updated_at')[:300],
+        'show': show, 'help_open': F.open_count(),
+        'counts': {'open': EhsBoxHelp.objects.exclude(status='solved').count(),
+                   'mine': EhsBoxHelp.objects.exclude(status='solved').filter(assigned_to=request.user).count()}})
+
+
+@agent_required
+def box_help(request, ref):
+    hr = get_object_or_404(EhsBoxHelp.objects.select_related('box__business', 'box__router', 'assigned_to'), ref=ref)
+    if request.method == 'POST':
+        act = request.POST.get('action')
+        try:
+            if act == 'answer':
+                F.answer(hr, request.user, request.POST.get('body', ''))
+                if request.POST.get('solve'):
+                    F.set_solved(hr, request.user, True)
+                messages.success(request, 'Sent. The box gets it within a minute' +
+                                 ('' if F.online(hr.box) else ' — as soon as it is back online') + '.')
+            elif act == 'solve':
+                F.set_solved(hr, request.user, True)
+                messages.success(request, f'{hr.ref} closed.')
+            elif act == 'reopen':
+                F.set_solved(hr, request.user, False)
+            elif act == 'take':
+                hr.assigned_to = request.user
+                hr.save(update_fields=['assigned_to', 'updated_at'])
+            elif act == 'check_updates':
+                EhsBox.objects.filter(pk=hr.box_id).update(wants_update_check=True)
+                messages.success(request, 'Asked the box to look for updates at its next check-in.')
+        except ValueError as e:
+            messages.error(request, str(e))
+        return redirect('platform_box_help', ref=hr.ref)
+    health = hr.health or {}
+    return render(request, 'core/platform/box_help.html', {
+        'hr': hr, 'box': hr.box, 'j': F.box_json(hr.box), 'msgs': hr.messages.select_related('author'),
+        'health': health, 'hbox': health.get('box') or {}, 'hupd': health.get('updates') or {},
+        'alerts': health.get('alerts') or [], 'htap': health.get('taptap') or {}, 'help_open': F.open_count(),
+        'others': hr.box.help_requests.exclude(pk=hr.pk).order_by('-updated_at')[:5]})

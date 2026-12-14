@@ -27,6 +27,7 @@ A Django + Bootstrap + PostgreSQL + Docker rebuild of the TapTap Wi‑Fi hotspot
 - Plans, reports, finance summary and security pages
 - Responsive Bootstrap UI with mobile off-canvas navigation
 - PostgreSQL + Docker Compose production baseline
+- **EasyHotSpot fleet** (Platform › EasyHotSpot boxes): every EasyHotSpot box on a map from its internet address, whether it is up to date, and the help requests people send from their boxes — see `APPLY-easyhotspot-fleet.md`
 
 ## Quick start
 ```powershell

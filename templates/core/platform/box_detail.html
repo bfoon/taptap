@@ -1,0 +1,110 @@
+{% extends 'core/platform/base.html' %}{% load taptap_extras %}
+{% block title %}{{ j.name }} — EasyHotSpot boxes{% endblock %}{% block heading %}{{ j.name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+#bxMap{height:330px;border-radius:14px;z-index:0}
+.bx-head{display:flex;flex-wrap:wrap;gap:14px;align-items:center}.bx-state{width:14px;height:14px;border-radius:50%;flex:none}
+.bx-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.7rem}.bx-facts div{background:#f7f9fb;border-radius:12px;padding:.6rem .75rem}
+.bx-facts small{display:block;font-size:.66rem;font-weight:800;color:#8a9aab;text-transform:uppercase;letter-spacing:.04em}.bx-facts b{font-size:1.05rem}
+.fl-st{display:inline-flex;align-items:center;gap:.35rem;font-size:.75rem;font-weight:700;border-radius:999px;padding:.12rem .6rem;white-space:nowrap}
+.bx-pin{width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);cursor:grab}
+.fl-st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.fl-st.current{background:#e4f7ee;color:#138453}.fl-st.behind,.fl-st.ready,.fl-st.installing{background:#fff4dc;color:#9a6200}
+.fl-st.failed{background:#fdeaea;color:#b42323}.fl-st.off,.fl-st.unknown{background:#eef1f5;color:#5b6b7d}
+.bx-wan{display:inline-flex;align-items:center;gap:.3rem;border:1px solid #e3e9f1;border-radius:999px;padding:.1rem .55rem;font-size:.78rem;margin:.1rem}
+.bx-wan i{width:8px;height:8px;border-radius:50%;background:#dc2626}.bx-wan i.up{background:#16a34a}
+</style>{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'platform_boxes' %}"><i class="bi bi-arrow-left"></i> All boxes</a></p>
+<div class="panel mb-3"><div class="bx-head">
+  <span class="bx-state" style="background:{% if not online %}#9ca3af{% elif box.verdict == 'current' %}#16a34a{% elif box.verdict == 'failed' %}#dc2626{% elif box.verdict in 'behind ready installing' %}#f2a900{% else %}#64748b{% endif %}"></span>
+  <div class="flex-grow-1"><div class="fw-bold fs-5">{{ j.name }} {% if box.private %}<span class="badge text-bg-secondary">private</span>{% endif %}</div>
+    <div class="small text-secondary"><span class="font-monospace">{{ box.appliance_id }}</span> · {{ box.hostname|default:"—" }}
+      {% if box.business %} · <a href="{% url 'platform_business' box.business.pk %}">{{ box.business.business_name }}</a>{% if box.router %} (router “{{ box.router.name }}”){% endif %}{% else %} · not connected to a TapTap account{% endif %}
+      {% if box.owner_name %} · set on the box: {{ box.owner_name }}{% endif %}</div></div>
+  <div class="text-end small">{% if online %}<span class="text-success fw-bold">● Working</span> · checked in {{ box.last_seen|timesince }} ago{% else %}<span class="text-secondary fw-bold">Offline</span> since {{ box.went_offline_at|default:box.last_seen|date:"d M H:i" }}{% endif %}
+    <div class="text-secondary">{{ box.checkins }} check-ins since {{ box.first_seen|date:"d M Y" }}{% if box.key_changed_at %} · <span class="text-warning" title="The box came back with a new key — reinstalled?">new key {{ box.key_changed_at|date:"d M" }}</span>{% endif %}</div></div>
+</div></div>
+
+<div class="row g-3">
+  <div class="col-xl-7">
+    <div class="panel mb-3"><div class="panel-head"><div><h3>Where it is</h3>
+      <p>{% if how == "pinned" %}<i class="bi bi-pin-angle-fill"></i> Pinned by {{ box.pin_by.first_name|default:box.pin_by.email|default:"staff" }} {{ box.pin_at|date:"d M Y" }}{% elif how == "mapped" %}<i class="bi bi-geo-alt-fill"></i> Mapped in Topology (its router){% elif how == "country" %}Country only — no city found for its address{% elif how %}From its internet address — about city level{% else %}Not placed yet{% endif %}</p></div></div>
+      <div id="bxMap" data-lat="{{ lat|default_if_none:'' }}" data-lng="{{ lng|default_if_none:'' }}"></div>
+      <div class="d-flex flex-wrap gap-2 align-items-center mt-2 small">
+        <span>{{ flag }} {{ j.place|default:"—" }}{% if box.geo_region and box.geo_region != box.geo_city %} · {{ box.geo_region }}{% endif %}</span>
+        <span class="text-secondary">· {{ box.ip|default:"—" }}{% if box.geo_isp %} · {{ box.geo_isp }}{% endif %}{% if box.geo_source %} · {{ box.geo_source }}{% endif %}</span>
+        <form method="post" id="bxPin" class="ms-auto d-flex gap-2">{% csrf_token %}<input type="hidden" name="action" value="pin"><input type="hidden" name="lat"><input type="hidden" name="lng">
+          <button class="btn btn-sm btn-dark d-none" id="bxSave"><i class="bi bi-pin-angle"></i> Pin it here</button>
+          {% if how == "pinned" %}<button name="action" value="unpin" class="btn btn-sm btn-light">Unpin</button>{% endif %}
+          <button name="action" value="locate" class="btn btn-sm btn-light" title="Ask again from its internet address"><i class="bi bi-arrow-repeat"></i></button></form>
+      </div>
+      <p class="small text-secondary mt-1 mb-0">Drag the pin to where the box really is, then press <b>Pin it here</b>.</p>
+    </div>
+
+    <div class="panel"><div class="panel-head"><div><h3>Help requests from this box</h3></div></div>
+      {% for h in helps %}<a class="d-flex gap-2 py-2 border-bottom text-decoration-none text-body" href="{% url 'platform_box_help' h.ref %}">
+        <span class="font-monospace small">{{ h.ref }}</span><span class="flex-grow-1">{% if h.urgent %}<b class="text-danger">Urgent · </b>{% endif %}{{ h.message|truncatechars:90 }}</span>
+        <span class="small text-secondary text-nowrap">{{ h.get_status_display }} · {{ h.updated_at|date:"d M" }}</span></a>
+      {% empty %}<p class="small text-secondary mb-0">None. People on the box ask from Help › Ask TapTap support.</p>{% endfor %}
+    </div>
+  </div>
+
+  <div class="col-xl-5">
+    <div class="panel mb-3"><div class="panel-head"><div><h3>Updates</h3><p>{% if box.private %}The owner switched the check-in off — nothing is known.{% else %}What the box says, judged against the newest EasyHotSpot{% endif %}</p></div>
+      {% if not box.private %}<span class="fl-st {{ box.verdict }}">{{ j.verdict_label }}</span>{% endif %}</div>
+      <div class="bx-facts mb-2">
+        <div><small>Runs</small><b class="font-monospace">{{ box.commit|slice:":8"|default:"?" }}</b><div class="small text-secondary">v{{ box.version|default:"?" }}</div></div>
+        <div><small>Newest</small><b class="font-monospace">{{ head.sha|slice:":8"|default:"?" }}</b><div class="small text-secondary">{{ head.title|truncatechars:40 }}</div></div>
+        <div><small>Mode</small><b>{{ upd.mode|default:"—" }}</b><div class="small text-secondary">{% if upd.checked %}checked {{ upd.checked|iso|date:"d M H:i" }}{% else %}never checked{% endif %}</div></div>
+      </div>
+      {% if upd.newest %}<p class="small mb-1">The box knows <code>{{ upd.newest|slice:":8" }}</code> “{{ upd.newest_title }}” — {{ upd.newest_status|default:upd.state }}{% if upd.urgency and upd.urgency != "normal" %} · <b class="text-danger">{{ upd.urgency }}</b>{% endif %}{% if upd.scheduled_for %} · installs {{ upd.scheduled_for|iso|date:"d M H:i" }}{% endif %}.</p>{% endif %}
+      {% if upd.error %}<div class="alert alert-warning small py-2 mb-2">{{ upd.error }}</div>{% endif %}
+      {% if upd.hold_until %}<p class="small text-secondary mb-1">Automatic installs paused until {{ upd.hold_until|iso|date:"d M H:i" }}.</p>{% endif %}
+      <form method="post" class="mt-2">{% csrf_token %}<button name="action" value="check_updates" class="btn btn-sm btn-outline-dark" {% if box.wants_update_check %}disabled{% endif %}>
+        <i class="bi bi-cloud-arrow-down"></i> {% if box.wants_update_check %}Asked — at its next check-in{% else %}Ask it to check for updates now{% endif %}</button></form>
+    </div>
+
+    <div class="panel mb-3"><div class="panel-head"><div><h3>Health</h3><p>Numbers only — the box never sends anything about its customers</p></div></div>
+      <div class="bx-facts">
+        <div><small>Online now</small><b>{{ st.sessions|default_if_none:"—" }}</b></div>
+        <div><small>Up for</small><b>{{ st.uptime|duration_short|default:"—" }}</b></div>
+        <div><small>Load</small><b>{{ st.load|default_if_none:"—" }}%</b></div>
+        <div><small>Memory</small><b>{{ st.mem|default_if_none:"—" }}%</b></div>
+        <div><small>Disk</small><b>{{ st.disk|default_if_none:"—" }}%</b></div>
+        <div><small>TapTap Link</small><b>{% if st.linked %}{% if st.link_ok %}OK{% else %}failing{% endif %}{% else %}—{% endif %}</b></div>
+      </div>
+      <div class="mt-2">{% for w in st.wans %}<span class="bx-wan"><i class="{% if w.up %}up{% endif %}"></i>{{ w.name }}</span>{% empty %}<span class="small text-secondary">No internet links reported.</span>{% endfor %}</div>
+      {% if st.tz or st.os %}<p class="small text-secondary mt-2 mb-0">{{ st.tz }} · {{ st.os }}</p>{% endif %}
+    </div>
+
+    <form method="post" class="panel">{% csrf_token %}<input type="hidden" name="action" value="note">
+      <div class="panel-head"><div><h3>Staff note</h3><p>Only TapTap staff see it</p></div></div>
+      <textarea name="note" class="form-control form-control-sm" rows="2" maxlength="300" placeholder="e.g. Installed by Lamin, LTE backup on WAN 2">{{ box.note }}</textarea>
+      <div class="d-flex mt-2"><button class="btn btn-sm btn-primary">Save</button>
+        {% if user.is_superuser %}<button name="action" value="forget" class="btn btn-sm btn-link text-danger ms-auto" formnovalidate onclick="return confirm('Forget this box? It comes back at its next check-in if it is still running.')">Forget this box</button>{% endif %}</div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+{% map_tiles %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function () {
+  var el = document.getElementById('bxMap');
+  if (!el || !window.L) return;
+  var lat = parseFloat(el.dataset.lat), lng = parseFloat(el.dataset.lng), has = !isNaN(lat) && !isNaN(lng);
+  var map = L.map(el).setView(has ? [lat, lng] : [12, 0], has ? 12 : 3);
+  window.ttTiles(map);
+  var form = document.getElementById('bxPin'), save = document.getElementById('bxSave');
+  var color = getComputedStyle(document.querySelector('.bx-state')).backgroundColor;
+  var icon = L.divIcon({ className: '', html: '<div class="bx-pin" style="background:' + color + '"></div>', iconSize: [26, 26], iconAnchor: [13, 26] });
+  var m = L.marker(has ? [lat, lng] : map.getCenter(), { draggable: true, icon: icon, title: 'Drag me to where the box is' }).addTo(map);
+  var moved = function (ll) { form.lat.value = ll.lat.toFixed(6); form.lng.value = ll.lng.toFixed(6); save.classList.remove('d-none'); };
+  m.on('dragend', function () { moved(m.getLatLng()); });
+  map.on('click', function (e) { m.setLatLng(e.latlng); moved(e.latlng); });
+})();
+</script>
+{% endblock %}

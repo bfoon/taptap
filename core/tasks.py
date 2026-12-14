@@ -437,3 +437,20 @@ def community_tick():
     """TapTap Community: the Monday-morning "this week in the community" push to people who have not been by."""
     from .community import tick
     tick()
+
+
+@shared_task(ignore_result=True)
+def fleet_geolocate(box_id):
+    """EasyHotSpot fleet: place one box on the map from its internet address (core/ehs_fleet.py)."""
+    from .ehs_fleet import geolocate
+    from .models_fleet import EhsBox
+    box = EhsBox.objects.filter(pk=box_id).first()
+    if box is not None and not box.private:
+        geolocate(box)
+
+
+@shared_task(ignore_result=True)
+def fleet_housekeeping():
+    """EasyHotSpot fleet, every 5 minutes: places, update verdicts against the newest version, boxes gone quiet."""
+    from .ehs_fleet import housekeeping
+    return housekeeping()

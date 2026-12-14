@@ -1,0 +1,166 @@
+{% extends 'core/platform/base.html' %}{% load taptap_extras %}
+{% block title %}EasyHotSpot boxes — Platform{% endblock %}{% block heading %}EasyHotSpot boxes{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+.fl-pulse{display:grid;grid-template-columns:auto 1fr auto;gap:22px;align-items:center;padding:18px 20px;background:radial-gradient(120% 160% at 0% 0%,#163a52 0%,#102033 62%);color:#dbe7f3;border-radius:18px}
+.fl-ring{width:104px;height:104px}.fl-ring text{font-weight:800;fill:#fff}
+.fl-pulse h2{font-size:1.5rem;font-weight:800;color:#fff;margin:0}.fl-pulse p{margin:.2rem 0 0;color:#9fb6cc;font-size:.9rem}
+.fl-newest{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:.65rem .9rem;font-size:.8rem;max-width:300px}
+.fl-newest b{color:#fff}.fl-newest code{color:#bfe3ff;background:none}
+.fl-chips{display:flex;flex-wrap:wrap;gap:.4rem}.fl-chips a{border:1px solid #dbe3ec;border-radius:999px;padding:.28rem .8rem;font-size:.8rem;text-decoration:none;color:#344256;background:#fff}
+.fl-chips a.on{background:#102033;color:#fff;border-color:#102033}.fl-chips a .n{opacity:.65;margin-left:.25rem}
+#flMap{height:540px;border-radius:14px;z-index:0}
+.fl-legend{display:flex;flex-wrap:wrap;gap:.8rem;font-size:.75rem;color:#5b6b7d;margin-top:.6rem}.fl-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:.3rem;vertical-align:-1px}
+.fl-dot{width:16px;height:16px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);position:relative}
+.fl-dot.off{background:#fff!important;border:3px solid #9ca3af}
+.fl-dot.help::after{content:"";position:absolute;inset:-9px;border-radius:50%;border:3px solid #dc2626;animation:flsos 1.6s ease-out infinite}
+@keyframes flsos{0%{transform:scale(.5);opacity:.9}100%{transform:scale(1.6);opacity:0}}
+@media (prefers-reduced-motion:reduce){.fl-dot.help::after{animation:none;opacity:.8}}
+.fl-pop b{font-size:.95rem}.fl-pop .v{display:inline-block;border-radius:999px;padding:.05rem .5rem;font-size:.7rem;font-weight:700;color:#fff}
+.fl-st{display:inline-flex;align-items:center;gap:.35rem;font-size:.75rem;font-weight:700;border-radius:999px;padding:.12rem .6rem;white-space:nowrap}
+.fl-st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.fl-st.current{background:#e4f7ee;color:#138453}.fl-st.behind,.fl-st.ready,.fl-st.installing{background:#fff4dc;color:#9a6200}
+.fl-st.failed{background:#fdeaea;color:#b42323}.fl-st.off,.fl-st.unknown{background:#eef1f5;color:#5b6b7d}
+.fl-off{color:#8a9aab;font-size:.75rem}
+.fl-help a{display:block;padding:.55rem .2rem;border-bottom:1px solid #eef1f5;text-decoration:none;color:inherit}.fl-help a:last-child{border-bottom:0}
+.fl-help small{color:#6b7c8f}.fl-help .u{color:#b42323;font-weight:800;font-size:.7rem;text-transform:uppercase}
+.fl-ver{display:flex;align-items:center;gap:.5rem;font-size:.78rem;margin:.35rem 0}.fl-ver code{width:74px;flex:none}.fl-ver .bar{flex:1;height:9px;border-radius:5px;background:#eef1f5;overflow:hidden}
+.fl-ver .bar i{display:block;height:100%;background:#1769e0}.fl-ver .bar i.head{background:#16a34a}
+.fl-table td{vertical-align:middle}.fl-table .nm{font-weight:700}.fl-table .sub{font-size:.75rem;color:#6b7c8f}
+.fl-links i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:2px;background:#dc2626}.fl-links i.up{background:#16a34a}
+</style>{% endblock %}
+{% block content %}
+<div class="fl-pulse mb-3">
+  <svg class="fl-ring" viewBox="0 0 42 42" role="img" aria-label="{{ s.pct }}% of working boxes are up to date">
+    <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="4.2"/>
+    <circle cx="21" cy="21" r="15.9" fill="none" stroke="#3ddc84" stroke-width="4.2" stroke-linecap="round"
+            stroke-dasharray="{{ s.pct }} 100" transform="rotate(-90 21 21)" pathLength="100" id="flRing"/>
+    <text x="21" y="23.5" text-anchor="middle" font-size="9" id="flPct">{{ s.pct }}%</text>
+  </svg>
+  <div>
+    <h2><span id="flOnline">{{ s.online }}</span> box{{ s.online|pluralize:"es" }} working right now</h2>
+    <p><span id="flCur">{{ s.current }}</span> up to date · <span id="flBehind">{{ s.behind }}</span> behind or updating ·
+      <span id="flFailed">{{ s.failed }}</span> failed an update · <span id="flOffline">{{ s.offline }}</span> offline{% if s.private %} · {{ s.private }} private{% endif %}</p>
+    <p class="mt-1" style="font-size:.78rem">Every box checks in every 10 minutes, connected to an account or not. Places come from each box's internet address (city level) — drag a pin on a box's page to fix it.</p>
+  </div>
+  <div class="fl-newest d-none d-md-block">
+    {% if head %}<div class="text-uppercase" style="font-size:.66rem;letter-spacing:.06em;color:#9fb6cc">Newest EasyHotSpot</div>
+      <b><code>{{ head.sha|slice:":8" }}</code></b> {{ head.title|truncatechars:70 }}
+    {% else %}<b>Newest version unknown</b><div>GitHub could not be asked — boxes still say what they run.</div>{% endif %}
+  </div>
+</div>
+
+<div class="kpi-grid mb-3">
+  <a class="kpi text-decoration-none" href="?show=working"><small>Working now</small><strong>{{ s.online }}</strong><em>of {{ s.total }} boxes seen</em></a>
+  <a class="kpi text-decoration-none" href="?show=working"><small>Up to date</small><strong>{{ s.current }}</strong><em class="up">{{ s.pct }}% of working boxes</em></a>
+  <a class="kpi text-decoration-none" href="?show=behind"><small>Behind / updating</small><strong>{{ s.behind }}</strong><em>update waiting or running</em></a>
+  <a class="kpi text-decoration-none" href="?show=failed"><small>Update failed</small><strong>{{ s.failed }}</strong><em class="{% if s.failed %}down{% endif %}">rolled back by itself</em></a>
+  <a class="kpi text-decoration-none" href="?show=offline"><small>Offline</small><strong>{{ s.offline }}</strong><em>no check-in for 25 min</em></a>
+  <a class="kpi text-decoration-none" href="{% url 'platform_box_help_list' %}"><small>Asking for help</small><strong>{{ help_open }}</strong><em class="{% if help_open %}down{% endif %}">new or waiting for an answer</em></a>
+</div>
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+  <div class="fl-chips">{% for k, label in shows %}<a href="?show={{ k }}{% if q %}&q={{ q|urlencode }}{% endif %}" class="{% if show == k %}on{% endif %}">{{ label }}</a>{% endfor %}</div>
+  <form class="ms-auto d-flex gap-2" method="get"><input type="hidden" name="show" value="{{ show }}">
+    <input class="form-control form-control-sm" name="q" value="{{ q }}" placeholder="Name, business, town, ID, IP…" style="min-width:240px"></form>
+</div>
+
+<div class="row g-3">
+  <div class="col-xl-9"><div class="panel p-2">
+    <div id="flMap" data-api="{% url 'platform_boxes_api' %}?show={{ show }}{% if q %}&q={{ q|urlencode }}{% endif %}"></div>
+    <div class="fl-legend px-1 pb-1"><span><i style="background:#16a34a"></i>Up to date</span><span><i style="background:#f2a900"></i>Behind / updating</span>
+      <span><i style="background:#dc2626"></i>Update failed</span><span><i style="background:#64748b"></i>Updates off / unknown</span>
+      <span><i style="background:#fff;border:2px solid #9ca3af"></i>Offline</span><span><i style="background:#fff;border:2px solid #dc2626"></i>Asking for help (pulses)</span>
+      <span class="ms-auto" id="flUpdated"></span></div>
+  </div></div>
+  <div class="col-xl-3">
+    <div class="panel mb-3"><div class="panel-head"><div><h3>Asking for help</h3><p><a href="{% url 'platform_box_help_list' %}">All requests</a></p></div></div>
+      <div class="fl-help">{% for h in help_recent %}<a href="{% url 'platform_box_help' h.ref %}">
+        {% if h.urgent %}<span class="u">Urgent · </span>{% endif %}<b>{{ h.box.name|default:h.box.appliance_id }}</b>
+        <div class="small">{{ h.message|truncatechars:90 }}</div>
+        <small>{{ h.ref }} · {{ h.get_status_display }} · {{ h.updated_at|timesince }} ago{% if h.assigned_to %} · {{ h.assigned_to.first_name|default:h.assigned_to.email }}{% endif %}</small></a>
+      {% empty %}<p class="small text-secondary mb-0">Nobody is waiting. Requests from boxes land here and in the support inbox.</p>{% endfor %}</div>
+    </div>
+    <div class="panel"><div class="panel-head"><div><h3>Versions in the field</h3><p>Working boxes by installed commit</p></div></div>
+      {% for v, n in s.versions %}<div class="fl-ver"><code>{{ v }}</code><span class="bar"><i class="{% if head and v == head.sha|slice:':8' %}head{% endif %}" style="width:{% widthratio n s.online 100 %}%"></i></span><b>{{ n }}</b></div>
+      {% empty %}<p class="small text-secondary mb-0">No working boxes yet.</p>{% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="panel mt-3"><div class="panel-head"><div><h3>{{ rows|length }} box{{ rows|length|pluralize:"es" }}{% if more %} (and {{ more }} more — search to narrow){% endif %}</h3></div></div>
+  <div class="table-responsive"><table class="table table-hover fl-table mb-0"><thead><tr><th>Box</th><th>Where</th><th>Updates</th><th>Version</th><th class="text-end">Online now</th><th>Internet</th><th>Last check-in</th></tr></thead><tbody>
+  {% for b in rows %}<tr onclick="location.href='{{ b.url }}'" style="cursor:pointer">
+    <td><div class="nm">{{ b.name }}{% if b.help %} <span class="badge text-bg-danger">help</span>{% endif %}</div><div class="sub">{{ b.business|default:"not connected to an account" }}{% if b.owner and b.owner != b.business %} · {{ b.owner }}{% endif %} · <span class="font-monospace">{{ b.aid }}</span></div></td>
+    <td class="small">{{ b.place|default:"—" }}{% if b.how == "pinned" %} <i class="bi bi-pin-angle-fill" title="Pinned by hand"></i>{% elif b.how == "mapped" %} <i class="bi bi-geo-alt-fill" title="Mapped in Topology"></i>{% endif %}<div class="sub">{{ b.isp|truncatechars:34 }}</div></td>
+    <td>{% if b.private %}<span class="fl-off">private</span>{% else %}<span class="fl-st {{ b.verdict }}">{{ b.verdict_label }}</span>{% endif %}</td>
+    <td class="small font-monospace">{{ b.commit|default:"—" }}<div class="sub">v{{ b.version|default:"?" }}</div></td>
+    <td class="text-end">{{ b.sessions|default_if_none:"—" }}</td>
+    <td class="fl-links">{% if b.wans %}{% for i in "123456789012"|make_list|slice:b.wans %}<i class="{% if forloop.counter <= b.wans_up %}up{% endif %}"></i>{% endfor %} <span class="sub">{{ b.wans_up }}/{{ b.wans }}</span>{% else %}<span class="sub">—</span>{% endif %}</td>
+    <td class="small">{% if b.online %}<span class="text-success fw-semibold">● {{ b.seen_ago|duration_short }} ago</span>{% else %}<span class="fl-off">{{ b.seen_ago|duration_short }} ago</span>{% endif %}</td>
+  </tr>{% empty %}<tr><td colspan="7" class="text-secondary small p-4">No boxes here yet. Every EasyHotSpot box with the fleet update checks in by itself within 10 minutes.</td></tr>{% endfor %}
+  </tbody></table></div></div>
+{{ points|json_script:"flPoints" }}
+{% endblock %}
+{% block scripts %}
+{% map_tiles %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var el = document.getElementById('flMap');
+  if (!el || !window.L) return;
+  var COLORS = { current: '#16a34a', behind: '#f2a900', ready: '#f2a900', installing: '#f2a900', failed: '#dc2626', off: '#64748b', unknown: '#94a3b8' };
+  var map = L.map(el, { worldCopyJump: true, scrollWheelZoom: true }).setView([12, 0], 3);
+  window.ttTiles(map);
+  var layer = L.layerGroup().addTo(map), first = true;
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var ago = function (s) { return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' days'; };
+  // boxes of one town share one address's place: spread them on a small ring so every one can be clicked
+  var spread = function (pts) {
+    var groups = {};
+    pts.forEach(function (p) { var k = p.lat.toFixed(3) + ',' + p.lng.toFixed(3); (groups[k] = groups[k] || []).push(p); });
+    Object.keys(groups).forEach(function (k) {
+      var g = groups[k]; if (g.length < 2) return;
+      g.forEach(function (p, i) { var a = 2 * Math.PI * i / g.length, r = 0.004 * Math.sqrt(g.length); p._lat = p.lat + r * Math.sin(a); p._lng = p.lng + r * Math.cos(a); });
+    });
+  };
+  var draw = function (pts) {
+    layer.clearLayers();
+    pts = pts.filter(function (p) { return p.lat != null && p.lng != null; });
+    spread(pts);
+    var bounds = [];
+    pts.forEach(function (p) {
+      var color = COLORS[p.verdict] || COLORS.unknown;
+      var cls = 'fl-dot' + (p.online ? '' : ' off') + (p.help ? ' help' : '');
+      var icon = L.divIcon({ className: '', html: '<div class="' + cls + '" style="background:' + color + '"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+      var ll = [p._lat || p.lat, p._lng || p.lng];
+      bounds.push(ll);
+      L.marker(ll, { icon: icon, title: p.name, zIndexOffset: p.help ? 1000 : (p.online ? 0 : -500) }).addTo(layer).bindPopup(
+        '<div class="fl-pop"><b>' + esc(p.name) + '</b><div class="small text-secondary">' + esc(p.business || 'not connected to an account') + '</div>' +
+        '<div class="mt-1"><span class="v" style="background:' + color + '">' + esc(p.verdict_label) + '</span> ' +
+        (p.online ? '<span class="small text-success">● working</span>' : '<span class="small text-secondary">offline ' + ago(p.seen_ago) + '</span>') + '</div>' +
+        '<div class="small mt-1">' + esc(p.place || '—') + (p.how === 'pinned' ? ' · pinned' : p.how === 'country' ? ' · country only' : '') + '</div>' +
+        '<div class="small">v' + esc(p.version) + ' · <code>' + esc(p.commit) + '</code> · ' + (p.sessions == null ? '—' : p.sessions) + ' online · links ' + p.wans_up + '/' + p.wans + '</div>' +
+        (p.help ? '<div class="small text-danger fw-bold mt-1">Asking for help</div>' : '') +
+        '<a class="btn btn-sm btn-dark mt-2" href="' + p.url + '">Open the box</a></div>');
+    });
+    if (first && bounds.length) { map.fitBounds(bounds, { padding: [30, 30], maxZoom: 11 }); first = false; }
+    document.getElementById('flUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+  };
+  draw(JSON.parse(document.getElementById('flPoints').textContent));
+  var set = function (id, v) { var e = document.getElementById(id); if (e) e.textContent = v; };
+  setInterval(function () {
+    if (document.hidden) return;
+    fetch(el.dataset.api, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d) return;
+      draw(d.points);
+      var s = d.summary;
+      set('flOnline', s.online); set('flCur', s.current); set('flBehind', s.behind); set('flFailed', s.failed); set('flOffline', s.offline); set('flPct', s.pct + '%');
+      var ring = document.getElementById('flRing'); if (ring) ring.setAttribute('stroke-dasharray', s.pct + ' 100');
+    }).catch(function () { /* next time */ });
+  }, 60000);
+})();
+</script>
+{% endblock %}

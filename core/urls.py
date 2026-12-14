@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views, views_business as vb, views_studio as vs, views_wan as vw, views_agents as va, views_auth
 from . import ehs_designs
+from . import ehs_fleet, views_fleet as vfleet
 from . import print_gps
 from . import views_agent_benefits as vagb
 from . import views_wan_doctor as vdoc
@@ -198,6 +199,10 @@ urlpatterns = [
     path('platform/audit/',vp.audit_log,name='platform_audit'), path('platform/traffic/',vp.traffic,name='platform_traffic'), path('platform/view-as/stop/',vp.view_as_stop,name='platform_view_as_stop'),
     # Platform › Server: the Debian host and its Docker containers (core/views_server.py, tools/hostmon)
     path('platform/server/',vserver.server,name='platform_server'),
+    path('platform/boxes/',vfleet.boxes,name='platform_boxes'), path('platform/boxes/api/',vfleet.boxes_api,name='platform_boxes_api'),
+    path('platform/boxes/<int:pk>/',vfleet.box_detail,name='platform_box'),
+    path('platform/boxes/help/',vfleet.box_help_list,name='platform_box_help_list'), path('platform/boxes/help/<str:ref>/',vfleet.box_help,name='platform_box_help'),
+    path('api/fleet/v1/checkin',ehs_fleet.api_checkin,name='fleet_checkin'),
     path('platform/link-relay/',vlr.link_relay,name='platform_link_relay'), path('platform/link-relay/api/',vlr.link_relay_api,name='platform_link_relay_api'),
     path('platform/link-relay/<int:pk>/release/',vlr.link_relay_release,name='platform_link_relay_release'),
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),

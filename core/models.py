@@ -1531,3 +1531,4 @@ from .models_community import (CommunityFollow, CommunityImage, CommunityMember,
 from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest, LinkRelayPair, LinkRelayStatus, SocialRelayBlock, SocialRelayNode, SocialRelayTx  # noqa: E402,F401
 from .models_wifi_lock import MemberWifiLock, MemberWifiPlace, MemberWifiSighting, PlanWifiLock  # noqa: E402,F401
 from .models_family_roam import MemberRoamSetting, MemberRoamUsage, PlanRoamRule  # noqa: E402,F401
+from .models_fleet import EhsBox, EhsBoxHelp, EhsBoxHelpMessage  # noqa: E402,F401
