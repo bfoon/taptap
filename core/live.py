@@ -421,6 +421,11 @@ def watch_router(router, force=False):
                 summary['wifi_locked_out'] = wifi_lock(router, lock_rows, svc=svc)
             except Exception:
                 logger.exception('wifi lock on %s', router.name)
+            try:      # Home + Roam family plans: roaming data away from home (core/family_roam.py)
+                from .family_roam import enforce as roam
+                summary['roam_out'] = roam(router, lock_rows, svc=svc)
+            except Exception:
+                logger.exception('home + roam on %s', router.name)
 
         incidents = {(i.username.upper(), i.mac_address.upper()): i for i in
                      SessionIncident.objects.filter(router=router, status__in=['open', 'ignored'])}

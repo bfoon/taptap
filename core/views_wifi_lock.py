@@ -37,6 +37,27 @@ def member_wifi_lock(request):
                                               + (f' — {added} current member{"s" if added != 1 else ""} too, at their next login.' if added else '.'))
                 else:
                     messages.success(request, f'{plan.name}: new members are no longer locked automatically (existing locks stay).')
+            elif act == 'roam_rule':          # Home + Roam family plans (core/family_roam.py)
+                from . import family_roam as fr
+                if not _can(request, 'vouchers.create'):
+                    raise wl.LockError('Your role cannot change Member Plans.')
+                plan = MemberPlan.objects.filter(business=business, pk=request.POST.get('plan') or 0).first()
+                if not plan:
+                    raise wl.LockError('Choose a Member Plan.')
+                try:
+                    rule, added = fr.save_plan_rule(plan, request.POST, user=request.user)
+                except fr.RoamError as exc:
+                    raise wl.LockError(str(exc))
+                if rule.enabled:
+                    away = (f' · {rule.away_at_once} device{"s" if rule.away_at_once != 1 else ""} away at once'
+                            if rule.away_at_once else '')
+                    messages.success(request, f'{plan.name} is Home + Roam: {fr.mb_text(rule.roam_mb)} of roaming data '
+                                              f'({rule.get_period_display().lower()}){away}; home stays unlimited and '
+                                              f'{rule.home_share} % of the devices keep working at home when it runs out.'
+                                     + (f' {added} member{"s" if added != 1 else ""} will have their home router learned at their next login.'
+                                        if added else ''))
+                else:
+                    messages.success(request, f'{plan.name}: Home + Roam is off — its members are back to the Wi-Fi router lock as before.')
             elif act == 'learn':
                 if not _can(request, 'vouchers.support'):
                     raise wl.LockError('Your role cannot change the Wi-Fi router lock.')
@@ -64,7 +85,22 @@ def member_wifi_lock(request):
     for p in plans:
         p.wl_rule = rules.get(p.pk)
     week = timezone.now() - timedelta(days=7)
+    from .models import PlanRoamRule
+    from .models_family_roam import PERIODS
+    from . import family_roam as fr
+    roam_rules = {r.plan_id: r for r in PlanRoamRule.objects.filter(plan__business=business)}
+    for p in plans:
+        p.roam = roam_rules.get(p.pk)
+        if p.roam:
+            mb = int(p.roam.roam_mb or 0)
+            p.roam_amount, p.roam_unit = (mb // 1024, 'GB') if mb and mb % 1024 == 0 else (mb, 'MB')
+            p.roam_text = fr.mb_text(mb)
+    try:
+        roam = fr.overview(business)
+    except Exception:
+        roam = {'members': [], 'used_up': 0, 'roaming': 0, 'away_total': '0 MB', 'no_home': 0}
     return render(request, 'core/member_wifi_lock.html', {
+        'roam': roam, 'roam_members': roam['members'][:100], 'roam_periods': PERIODS,
         'locks': locks[:200], 'locked': locks.count(),
         'stopped': locks.aggregate(n=Sum('refused'))['n'] or 0,
         'stopped_week': locks.filter(last_refused_at__gte=week).count(),

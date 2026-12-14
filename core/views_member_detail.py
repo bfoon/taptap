@@ -141,8 +141,13 @@ def member_detail(request, pk):
         wifi = page_data(v)
     except Exception:
         wifi = None
+    try:                                          # Home + Roam family plans (core/family_roam.py)
+        from .family_roam import page_data as roam_data
+        roam = roam_data(v)
+    except Exception:
+        roam = None
     return render(request, 'core/member_detail.html', {
-        'wifi': wifi,
+        'wifi': wifi, 'roam': roam,
         'wifi_callers': wifi_callers,
         'shield': shield,
         'v': v, 'plan': plan, 'pref': pref, 'email': (pref.email if pref else ''),
@@ -185,7 +190,8 @@ def member_support(request, pk):
               'password': 'access', 'portal_link': 'access', 'portal_signout': 'access', 'wifi_signout': 'access',
               'devices': 'devices', 'block': 'security', 'unblock': 'security', 'details': 'details', 'plan': 'details',
               'note': 'notes', 'charge': 'billing', 'waive': 'billing',
-              'wifi_lock': 'wifi-lock', 'wifi_lock_here': 'wifi-lock', 'wifi_lock_off': 'wifi-lock'}.get(act, '')
+              'wifi_lock': 'wifi-lock', 'wifi_lock_here': 'wifi-lock', 'wifi_lock_off': 'wifi-lock',
+              'roam_topup': 'roam', 'roam_home': 'roam'}.get(act, '')
     back = redirect(reverse('member_detail', args=[v.pk]) + (f'#{anchor}' if anchor else ''))
     try:
         if act == 'pause_now':
@@ -290,6 +296,24 @@ def member_support(request, pk):
                     wl.turn_off(v, user=user)
                     messages.success(request, f'Wi-Fi router lock of {v.code} is off — they can log in anywhere again.')
             except wl.LockError as exc:
+                raise ms.SupportError(str(exc))
+        elif act in ('roam_topup', 'roam_home'):    # Home + Roam family plans (core/family_roam.py)
+            if not _can(request, 'vouchers.support'):
+                raise ms.SupportError('Your role cannot change roaming data.')
+            from . import family_roam as fr
+            try:
+                if act == 'roam_topup':
+                    mb = fr.parse_mb(request.POST.get('roam_amount'), request.POST.get('roam_unit') or 'MB')
+                    st, sale = fr.top_up(v, mb, paid=request.POST.get('paid') or None, method=request.POST.get('method') or 'cash',
+                                         reference=request.POST.get('reference', ''), user=user)
+                    messages.success(request, f'{fr.mb_text(mb)} of roaming data added to {v.code}: {st["left_text"]} left this period'
+                                              + (f' · {sale.amount:,.2f} booked in Finance.' if sale else '.'))
+                else:
+                    picked = fr.set_home_slots(v, request.POST.getlist('home_slot'), user=user)
+                    messages.success(request, ('Kept at home when the roaming data runs out: device '
+                                               + ', '.join(str(x) for x in picked)) if picked else
+                                     'Kept at home when the roaming data runs out: the devices online first (automatic).')
+            except fr.RoamError as exc:
                 raise ms.SupportError(str(exc))
         elif act == 'note':
             ms.add_note(v, request.POST.get('text', ''), user=user)

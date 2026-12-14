@@ -2119,6 +2119,11 @@ def ingest_sessions(router, rows, now):
             wifi_lock(router, lock_rows)
         except Exception:
             logger.exception('wifi lock (link) on %s', router)
+        try:      # Home + Roam family plans: roaming data away from home (core/family_roam.py)
+            from .family_roam import enforce as roam
+            roam(router, lock_rows, now=now)
+        except Exception:
+            logger.exception('home + roam (link) on %s', router)
     business = router.business
     open_ = {(i.username.upper(), i.mac_address.upper()): i for i in SessionIncident.objects.filter(router=router, status__in=['open', 'ignored'])}
     grace = timedelta(minutes=business.enforce_grace_minutes or 0)

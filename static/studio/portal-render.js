@@ -615,10 +615,18 @@
       '<p>' + esc(d.message || '') + '</p>' + (d.keep ? '<small>' + esc(d.keep) + '</small>' : '') +
       (d.contact ? '<small>Help: ' + esc(d.contact) + '</small>' : '') +
       (warn && d.can_accept ? '<button class="tp-btn" type="button">' + icon('check') + '<span>' + esc(d.button || 'I agree') + '</span></button>' : '<button class="tp-btn" type="button" data-close="1"><span>Close</span></button>') +
+      (d.buy ? '<button class="tp-btn outline tp-block-buy" type="button" style="margin-top:8px">' + icon('wifi') + '<span>Use a voucher here</span></button>' : '') +
       (document.querySelector('[data-report]') ? '<button class="tp-btn outline tp-block-report" type="button" style="margin-top:8px"><span>Send this voucher to our staff</span></button>' : '') +
       '<div class="tp-block-out"></div></div>';
     document.body.appendChild(w);
     var btn = w.querySelector('button'), out = w.querySelector('.tp-block-out');
+    var buy = w.querySelector('.tp-block-buy');
+    if (buy) buy.addEventListener('click', function () {   // Home + Roam: roaming data used up away from home -> voucher tab
+      w.parentNode.removeChild(w);
+      var tab = document.querySelector('.tp-tabs [data-tab="voucher"]'); if (tab) tab.click();
+      var code = document.querySelector('.tp-vform input[name=code]');
+      if (code) { code.scrollIntoView({ behavior: 'smooth', block: 'center' }); try { code.focus(); } catch (e) {} }
+    });
     var rpb = w.querySelector('.tp-block-report');
     if (rpb) rpb.addEventListener('click', function () {      // close the notice and go to "send it to us", code already in
       w.parentNode.removeChild(w);

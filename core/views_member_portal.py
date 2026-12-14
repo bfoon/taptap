@@ -25,7 +25,12 @@ def portal(request):
         except Exception: stopped=False
         devices.append({"binding":b,"stopped":stopped})
     kind,amount,label=svc.bill(m)
-    return render(request,"core/member_portal_dashboard.html",{
+    try:   # Home + Roam family plans: roaming data left (core/family_roam.py)
+        from .family_roam import status as roam_status
+        roam=roam_status(m)
+    except Exception:
+        roam=None
+    return render(request,"core/member_portal_dashboard.html",{"roam":roam,
         "member":m,"business":m.business,"plan":plan_for_member(m),"devices":devices,
         "arrears":total_arrears(m),"bill_kind":kind,"bill_amount":amount,"bill_label":label,
         "payment_configured":svc.payment_configured(),"events":m.member_portal_events.all()[:50],

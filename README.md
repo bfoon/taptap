@@ -282,6 +282,30 @@ NAT, so every phone behind it shows its MAC and IP).
 Code: `core/member_wifi_lock.py`, `core/views_wifi_lock.py`, migration `0154_member_wifi_lock`
 (the three pending memberpaymentintent/memberportalevent field changes are again left out).
 
+## Home + Roam family plans (`/members/wifi-lock/#home-roam`)
+
+A Member Plan can carry **roaming data**: MB the family may use anywhere your Wi-Fi reaches. Home — sessions through the
+member's own Wi-Fi router (their Wi-Fi router lock) — stays unlimited and never counts.
+
+* **Used up:** devices away from home are disconnected (with their login cookie, after two readings in a row) and the login
+  page says "Roaming data used up — use a voucher here", with a button that opens the voucher tab. The **home share** of
+  the plan's devices (50 % by default) keeps working, at home only; the member page picks which devices (else the ones
+  online first).
+* **Away at once:** optionally only N devices may be online away from home at the same time while data is left — the
+  newcomer is refused on the login page and disconnected, the devices that were out first stay.
+* **Periods:** each paid period (starts at a renewal, or where the old period ended for an early renewal — a pause never
+  resets it), calendar month, week or day. A warning goes into the history at 80 % (adjustable).
+* **Top-ups:** Member page › *Home + Roam* › *Add roaming data*; money collected is booked in Finance as
+  "Roaming data 1 GB". The member portal shows roaming data left.
+* **Home router learning:** members of a Home + Roam plan get a learning Wi-Fi lock; home is learned only from a MAC that
+  looks like a router (a router maker's, never a phone's random MAC — a phone taken for "home" would be unlimited everywhere).
+* Staff switching a member's Wi-Fi router lock **off** leaves that member out (no roaming limit).
+* Behind a home router that does NAT the whole house is one connection, so the home share only limits devices where homes
+  are bridged (phones seen one by one, home recognised by an IP range).
+
+Code: `core/family_roam.py`, `core/models_family_roam.py`, migration `0155_family_roam`; hooks in `core/member_wifi_lock.py`,
+`core/live.py`, `core/agent.py`. Tests: `core/tests/test_family_roam.py`.
+
 ## EHS Social relay — EasyHotSpot boxes behind NAT reach each other
 
 EasyHotSpot boxes on an EHS Social network (the LBE ledger) check in at `/api/appliance/v1/social-relay/` with

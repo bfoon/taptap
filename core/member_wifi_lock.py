@@ -128,6 +128,12 @@ def describe(lock):
 # ─────────────────────────── portal ───────────────────────────
 def portal_block(voucher, mac='', ip=''):
     """The portal's answer for a member logging in from somewhere else, or None when the login may go on."""
+    try:                                 # Home + Roam plans: roaming data decides away from home (core/family_roam.py)
+        from .family_roam import governs, portal_block as roam_block
+        if governs(voucher) is not None:
+            return roam_block(voucher, mac, ip)
+    except Exception:
+        logger.exception('home + roam portal check for %s', getattr(voucher, 'code', ''))
     try:
         lock = lock_for(voucher)
         if not lock:
@@ -213,14 +219,17 @@ def _plan_locks(members):
         return
     plan_of = dict(MemberPlanAssignment.objects.filter(member_id__in=todo).values_list('member_id', 'plan_id'))
     rules = {r.plan_id: r for r in PlanWifiLock.objects.filter(plan_id__in=set(plan_of.values()), learn_first=True)}
+    from .models import PlanRoamRule        # Home + Roam plans learn the home router too (core/family_roam.py)
+    roam = set(PlanRoamRule.objects.filter(plan_id__in=set(plan_of.values()), enabled=True).values_list('plan_id', flat=True))
     by_id = {v.pk: v for v in members}
     for mid, pid in plan_of.items():
         r = rules.get(pid)
-        if r:
+        if r or pid in roam:
             try:
                 with transaction.atomic():
                     MemberWifiLock.objects.create(member_id=mid, business_id=by_id[mid].business_id, enabled=True, learn=True,
-                                                  match=r.match, max_places=max(1, r.places), from_plan=True)
+                                                  match=r.match if r else 'mac', max_places=max(1, r.places) if r else 1,
+                                                  from_plan=True)
             except IntegrityError:
                 pass
 
@@ -245,6 +254,12 @@ def enforce(router, voucher_rows, svc=None):
     except Exception:
         logger.exception('wifi lock on %s', router)
         return 0
+    try:                       # Home + Roam members: their lock only says where home is (core/family_roam.py)
+        from .family_roam import router_like, rules_for
+        roam = set(rules_for(members))
+    except Exception:
+        logger.exception('home + roam rules on %s', router)
+        roam, router_like = set(), None
     for v, s in rows:
         lock = locks.get(v.pk)
         if not lock or v.status != 'active' or v.frozen_at:
@@ -252,6 +267,15 @@ def enforce(router, voucher_rows, svc=None):
         mac, ip = norm_mac(s.get('mac-address')), str(s.get('address') or '').strip()
         try:
             state, place = check(lock, mac, ip)
+            if v.pk in roam:
+                # Away from home is roaming, not refused: family_roam.enforce decides. Home is learned only from a
+                # router (never from a phone's random MAC, which would make that phone "home" wherever it goes).
+                if state == 'learn' and router_like and router_like(mac):
+                    _learn(router, v, lock, mac, ip)
+                elif state == 'ok' and place is not None and not cache.get(f'wl:ok:{place.pk}'):
+                    cache.set(f'wl:ok:{place.pk}', 1, SIGHT_EVERY)
+                    type(place).objects.filter(pk=place.pk).update(last_ok_at=timezone.now())
+                continue
             if state == 'ok':
                 cache.delete(f'wl:strike:{v.pk}:{mac}')
                 if place is not None and not cache.get(f'wl:ok:{place.pk}'):

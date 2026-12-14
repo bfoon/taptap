@@ -51,6 +51,35 @@
   </tbody></table></div>{% else %}<p class="small text-secondary mb-0">No active Member Plans.</p>{% endif %}
 </div>
 
+<div class="wl-card" id="home-roam">
+  <h3><i class="bi bi-house-heart"></i> Home + Roam family plans</h3>
+  <p class="lead">Give a plan <b>roaming data</b>: MB the family may use anywhere your Wi-Fi reaches. At home (through their own router) it stays unlimited.
+    When the roaming data is used up, devices away from home stop and see “use a voucher here” — like any customer — while the <b>home share</b>
+    of the plan’s devices keeps working, at home only. <b>Away at once</b> stops one login being used by strangers in several places while data is left.
+    The home router is learned at the first login from a router (never from a phone).</p>
+  {% if plans %}<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Plan</th><th>Roaming data · period · home share · away at once · warn at</th></tr></thead><tbody>
+  {% for p in plans %}<tr><td class="fw-bold">{{ p.name }} <small class="text-secondary d-block fw-normal">{{ p.max_devices }} device{{ p.max_devices|pluralize }}{% if p.roam.enabled %} · <span class="text-success"><i class="bi bi-house-heart-fill"></i> {{ p.roam_text }} roaming</span>{% endif %}</small></td>
+    <td>{% if can_create %}<form method="post" class="d-flex flex-wrap align-items-center gap-2">{% csrf_token %}<input type="hidden" name="action" value="roam_rule"><input type="hidden" name="plan" value="{{ p.id }}">
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" role="switch" name="roam_on" value="1" id="ro{{ p.id }}" {% if p.roam.enabled %}checked{% endif %}><label class="form-check-label small" for="ro{{ p.id }}">{% if p.roam.enabled %}On{% else %}Off{% endif %}</label></div>
+      <div class="input-group input-group-sm" style="width:11rem"><input type="number" name="roam_amount" min="0" step="any" value="{{ p.roam_amount|default:1 }}" class="form-control" aria-label="Roaming data">
+        <select name="roam_unit" class="form-select" style="max-width:5.4rem" aria-label="Unit"><option {% if p.roam_unit == 'MB' %}selected{% endif %}>MB</option><option {% if p.roam_unit != 'MB' %}selected{% endif %}>GB</option></select></div>
+      <select name="roam_period" class="form-select form-select-sm w-auto" aria-label="Period">{% for k, label in roam_periods %}<option value="{{ k }}" {% if p.roam.period == k or not p.roam and k == 'plan' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <div class="input-group input-group-sm" style="width:8.4rem" title="Devices that keep working at home when the roaming data is used up"><input type="number" name="home_share" min="0" max="100" value="{{ p.roam.home_share|default:50 }}" class="form-control" aria-label="Home share"><span class="input-group-text">% home</span></div>
+      <div class="input-group input-group-sm" style="width:7.8rem" title="Devices online away from home at the same time (0 = no limit)"><input type="number" name="away_at_once" min="0" max="{{ p.max_devices }}" value="{% if p.roam %}{{ p.roam.away_at_once }}{% else %}{% widthratio p.max_devices 2 1 %}{% endif %}" class="form-control" aria-label="Away at once"><span class="input-group-text">away</span></div>
+      <div class="input-group input-group-sm" style="width:9rem" title="Tell the member at this share of the roaming data"><input type="number" name="warn_at" min="0" max="100" value="{{ p.roam.warn_at|default:80 }}" class="form-control" aria-label="Warn at"><span class="input-group-text">% warn</span></div>
+      <button class="btn btn-sm btn-dark">Save</button></form>{% elif p.roam.enabled %}{{ p.roam_text }} · {{ p.roam.get_period_display }} · {{ p.roam.home_share }} % home · {{ p.roam.away_at_once|default:"no limit" }} away{% else %}Off{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="small text-secondary mb-0">No active Member Plans.</p>{% endif %}
+  {% if roam_members %}
+  <div class="d-flex flex-wrap gap-3 small mt-3 mb-1"><span><b>{{ roam_members|length }}</b> member{{ roam_members|length|pluralize }} on Home + Roam</span><span><b>{{ roam.roaming }}</b> used roaming data this period</span>
+    <span class="{% if roam.used_up %}text-danger fw-bold{% endif %}"><b>{{ roam.used_up }}</b> used it up — away devices buy vouchers</span><span>{{ roam.away_total }} used away from home</span>{% if roam.no_home %}<span class="text-warning-emphasis fw-bold"><i class="bi bi-house-exclamation"></i> {{ roam.no_home }} without a known home router — everything they use counts as roaming</span>{% endif %}</div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Member</th><th style="min-width:12rem">Roaming data</th><th>At home</th><th>Comes back</th></tr></thead><tbody>
+  {% for st in roam_members %}<tr><td><a href="{% url 'member_detail' st.v.id %}#roam" class="fw-bold">{{ st.v.code }}</a> <small class="text-secondary">{{ st.v.customer_name }}</small>{% if not st.home_known %} <a href="{% url 'member_detail' st.v.id %}#wifi-lock" class="badge text-bg-warning text-decoration-none" title="Pick their home router: Wi-Fi router lock › Lock to this">home not set</a>{% endif %}</td>
+    <td><div class="progress" style="height:.5rem" role="progressbar" aria-valuenow="{{ st.pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Roaming data used"><div class="progress-bar {% if st.used_up %}bg-danger{% elif st.pct >= 80 %}bg-warning{% else %}bg-success{% endif %}" style="width:{{ st.pct }}%"></div></div>
+      <small>{{ st.away_text }} of {{ st.allow_text }}{% if st.used_up %} · <b class="text-danger">used up</b>{% endif %}{% if st.topup_mb %} · <span class="text-secondary">+{{ st.topup_mb }} MB added</span>{% endif %}</small></td>
+    <td class="small">{{ st.home_text }}</td><td class="small">{% if st.resets %}{{ st.resets|date:"d M H:i" }}{% else %}next renewal{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+</div>
+
 <div class="wl-card">
   <h3><i class="bi bi-lock"></i> Locked members</h3>
   {% if locks %}<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Member</th><th>Routers</th><th>Stopped</th><th>Last stopped</th></tr></thead><tbody>
