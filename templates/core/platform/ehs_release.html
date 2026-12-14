@@ -1,0 +1,63 @@
+{% extends 'core/platform/base.html' %}{% load taptap_extras %}
+{% block title %}{{ r.sha|slice:":8" }} — EasyHotSpot releases{% endblock %}{% block heading %}Release {{ r.sha|slice:":8" }}{% endblock %}
+{% block extra_head %}<style>
+.kd{font-size:.72rem;font-weight:900;text-transform:uppercase;border-radius:8px;padding:.3rem .55rem}
+.kd.hotfix{background:#fdeaea;color:#b42323}.kd.security{background:#2b1240;color:#f0c6ff}.kd.update{background:#eef4ff;color:#1558b8}.kd.patch{background:#e4f7ee;color:#138453}.kd.other{background:#f1f3f6;color:#5b6b7d}
+.rs{font-size:.75rem;font-weight:800;border-radius:999px;padding:.15rem .65rem}.rs.new{background:#fff4dc;color:#9a6200}.rs.approved{background:#e4f7ee;color:#138453}.rs.paused{background:#fdeaea;color:#b42323}.rs.held,.rs.recalled{background:#f1f3f6;color:#5b6b7d}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.6rem}.facts div{background:#f6f8fb;border-radius:12px;padding:.6rem .75rem}.facts small{display:block;color:#6b7c8f;font-size:.72rem}.facts b{font-size:1.15rem}.facts .bad b{color:#b42323}
+.rel-rings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.rel-rings label{display:block;border:1px solid #dbe3ec;border-radius:12px;padding:.6rem .7rem;cursor:pointer;font-size:.85rem;line-height:1.3;min-width:0}
+.rel-rings input{margin-right:.35rem}.rel-rings small{display:block;color:#6b7c8f;font-size:.74rem;margin-top:.15rem}
+.rel-rings label:has(input:checked){border-color:#102033;box-shadow:inset 0 0 0 1px #102033;background:#f6f8fb}
+.early{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.early input{width:80px!important;flex:none}
+pre.msg{white-space:pre-wrap;background:#f6f8fb;border-radius:12px;padding:.8rem;font-size:.82rem;margin:0}
+</style>{% endblock %}
+{% block content %}
+{% include 'core/platform/_ehs_tabs.html' %}
+<p class="mb-3"><a href="{% url 'platform_ehs_releases' %}"><i class="bi bi-arrow-left"></i> All releases</a></p>
+<div class="row g-3">
+  <div class="col-xl-7">
+    <div class="panel mb-3">
+      <div class="d-flex gap-2 align-items-center mb-2"><span class="kd {{ r.kind }}">{{ r.get_kind_display }}</span><span class="rs {{ r.status }}">{{ r.get_status_display }}{% if r.status == 'approved' %} · {{ r.get_ring_display|lower }}{% endif %}</span>
+        <a class="ms-auto small" href="https://github.com/bfoon/EasyHotSpot_Network/commit/{{ r.sha }}" target="_blank" rel="noopener">On GitHub <i class="bi bi-box-arrow-up-right"></i></a></div>
+      <h4 class="mb-1">{{ r.title|default:"(no message)" }}</h4>
+      <p class="small text-secondary"><span class="font-monospace">{{ r.sha }}</span> · {{ r.committed_at|date:"d M Y H:i"|default:"?" }}{% if r.author %} · {{ r.author }}{% endif %}{% if r.decided_by %} · decided by {{ r.decided_by.get_username }} {{ r.decided_at|date:"d M H:i" }}{% endif %}</p>
+      {% if r.paused_reason and r.status == 'paused' %}<div class="alert alert-danger small py-2">{{ r.paused_reason }}</div>{% endif %}
+      {% if r.message and r.message != r.title %}<pre class="msg">{{ r.message }}</pre>{% endif %}
+    </div>
+    <div class="panel mb-3"><div class="panel-head"><div><h3>What it changes</h3><p>{% if r.files.count %}From GitHub · suggested: <b>{{ r.get_kind_suggested_display|default:"—" }}</b>{% else %}Not read from GitHub yet{% endif %}</p></div></div>
+      {% if r.files.count %}<div class="facts mb-2"><div><small>Files</small><b>{{ r.files.count }}</b></div><div class="{% if r.files.migrations %}bad{% endif %}"><small>Database migrations</small><b>{{ r.files.migrations }}</b></div>
+        <div><small>Firewall / agent / packaging</small><b>{% if r.files.system %}yes{% else %}no{% endif %}</b></div><div><small>New packages</small><b>{% if r.files.packages %}yes{% else %}no{% endif %}</b></div></div>
+      <p class="small mb-0">{% for a, n in r.files.areas %}<span class="badge text-bg-light border me-1">{{ a }} · {{ n }}</span>{% endfor %}</p>{% endif %}
+      {% if brings %}<div class="alert alert-warning small mt-3 mb-0"><b>Approving this also brings {{ brings|length }} earlier commit{{ brings|length|pluralize }}</b> not approved on their own{% if prev %} (since {{ prev.sha|slice:":8" }}){% endif %}:
+        <ul class="mb-0 mt-1">{% for b in brings %}<li><a href="{% url 'platform_ehs_release' b.sha %}" class="font-monospace">{{ b.sha|slice:":8" }}</a> {{ b.title|truncatechars:70 }} — <i>{{ b.get_status_display|lower }}</i></li>{% endfor %}</ul></div>{% endif %}
+    </div>
+    <div class="panel"><div class="panel-head"><div><h3>How installs went</h3><p>What the boxes said</p></div></div>
+      <div class="facts mb-2"><div><small>Run it now</small><b>{{ h.running }}</b></div><div><small>Installing</small><b>{{ h.installing }}</b></div><div class="{% if h.failed %}bad{% endif %}"><small>Failed</small><b>{{ h.failed }}</b></div><div class="{% if h.rolled_back %}bad{% endif %}"><small>Rolled back</small><b>{{ h.rolled_back }}</b></div></div>
+      {% for rep in reports %}<div class="d-flex gap-2 small py-1 border-bottom"><a href="{% url 'platform_box' rep.box.pk %}">{{ rep.box.name|default:rep.box.appliance_id }}</a><span class="{% if rep.state == 'failed' or rep.state == 'rolled_back' %}text-danger fw-bold{% endif %}">{{ rep.get_state_display }}</span><span class="text-secondary flex-grow-1">{{ rep.error|truncatechars:120 }}</span><span class="text-secondary">{{ rep.at|date:"d M H:i" }}</span></div>
+      {% empty %}<p class="small text-secondary mb-0">No box has reported on it yet.</p>{% endfor %}
+    </div>
+  </div>
+  <div class="col-xl-5">
+    <form method="post" class="panel">{% csrf_token %}
+      <div class="panel-head"><div><h3>Decide</h3><p>Boxes see it at their next check-in (10 minutes at most)</p></div></div>
+      <label class="small fw-bold mb-1">It is a</label>
+      <select name="kind" class="form-select form-select-sm mb-1">{% for k, v in kinds %}<option value="{{ k }}" {% if r.kind == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+      <p class="small text-secondary">A hotfix or security fix is downloaded at once and the box's admins are asked to restart now (otherwise it installs in the box's night window, like the others).</p>
+      <label class="small fw-bold mb-1">Who gets it</label>
+      <div class="rel-rings mb-2">{% for k, v in rings %}<label><input type="radio" name="ring" value="{{ k }}" {% if r.ring == k %}checked{% endif %}>{{ v }}
+        <small>{% if k == 'test' %}{{ test_boxes }} box{{ test_boxes|pluralize:"es" }}{% elif k == 'early' %}about {{ early_boxes|add:test_boxes }} of {{ boxes }}{% else %}all {{ boxes }}{% endif %}</small></label>{% endfor %}</div>
+      <div class="early mb-2 small"><span>Early boxes:</span><input name="early_percent" type="number" min="1" max="100" value="{{ r.early_percent }}" class="form-control form-control-sm"><span>% of the others — always the same boxes</span></div>
+      <label class="small fw-bold mb-1">What changed — in words for box owners</label>
+      <textarea name="notes" rows="4" class="form-control form-control-sm mb-2" placeholder="Shown on the box's Updates page">{{ r.notes }}</textarea>
+      <div class="d-flex flex-wrap gap-2">
+        <button name="action" value="approve" class="btn btn-success btn-sm"><i class="bi bi-check2-circle"></i> {% if r.status == 'approved' %}Save and keep going{% elif r.status == 'paused' %}Resume{% else %}Approve{% endif %}</button>
+        <button name="action" value="save" class="btn btn-outline-dark btn-sm">Save only</button>
+        {% if r.status == 'approved' %}<button name="action" value="pause" class="btn btn-outline-warning btn-sm">Pause</button>{% endif %}
+        {% if r.status != 'held' and r.status != 'approved' and r.status != 'recalled' %}<button name="action" value="hold" class="btn btn-outline-secondary btn-sm">Hold back</button>{% endif %}
+        {% if r.status == 'approved' or r.status == 'paused' %}<button name="action" value="recall" class="btn btn-outline-danger btn-sm" onclick="return confirm('Recall? No more boxes get it, and boxes that have it show a warning.')">Recall</button>{% endif %}
+        {% if r.status == 'held' or r.status == 'recalled' %}<button name="action" value="review" class="btn btn-link btn-sm">Back to review</button>{% endif %}
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

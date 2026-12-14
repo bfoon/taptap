@@ -1,0 +1,52 @@
+{% extends 'core/platform/base.html' %}
+{% load taptap_extras %}
+{% block title %}Box modules — Platform{% endblock %}{% block heading %}EasyHotSpot modules &amp; prices{% endblock %}
+{% block extra_head %}<style>
+.md{border:1px solid #e3e9f0;border-radius:16px;background:#fff;margin-bottom:.8rem}.md>summary{list-style:none;display:grid;grid-template-columns:44px 1fr auto;gap:.9rem;align-items:center;padding:.85rem 1rem;cursor:pointer}
+.md>summary::-webkit-details-marker{display:none}.md[open]>summary{border-bottom:1px solid #eef1f5}
+.md-ic{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;font-size:1.25rem;background:#eef4ff;color:#1558b8}
+.md-ic.paid{background:#fff4dc;color:#9a6200}.md-ic.off{background:#f1f3f6;color:#8392a5}.md-ic.shell{background:#102033;color:#3ddc84}
+.md b{display:block}.md small{color:#6b7c8f}.md-acc{font-size:.72rem;font-weight:800;border-radius:999px;padding:.15rem .65rem;white-space:nowrap}
+.md-acc.included{background:#e4f7ee;color:#138453}.md-acc.paid{background:#fff4dc;color:#9a6200}.md-acc.off{background:#f1f3f6;color:#5b6b7d}
+.md-nums{display:flex;gap:1rem;font-size:.8rem;color:#5b6b7d;flex-wrap:wrap;margin-top:.15rem}.md-nums b{display:inline;color:#132235}
+.md form{padding:1rem}.md label{font-size:.78rem;font-weight:700;color:#4b5b6e;margin-bottom:.2rem}
+.md-help{font-size:.76rem;color:#6b7c8f}
+</style>{% endblock %}
+{% block content %}
+{% include 'core/platform/_ehs_tabs.html' %}
+<div class="panel mb-3"><p class="mb-1">Every module of the EasyHotSpot box, as boxes report them — new ones join as <b>included</b>, so nothing changes until you decide.</p>
+  <p class="small text-secondary mb-0"><b>Included</b>: free on every box · <b>Paid</b>: a monthly or yearly subscription per box (a free trial once, if you give days) · <b>Not offered</b>: boxes cannot use it. An unpaid module is either <b>locked</b>, or works on the box with the <b>TapTap relay</b> only when paid — the relay itself refuses an unpaid box. Changes reach boxes at their next check-in (10 minutes at most). {{ boxes }} box{{ boxes|pluralize:"es" }} known.</p></div>
+{% for row in rows %}{% with m=row.m %}
+<details class="md" id="m-{{ m.key }}" {% if request.GET.open == m.key %}open{% endif %}>
+  <summary><span class="md-ic {% if m.kind == 'shell' %}shell{% else %}{{ m.access }}{% endif %}"><i class="bi {{ m.icon|default:'bi-box' }}"></i></span>
+    <span><b>{{ m.label|default:m.key }} <span class="font-monospace small text-secondary fw-normal">{{ m.key }}</span></b>
+      <div class="md-nums"><span><b>{{ row.on }}</b> box{{ row.on|pluralize:"es" }} use it</span>{% if m.access == 'paid' %}<span><b>{{ row.subs }}</b> paying</span><span><b>{{ row.trials }}</b> on trial</span>
+        <span>{% if m.monthly is not None %}{{ m.monthly|floatformat:"-2" }} {{ m.currency }}/month{% endif %}{% if m.monthly is not None and m.yearly is not None %} · {% endif %}{% if m.yearly is not None %}{{ m.yearly|floatformat:"-2" }} {{ m.currency }}/year{% endif %}{% if m.monthly is None and m.yearly is None %}<span class="text-danger">no price yet — boxes cannot order</span>{% endif %}</span>
+        {% if row.revenue %}<span>earned <b>{{ row.revenue }}</b></span>{% endif %}{% if m.free_until %}<span>free for earlier users until <b>{{ m.free_until|date:"d M Y" }}</b></span>{% endif %}{% endif %}</div></span>
+    <span class="md-acc {{ m.access }}">{{ m.get_access_display|truncatewords:1|cut:"…"|cut:" —" }}</span></summary>
+  <form method="post">{% csrf_token %}<input type="hidden" name="key" value="{{ m.key }}">
+    <div class="row g-2">
+      <div class="col-md-4"><label>Name boxes show</label><input name="label" class="form-control form-control-sm" value="{{ m.label }}" maxlength="120"></div>
+      <div class="col-md-8"><label>One line for box owners: what they get</label><input name="pitch" class="form-control form-control-sm" value="{{ m.pitch }}" maxlength="300" placeholder="{{ m.description|truncatechars:120 }}"></div>
+      <div class="col-md-4"><label>Access</label><select name="access" class="form-select form-select-sm">{% for k, v in access %}<option value="{{ k }}" {% if m.access == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+      <div class="col-md-4"><label>On by default</label><select name="default_on" class="form-select form-select-sm">
+        <option value="" {% if m.default_on is None %}selected{% endif %}>The box decides</option><option value="1" {% if m.default_on %}selected{% endif %}>On by default</option><option value="0" {% if m.default_on == False %}selected{% endif %}>Off by default</option></select>
+        <div class="md-help">For boxes whose owner never switched it.</div></div>
+      <div class="col-md-4"><label>When it is not paid</label><select name="unpaid" class="form-select form-select-sm" {% if m.kind == 'shell' %}disabled{% endif %}>{% for k, v in unpaid %}<option value="{{ k }}" {% if m.unpaid == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+        <div class="form-check mt-1"><input class="form-check-input" type="checkbox" name="uses_relay" id="r-{{ m.key }}" {% if m.uses_relay %}checked{% endif %}><label class="form-check-label md-help" for="r-{{ m.key }}">Uses the TapTap relay</label></div></div>
+      <div class="col-6 col-md-2"><label>Per month</label><input name="monthly" class="form-control form-control-sm" inputmode="decimal" value="{{ m.monthly|default_if_none:'' }}"></div>
+      <div class="col-6 col-md-2"><label>Per year</label><input name="yearly" class="form-control form-control-sm" inputmode="decimal" value="{{ m.yearly|default_if_none:'' }}"></div>
+      <div class="col-4 col-md-2"><label>Currency</label><input name="currency" class="form-control form-control-sm text-uppercase" maxlength="3" value="{{ m.currency }}"></div>
+      <div class="col-4 col-md-2"><label>Free trial (days)</label><input name="trial_days" type="number" min="0" class="form-control form-control-sm" value="{{ m.trial_days }}"></div>
+      <div class="col-4 col-md-2"><label>Grace (days)</label><input name="grace_days" type="number" min="0" class="form-control form-control-sm" value="{{ m.grace_days }}"></div>
+      <div class="col-md-2"><label>Free for earlier users until</label><input name="free_until" type="date" class="form-control form-control-sm" value="{{ m.free_until|date:'Y-m-d' }}"></div>
+      <div class="col-md-8"><label>Other countries' prices</label><textarea name="country_prices" rows="2" class="form-control form-control-sm font-monospace" placeholder="SN 5000 50000 XOF&#10;SL 150 1500 SLE">{{ row.cp }}</textarea>
+        <div class="md-help">One country a line: code, per month, per year, currency (- for none). Boxes in other countries pay the prices above. Wave works where its currency is TapTap's Wave currency; elsewhere owners pay by hand.</div></div>
+      <div class="col-md-2"><label>Order</label><input name="position" type="number" min="0" class="form-control form-control-sm" value="{{ m.position }}"></div>
+      <div class="col-md-2 d-flex align-items-end"><button class="btn btn-sm btn-primary w-100">Save</button></div>
+    </div>
+    {% if m.description %}<p class="md-help mt-2 mb-0">{{ m.description }}</p>{% endif %}
+  </form>
+</details>
+{% endwith %}{% empty %}<div class="panel"><p class="mb-0 text-secondary">No modules yet — they appear when the first box with this version checks in.</p></div>{% endfor %}
+{% endblock %}

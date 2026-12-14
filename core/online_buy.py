@@ -979,6 +979,10 @@ def online_buy_webhook(request, provider_code):
         return JsonResponse({"ok": False, "error": "unknown provider"}, status=404)
     try:
         event = provider.verify_webhook(request)
+        from . import ehs_store
+        if provider.code == "wave" and ehs_store.is_order_ref(event.get("reference")):
+            order = ehs_store.settle_wave(event)            # an EasyHotSpot module subscription
+            return JsonResponse({"ok": True, "reference": order.ref, "status": order.status})
         purchase = settle_provider_event(provider.code, event)
     except PermissionError as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=401)

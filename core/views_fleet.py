@@ -125,6 +125,37 @@ def box_detail(request, pk):
             box.note = request.POST.get('note', '')[:300]
             box.save(update_fields=['note'])
             messages.success(request, 'Note saved.')
+        elif act in ('module', 'gift', 'ring') and request.user.is_superuser:
+            from . import ehs_store as S
+            from .models_fleet import EhsModule
+            if act == 'ring' and request.POST.get('ring') in dict(EhsBox.RINGS):
+                box.ring = request.POST['ring']
+                box.save(update_fields=['ring'])
+                _audit(request, box, 'ehs-box.ring', f'{box.appliance_id} → {box.ring}')
+                messages.success(request, f'Now: {box.get_ring_display()}.')
+            elif act == 'module':
+                m = get_object_or_404(EhsModule, key=request.POST.get('key'))
+                ov = dict(box.module_overrides or {})
+                val = request.POST.get('value')
+                if val in ('free', 'off'):
+                    ov[m.key] = val
+                else:
+                    ov.pop(m.key, None)
+                box.module_overrides = ov
+                box.save(update_fields=['module_overrides'])
+                _audit(request, box, 'ehs-box.module', f'{box.appliance_id} {m.key} → {val or "as the catalogue says"}')
+                messages.success(request, {'free': f'{m.label or m.key} is free on this box.',
+                                           'off': f'{m.label or m.key} is blocked on this box.'}.get(
+                    val, f'{m.label or m.key} follows the catalogue again.') + ' The box gets it at its next check-in.')
+            elif act == 'gift':
+                m = get_object_or_404(EhsModule, key=request.POST.get('key'))
+                try:
+                    days = int(request.POST.get('days') or 30)
+                except ValueError:
+                    days = 30
+                o = S.gift(box, m, days, request.user, request.POST.get('why', ''))
+                _audit(request, box, 'ehs-box.gift', f'{box.appliance_id} {m.key} {days} days ({o.ref})')
+                messages.success(request, f'Gave {days} days of {m.label or m.key} — until {o.ends_at:%d %b %Y}.')
         elif act == 'forget' and request.user.is_superuser:
             _audit(request, box, 'ehs-box.forget', box.appliance_id)
             box.delete()
@@ -137,7 +168,16 @@ def box_detail(request, pk):
         'box': box, 'j': F.box_json(box, now), 'online': F.online(box, now), 'lat': lat, 'lng': lng, 'how': how,
         'head': F.newest(), 'upd': box.update or {}, 'st': box.stats or {},
         'helps': box.help_requests.select_related('assigned_to').order_by('-updated_at')[:20],
-        'flag': ip_geo.flag(box.geo_cc)})
+        'flag': ip_geo.flag(box.geo_cc), **_store(request, box)})
+
+
+def _store(request, box):
+    """Modules, orders and the approved update — for the box page."""
+    from . import ehs_store as S
+    target = S.target_for(box)
+    return {'mods': S.box_modules(box), 'orders': box.module_orders.select_related('module')[:20],
+            'target': target, 'rings': EhsBox.RINGS, 'can_sell': request.user.is_superuser,
+            'recalled': bool(box.commit) and S.EhsRelease.objects.filter(sha=box.commit, status='recalled').exists()}
 
 
 def box_url(box):

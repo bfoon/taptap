@@ -1,0 +1,31 @@
+{% extends 'core/platform/base.html' %}{% load taptap_extras %}
+{% block title %}EasyHotSpot releases — Platform{% endblock %}{% block heading %}EasyHotSpot releases{% endblock %}
+{% block extra_head %}<style>
+.bh-tabs{display:flex;gap:.4rem;flex-wrap:wrap}.bh-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.28rem .85rem;font-size:.82rem;text-decoration:none;color:#344256;background:#fff}
+.bh-tabs a.on{background:#102033;border-color:#102033;color:#fff}
+.rl{display:grid;grid-template-columns:auto 1fr auto;gap:.9rem;align-items:center;padding:.8rem .4rem;border-bottom:1px solid #eef1f5;text-decoration:none;color:inherit}.rl:hover{background:#f7f9fb}.rl:last-child{border-bottom:0}
+.kd{font-size:.7rem;font-weight:900;letter-spacing:.03em;text-transform:uppercase;border-radius:8px;padding:.3rem .5rem;min-width:74px;text-align:center}
+.kd.hotfix{background:#fdeaea;color:#b42323}.kd.security{background:#2b1240;color:#f0c6ff}.kd.update{background:#eef4ff;color:#1558b8}.kd.patch{background:#e4f7ee;color:#138453}.kd.other{background:#f1f3f6;color:#5b6b7d}
+.rl b{display:block}.rl small{color:#6b7c8f}
+.rs{font-size:.72rem;font-weight:800;border-radius:999px;padding:.12rem .6rem;white-space:nowrap}
+.rs.new{background:#fff4dc;color:#9a6200}.rs.approved{background:#e4f7ee;color:#138453}.rs.paused{background:#fdeaea;color:#b42323}.rs.held,.rs.recalled{background:#f1f3f6;color:#5b6b7d}
+.rh{font-size:.75rem;color:#5b6b7d;text-align:right}.rh .bad{color:#b42323;font-weight:700}
+</style>{% endblock %}
+{% block content %}
+{% include 'core/platform/_ehs_tabs.html' %}
+<div class="panel">
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+    <div class="bh-tabs"><a href="?show=all" class="{% if show == 'all' %}on{% endif %}">All</a>{% for k, v in statuses %}<a href="?show={{ k }}" class="{% if show == k %}on{% endif %}">{{ v }}</a>{% endfor %}</div>
+  </div>
+  <p class="small text-secondary">Every commit of EasyHotSpot waits here. Boxes install only what you approve — <b>test boxes</b> first ({{ test_boxes }} of {{ boxes }}; mark them on a box's page), then <b>early</b> boxes, then <b>every box</b>. A box always installs the newest release it may have, which includes the commits before it. When installs fail on several boxes, the rollout pauses by itself and the support team gets an email.</p>
+  {% for row in rows %}{% with r=row.r h=row.h %}
+  <a class="rl" href="{% url 'platform_ehs_release' r.sha %}">
+    <span class="kd {{ r.kind }}">{{ r.get_kind_display }}</span>
+    <span><b>{{ r.title|default:"(no message)"|truncatechars:110 }}</b>
+      <small><span class="font-monospace">{{ r.sha|slice:":8" }}</span> · {{ r.committed_at|date:"d M Y H:i"|default:"?" }}{% if r.author %} · {{ r.author }}{% endif %}{% if r.files.count %} · {{ r.files.count }} file{{ r.files.count|pluralize }}{% if r.files.migrations %} · <b>{{ r.files.migrations }} migration{{ r.files.migrations|pluralize }}</b>{% endif %}{% if r.files.system %} · system code{% endif %}{% endif %}</small></span>
+    <span class="rh"><span class="rs {{ r.status }}">{{ r.get_status_display }}{% if r.status == 'approved' %} · {{ r.get_ring_display|lower }}{% endif %}</span><br>
+      {{ h.running }} run{{ h.running|pluralize:"s," }} it{% if h.bad %} · <span class="bad">{{ h.bad }} failed</span>{% endif %}</span>
+  </a>
+  {% endwith %}{% empty %}<p class="text-secondary mb-0">No releases yet — TapTap reads them from GitHub every few minutes.</p>{% endfor %}
+</div>
+{% endblock %}

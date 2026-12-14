@@ -1,0 +1,14 @@
+{# Platform › EasyHotSpot boxes: the box pages' tabs (core/views_fleet.py, core/views_ehs_store.py) #}
+<style>
+.ehs-tabs{display:flex;gap:.35rem;flex-wrap:wrap;margin-bottom:1rem}.ehs-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.32rem .9rem;font-size:.84rem;text-decoration:none;color:#344256;background:#fff;font-weight:600}
+.ehs-tabs a.on{background:#102033;border-color:#102033;color:#fff}.ehs-tabs .badge{font-size:.68rem;vertical-align:1px}
+</style>
+<nav class="ehs-tabs">
+  <a href="{% url 'platform_boxes' %}" class="{% if tab == 'map' %}on{% endif %}"><i class="bi bi-globe2"></i> Map</a>
+  <a href="{% url 'platform_box_help_list' %}" class="{% if tab == 'help' %}on{% endif %}"><i class="bi bi-life-preserver"></i> Help</a>
+  {% if request.user.is_superuser %}
+  <a href="{% url 'platform_ehs_modules' %}" class="{% if tab == 'modules' %}on{% endif %}"><i class="bi bi-grid-3x3-gap"></i> Modules &amp; prices</a>
+  <a href="{% url 'platform_ehs_orders' %}" class="{% if tab == 'orders' %}on{% endif %}"><i class="bi bi-receipt"></i> Subscriptions{% if n_orders %} <span class="badge rounded-pill text-bg-warning">{{ n_orders }}</span>{% endif %}</a>
+  <a href="{% url 'platform_ehs_releases' %}" class="{% if tab == 'releases' %}on{% endif %}"><i class="bi bi-rocket-takeoff"></i> Releases{% if n_reviews %} <span class="badge rounded-pill text-bg-danger">{{ n_reviews }}</span>{% endif %}</a>
+  {% endif %}
+</nav>

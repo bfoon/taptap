@@ -53,6 +53,7 @@ from django.utils import timezone
 from .appliance import APPLIANCE_RE, Refused, _api
 from .auth_security import client_ip
 from .models_fleet import EhsBox, EhsBoxHelp, EhsBoxHelpMessage
+from . import ehs_store as S
 
 logger = logging.getLogger('taptap.fleet')
 MAX_BODY = 512 * 1024
@@ -90,6 +91,10 @@ def newest(force=False, cached_only=False):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=10) as r:
             commits = json.loads(r.read(1 << 20) or b'[]')
+        try:
+            S.record_commits(commits)                # every commit waits for TapTap's approval (core/ehs_store.py)
+        except Exception:
+            logger.exception('fleet: could not record releases')
         for c in commits if isinstance(commits, list) else []:
             msg = ((c.get('commit') or {}).get('message') or '')
             if '[skip update]' in msg.lower() or '[no update]' in msg.lower():
@@ -233,9 +238,15 @@ def checkin(request):
                 raise Refused(409, 'TapTap knows this box with another key. If it was reinstalled, connect it to its '
                                    'TapTap account once (or wait 3 days) and it is accepted again.', 'key_mismatch')
             box.pub, box.key_changed_at = pub, now
+        if not data.get('private'):
+            head = S.head_for(box) or (None if S.approving() else head)   # judged against what it may install
         _note_box(box, data, ip, now, token_router, head)
+        S.absorb_box(box, data, now)
         box.save()
         acked, hl = _take_help(box, data, now)
+        new_orders = S.take_orders(box, data.get('orders'), now)
+        S.take_report(box, data.get('upd'), now)
+        S.note_reported(box, data.get('upd'))
         got = [g for g in (data.get('got') or []) if isinstance(g, int)][:500]
         if got:
             EhsBoxHelpMessage.objects.filter(help__box=box, from_support=True, pk__in=got, delivered_at__isnull=True) \
@@ -245,12 +256,14 @@ def checkin(request):
             EhsBox.objects.filter(pk=box.pk).update(wants_update_check=False)
     for h in hl:
         _announce(h)
+    S.after_orders(new_orders)
     if not box.private and (box.geo_ip != box.ip or box.geo_at is None or box.geo_at < now - GEO_MAX_AGE):
         _geolocate_soon(box)
-    open_help = box.help_requests.exclude(status='solved').exists()
+    open_help = box.help_requests.exclude(status='solved').exists() or S.has_pending(box)
     return {'ok': True, 'now': int(time.time()), 'next': EVERY_HELP if open_help else EVERY,
             'box': {'name': box.name, 'place': place_text(box), 'status': '' if box.private else VERDICT_LABEL.get(box.verdict, '')},
-            'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now)}
+            'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now),
+            'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now)}
 
 
 def _clean(v, n):
@@ -516,13 +529,19 @@ def housekeeping(now=None):
     went quiet."""
     now = now or timezone.now()
     head = newest(force=True)
+    try:
+        S.describe()
+    except Exception:
+        logger.exception('fleet: could not describe releases')
+    approved, approving = list(S._approved()), S.approving()
     placed = 0
     for box in EhsBox.objects.filter(private=False).exclude(ip='').order_by('-last_seen')[:2000]:
         if box.geo_ip != box.ip or box.geo_at is None or box.geo_at < now - GEO_MAX_AGE:
             if placed < 60:              # spread the lookups out
                 geolocate(box)
                 placed += 1
-        v = verdict(dict(box.update or {}, commit=box.commit), head)
+        v = verdict(dict(box.update or {}, commit=box.commit),
+                    S.head_for(box, approved) or (None if approving else head))
         if v != box.verdict:
             EhsBox.objects.filter(pk=box.pk).update(verdict=v)
     gone = EhsBox.objects.filter(last_seen__lt=now - OFFLINE_AFTER, went_offline_at__isnull=True)

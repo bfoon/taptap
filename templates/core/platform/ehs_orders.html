@@ -1,0 +1,38 @@
+{% extends 'core/platform/base.html' %}
+{% load taptap_extras %}
+{% block title %}Box subscriptions — Platform{% endblock %}{% block heading %}EasyHotSpot subscriptions{% endblock %}
+{% block extra_head %}<style>
+.bh-tabs{display:flex;gap:.4rem;flex-wrap:wrap}.bh-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.28rem .85rem;font-size:.82rem;text-decoration:none;color:#344256;background:#fff}
+.bh-tabs a.on{background:#102033;border-color:#102033;color:#fff}
+.or{display:grid;grid-template-columns:1fr auto;gap:.8rem;padding:.9rem .3rem;border-bottom:1px solid #eef1f5}.or:last-child{border-bottom:0}
+.or b{font-size:.98rem}.or small{color:#6b7c8f}.or-amt{font-weight:900;font-size:1.05rem;white-space:nowrap}
+.st{font-size:.72rem;font-weight:800;border-radius:999px;padding:.12rem .6rem}.st.pending{background:#fff4dc;color:#9a6200}.st.paid{background:#e4f7ee;color:#138453}.st.rejected,.st.cancelled{background:#f1f3f6;color:#5b6b7d}
+.or form{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.45rem}
+</style>{% endblock %}
+{% block content %}
+{% include 'core/platform/_ehs_tabs.html' %}
+<div class="panel">
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+    <div class="bh-tabs">{% for k, v in statuses %}<a href="?show={{ k }}" class="{% if show == k and not q %}on{% endif %}">{{ v }} · {{ counts|get_item:k }}</a>{% endfor %}<a href="?show=all" class="{% if show == 'all' and not q %}on{% endif %}">All</a></div>
+    <form class="ms-auto d-flex gap-1"><input name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Order, transaction id, box, phone"><button class="btn btn-sm btn-outline-dark"><i class="bi bi-search"></i></button></form>
+  </div>
+  <p class="small text-secondary">Wave orders confirm themselves (Wave's signed webhook checks the amount). QMoney, Afrimoney, cash and bank: find the payment with the transaction id the owner gave, then confirm — the module is on at the box's next check-in, within a minute. Paying again before the end adds to the time left.</p>
+  {% for o in page %}
+  <div class="or">
+    <div><b>{{ o.module.label|default:o.module.key }} · {{ o.get_period_display }}</b> <span class="st {{ o.status }}">{{ o.get_status_display }}</span>
+      <div><small><span class="font-monospace">{{ o.ref }}</span> · <a href="{% url 'platform_box' o.box.pk %}">{{ o.box.name|default:o.box.appliance_id }}</a>{% if o.box.business %} · {{ o.box.business.business_name }}{% endif %} · {{ o.created_at|date:"d M Y H:i" }}{% if o.by %} · by {{ o.by }}{% endif %}</small></div>
+      <div><small>{{ o.get_method_display }}{% if o.reference %} · transaction <b class="font-monospace">{{ o.reference }}</b>{% elif o.method != 'wave' and o.status == 'pending' %} · <span class="text-danger">no transaction id yet</span>{% endif %}{% if o.payer_phone %} · {{ o.payer_phone }}{% endif %}{% if o.ends_at %} · runs {{ o.starts_at|date:"d M Y" }} → <b>{{ o.ends_at|date:"d M Y" }}</b>{% endif %}{% if o.confirmed_by %} · by {{ o.confirmed_by.get_username }}{% endif %}</small></div>
+      {% if o.note %}<div><small class="text-secondary">{{ o.note }}</small></div>{% endif %}
+      {% if o.status == 'pending' %}
+      <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ o.pk }}">
+        <input name="reference" class="form-control form-control-sm" style="max-width:220px" placeholder="Transaction id" value="{{ o.reference }}">
+        <button name="action" value="confirm" class="btn btn-sm btn-success"><i class="bi bi-check2"></i> Payment received</button>
+        <input name="why" class="form-control form-control-sm" style="max-width:260px" placeholder="Why not (the box shows it)">
+        <button name="action" value="reject" class="btn btn-sm btn-outline-danger" formnovalidate>Reject</button></form>{% endif %}
+    </div>
+    <div class="or-amt">{% if o.amount %}{{ o.amount|floatformat:"-2" }} {{ o.currency }}{% else %}free{% endif %}</div>
+  </div>
+  {% empty %}<p class="text-secondary mb-0">Nothing here.</p>{% endfor %}
+  {% if page.has_other_pages %}<nav class="mt-2 small">{% if page.has_previous %}<a href="?show={{ show }}&q={{ q }}&page={{ page.previous_page_number }}">← Newer</a>{% endif %} <span class="mx-2">{{ page.number }} / {{ page.paginator.num_pages }}</span> {% if page.has_next %}<a href="?show={{ show }}&q={{ q }}&page={{ page.next_page_number }}">Older →</a>{% endif %}</nav>{% endif %}
+</div>
+{% endblock %}

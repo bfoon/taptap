@@ -12,6 +12,7 @@
 .bh-st.new{background:#fdeaea;color:#b42323}.bh-st.waiting{background:#fff4dc;color:#9a6200}.bh-st.open{background:#eef4ff;color:#1558b8}.bh-st.solved{background:#e4f7ee;color:#138453}
 </style>{% endblock %}
 {% block content %}
+{% with tab='help' %}{% include 'core/platform/_ehs_tabs.html' %}{% endwith %}
 <p class="mb-3"><a href="{% url 'platform_boxes' %}"><i class="bi bi-arrow-left"></i> EasyHotSpot boxes</a></p>
 <div class="panel">
   <div class="d-flex flex-wrap gap-2 align-items-center mb-2">

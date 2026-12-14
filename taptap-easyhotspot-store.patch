@@ -1,0 +1,2572 @@
+diff --git a/APPLY-easyhotspot-store.md b/APPLY-easyhotspot-store.md
+new file mode 100644
+index 0000000..8f2da53
+--- /dev/null
++++ b/APPLY-easyhotspot-store.md
+@@ -0,0 +1,53 @@
++# EasyHotSpot modules, subscriptions and approved updates — applying it
++
++This adds to the EasyHotSpot fleet (APPLY-easyhotspot-fleet.md):
++
++* **Platform › EasyHotSpot boxes › Modules & prices** — every module of the EasyHotSpot box (they arrive by themselves
++  from the boxes' check-ins) as *included*, *paid* or *not offered*; on by default or not; monthly / yearly price,
++  other countries' prices, free trial days, grace days; unpaid = *locked* or *works on the box, the TapTap relay only
++  when paid*. Two terminal levels are sold the same way: **Linux tools** and the **Root shell**.
++* **Subscriptions** — box owners' orders. Wave orders confirm themselves (Wave's signed webhook checks the amount);
++  QMoney / Afrimoney / cash / bank orders wait for staff with the transaction id the owner gave (every support agent
++  with an email is told).
++* **Releases** — every EasyHotSpot commit waits for approval. Approve it for **test boxes**, then **early** boxes, then
++  **every box**; call it a hotfix, security fix, update, patch or other, with words for box owners. When installs fail
++  on several boxes the rollout **pauses by itself** and the support team gets an email. **Recall** stops a release and
++  warns the boxes that have it.
++* On a box's page: its modules (give one free, block one, give days), its orders, and whether it is a **test box**.
++* The relay (`/api/appliance/v1/link-relay/alloc`) refuses a box whose phone-app or Boxes-together module is unpaid.
++
++## 1. Code and database
++
++```
++git apply taptap-easyhotspot-store.patch      # or copy the files of the zip into place
++python manage.py migrate core                  # 0157_ehs_store
++```
++
++Nothing changes for any box until you decide: modules arrive as *included*.
++
++## 2. The first releases
++
++The fleet already reads EasyHotSpot's commits from GitHub every 5 minutes. **The very first time**, the newest commit is
++approved for every box (so nobody is stuck); every later commit waits on *Releases*. Mark one or two of your own boxes
++as **test boxes** on their pages.
++
++Deploy this TapTap update **before** pushing the EasyHotSpot box update that asks for approval: a box with the new code
++asks TapTap what it may install, and waits when TapTap does not say.
++
++## 3. Wave (optional)
++
++Nothing new to set: module orders use TapTap's Wave account (Platform › Wave) and its webhook
++(`/api/online-buy/webhook/wave/`, references starting with `EHSM-`). Wave is offered for prices in TapTap's Wave
++currency; elsewhere owners pay by hand. Payers come back to `/ehs/order/<ref>/`.
++
++## 4. Selling a module
++
++Platform › EasyHotSpot boxes › Modules & prices → open a module → *Paid*, a monthly and/or yearly price, maybe a few
++free trial days → Save. Boxes that already used it keep it free for 30 days (change *free for earlier users until*).
++Boxes see it within 10 minutes.
++
++## Tests
++
++```
++python manage.py test core.tests.test_ehs_store core.tests.test_ehs_fleet
++```
+diff --git a/core/ehs_fleet.py b/core/ehs_fleet.py
+index 28b2573..1188b93 100644
+--- a/core/ehs_fleet.py
++++ b/core/ehs_fleet.py
+@@ -53,6 +53,7 @@ from django.utils import timezone
+ from .appliance import APPLIANCE_RE, Refused, _api
+ from .auth_security import client_ip
+ from .models_fleet import EhsBox, EhsBoxHelp, EhsBoxHelpMessage
++from . import ehs_store as S
+ 
+ logger = logging.getLogger('taptap.fleet')
+ MAX_BODY = 512 * 1024
+@@ -90,6 +91,10 @@ def newest(force=False, cached_only=False):
+     try:
+         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=10) as r:
+             commits = json.loads(r.read(1 << 20) or b'[]')
++        try:
++            S.record_commits(commits)                # every commit waits for TapTap's approval (core/ehs_store.py)
++        except Exception:
++            logger.exception('fleet: could not record releases')
+         for c in commits if isinstance(commits, list) else []:
+             msg = ((c.get('commit') or {}).get('message') or '')
+             if '[skip update]' in msg.lower() or '[no update]' in msg.lower():
+@@ -233,9 +238,15 @@ def checkin(request):
+                 raise Refused(409, 'TapTap knows this box with another key. If it was reinstalled, connect it to its '
+                                    'TapTap account once (or wait 3 days) and it is accepted again.', 'key_mismatch')
+             box.pub, box.key_changed_at = pub, now
++        if not data.get('private'):
++            head = S.head_for(box) or (None if S.approving() else head)   # judged against what it may install
+         _note_box(box, data, ip, now, token_router, head)
++        S.absorb_box(box, data, now)
+         box.save()
+         acked, hl = _take_help(box, data, now)
++        new_orders = S.take_orders(box, data.get('orders'), now)
++        S.take_report(box, data.get('upd'), now)
++        S.note_reported(box, data.get('upd'))
+         got = [g for g in (data.get('got') or []) if isinstance(g, int)][:500]
+         if got:
+             EhsBoxHelpMessage.objects.filter(help__box=box, from_support=True, pk__in=got, delivered_at__isnull=True) \
+@@ -245,12 +256,14 @@ def checkin(request):
+             EhsBox.objects.filter(pk=box.pk).update(wants_update_check=False)
+     for h in hl:
+         _announce(h)
++    S.after_orders(new_orders)
+     if not box.private and (box.geo_ip != box.ip or box.geo_at is None or box.geo_at < now - GEO_MAX_AGE):
+         _geolocate_soon(box)
+-    open_help = box.help_requests.exclude(status='solved').exists()
++    open_help = box.help_requests.exclude(status='solved').exists() or S.has_pending(box)
+     return {'ok': True, 'now': int(time.time()), 'next': EVERY_HELP if open_help else EVERY,
+             'box': {'name': box.name, 'place': place_text(box), 'status': '' if box.private else VERDICT_LABEL.get(box.verdict, '')},
+-            'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now)}
++            'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now),
++            'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now)}
+ 
+ 
+ def _clean(v, n):
+@@ -516,13 +529,19 @@ def housekeeping(now=None):
+     went quiet."""
+     now = now or timezone.now()
+     head = newest(force=True)
++    try:
++        S.describe()
++    except Exception:
++        logger.exception('fleet: could not describe releases')
++    approved, approving = list(S._approved()), S.approving()
+     placed = 0
+     for box in EhsBox.objects.filter(private=False).exclude(ip='').order_by('-last_seen')[:2000]:
+         if box.geo_ip != box.ip or box.geo_at is None or box.geo_at < now - GEO_MAX_AGE:
+             if placed < 60:              # spread the lookups out
+                 geolocate(box)
+                 placed += 1
+-        v = verdict(dict(box.update or {}, commit=box.commit), head)
++        v = verdict(dict(box.update or {}, commit=box.commit),
++                    S.head_for(box, approved) or (None if approving else head))
+         if v != box.verdict:
+             EhsBox.objects.filter(pk=box.pk).update(verdict=v)
+     gone = EhsBox.objects.filter(last_seen__lt=now - OFFLINE_AFTER, went_offline_at__isnull=True)
+diff --git a/core/ehs_store.py b/core/ehs_store.py
+new file mode 100644
+index 0000000..bd9196c
+--- /dev/null
++++ b/core/ehs_store.py
+@@ -0,0 +1,777 @@
++"""
++EasyHotSpot modules, subscriptions and approved updates — what TapTap decides for every box.
++
++Modules
++-------
++Boxes tell TapTap which modules they have at every check-in (core/ehs_fleet.py: ``mods``); new ones join the catalogue
++as *included*, so nothing changes for anyone until the platform decides (Platform › EasyHotSpot boxes › Modules):
++
++* **included** — free on every box; **paid** — needs a subscription (a month or a year, a free trial once per box);
++  **off** — not offered: boxes cannot use it.
++* **default on** — switched on by itself on boxes whose owner never chose (empty: the box decides).
++* an unpaid paid module is either **locked** or works **on the box only**: everything that goes through TapTap — the
++  relay for the phone app and for Boxes together — waits for the subscription (and the relay itself refuses it here,
++  whatever the box says: ``relay_allowed``).
++* **grace days** after a subscription ends; **free until** keeps a module free for boxes that used it before it
++  became paid. Per box, TapTap can give a module (``free``) or block it (``off``), or give days of it.
++* Two terminal levels are sold the same way (``kind = shell``): *Linux tools* and the *Root shell*.
++
++The box gets its **license** in the answer to every check-in: for each module whether it may run, until when, and
++whether it may use the relay — and the terminal level. A box that cannot reach TapTap keeps what it last got: it
++knows the dates, so a paid month still ends when it ends.
++
++Orders
++------
++The owner orders on the box (System › Modules). The order travels with the next check-in (the box checks in at once,
++then every minute while an order waits). **Wave**: TapTap opens a checkout on its own Wave account and sends the box
++the payment link (a QR code on the box); Wave's signed webhook (core/online_buy.py → ``settle_wave``) confirms the
++exact amount and the module is on within a minute. **QMoney, Afrimoney, cash, bank**: the owner gives the transaction
++id; TapTap staff confirm it (Platform › … › Subscriptions) — every support agent with an email is told.
++
++Approved updates
++----------------
++Every commit of EasyHotSpot becomes a release here (from GitHub, and from what boxes report). Boxes install only
++releases TapTap approved, in rings: **test** boxes first, then **early** ones (test boxes, boxes marked early, and a
++steady few percent of the others), then **every** box. Each release is a hotfix, security fix, update, patch or other
++(suggested from its commit message and files). Boxes report how each install went; when installs fail on several
++boxes the rollout **pauses by itself** and the platform is told. **Recall** stops a release reaching more boxes and
++shows a warning on the boxes that have it.
++"""
++import hashlib
++import logging
++import os
++import re
++import secrets
++from datetime import timedelta
++from decimal import Decimal, InvalidOperation
++
++from django.conf import settings
++from django.core.cache import cache
++from django.core.mail import send_mail
++from django.db import IntegrityError, transaction
++from django.db.models import Count, Max, Q, Sum
++from django.urls import reverse
++from django.utils import timezone
++
++from .models_fleet import EhsBox, EhsModule, EhsModuleOrder, EhsRelease, EhsReleaseReport
++
++logger = logging.getLogger('taptap.ehs_store')
++
++KEY_RE = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
++SHA_RE = re.compile(r'^[0-9a-f]{40}$')
++USABLE = {'on', 'paid', 'trial', 'grace'}
++PERIOD_DAYS = {'month': 30, 'year': 365}
++BOX_METHODS = {'wave', 'qmoney', 'afrimoney', 'cash', 'bank', 'other'}
++ORDER_PREFIX = 'EHSM-'
++ORDERS_SHOWN = timedelta(days=60)
++PAUSE_AT, PAUSE_PCT = 2, 20                 # failed installs before a rollout pauses itself, and their share
++RELAY_KEYS = {'link', 'team'}
++SHELL_MODULES = [
++    ('shell_tools', 'Linux tools in the terminal', 'bi-terminal',
++     'ping, traceroute, ip, ss, tcpdump, journalctl, top, disks and more — run as root by the box, in the browser '
++     'terminal and on the box\'s own screen. No shell: each tool on its own, with sensible limits.'),
++    ('shell_root', 'Root shell', 'bi-terminal-fill',
++     'A full root shell in the browser terminal and on the box\'s own screen, after the admin types their password '
++     'again. Every session is recorded on the box. Includes the Linux tools.'),
++]
++KIND_FOR_TAG = [('[hotfix]', 'hotfix'), ('[urgent]', 'hotfix'), ('[security]', 'security'), ('[patch]', 'patch'),
++                ('[skip update]', 'other'), ('[no update]', 'other')]
++LIGHT = re.compile(r'(^docs/|\.md$|\.txt$|^templates/|^static/|/templates/|/static/|/locale/|\.po$|^README)', re.I)
++URGENT_KINDS = {'hotfix', 'security'}
++
++
++# ─────────────────────────── small helpers ───────────────────────────
++def _dec(v):
++    if v in (None, ''):
++        return None
++    try:
++        d = Decimal(str(v)).quantize(Decimal('0.01'))
++    except (InvalidOperation, ValueError):
++        return None
++    return d if d >= 0 else None
++
++
++def _money(d):
++    if d is None:
++        return None
++    s = format(d, 'f')
++    return s.rstrip('0').rstrip('.') if '.' in s else s
++
++
++def _iso(dt):
++    return dt.isoformat() if dt else None
++
++
++def _clean(v, n):
++    return str(v if v is not None else '')[:n].strip()
++
++
++def _site():
++    return (getattr(settings, 'SITE_URL', '') or os.getenv('SITE_URL') or 'https://taptap.gm').rstrip('/')
++
++
++def _alert(subject, body):
++    """Tell the support team (every agent with an email) — never fails the caller."""
++    try:
++        from .chat import agents
++        to = sorted({u.email for u in agents() if u.email})
++    except Exception:
++        logger.exception('ehs store: who to tell')
++        return
++    if not to:
++        return
++    try:
++        send_mail(subject[:160], body, getattr(settings, 'DEFAULT_FROM_EMAIL', None), to, fail_silently=True)
++    except Exception:
++        logger.exception('ehs store: could not send "%s"', subject)
++
++
++# ─────────────────────────── the catalogue ───────────────────────────
++def ensure_shell_modules():
++    for pos, (key, label, icon, desc) in enumerate(SHELL_MODULES):
++        EhsModule.objects.get_or_create(key=key, defaults={
++            'label': label, 'icon': icon, 'description': desc, 'kind': 'shell', 'access': 'paid',
++            'paid_since': timezone.now(), 'position': 200 + pos})
++
++
++def absorb_box(box, data, now):
++    """The modules a box reports: new keys join the catalogue (included); what is on is noted (with when TapTap first
++    saw it on — a module made paid later stays free until its ``free_until`` for those boxes)."""
++    mods = data.get('mods')
++    if not isinstance(mods, list):
++        return
++    rows = [m for m in mods[:80] if isinstance(m, dict) and KEY_RE.match(str(m.get('key') or ''))]
++    if not rows:
++        return
++    known = {m.key: m for m in EhsModule.objects.all()}
++    if 'shell_tools' not in known:
++        ensure_shell_modules()
++    for i, m in enumerate(rows):
++        key = m['key']
++        row = known.get(key)
++        if row is None:
++            try:
++                row = EhsModule.objects.create(
++                    key=key, label=_clean(m.get('label'), 120), icon=_clean(m.get('icon'), 40),
++                    description=_clean(m.get('desc'), 2000), uses_relay=key in RELAY_KEYS, position=10 + i)
++            except IntegrityError:
++                continue
++            known[key] = row
++        elif not row.label and m.get('label'):
++            EhsModule.objects.filter(pk=row.pk).update(label=_clean(m.get('label'), 120), icon=_clean(m.get('icon'), 40),
++                                                      description=_clean(m.get('desc'), 2000))
++    on = sorted({m['key'] for m in rows if m.get('on')})
++    box.modules_on = on
++    first = dict(box.first_used or {})
++    for k in on:
++        first.setdefault(k, now.isoformat())
++    box.first_used = first
++
++
++def price(module, box):
++    """{'month', 'year', 'currency'} for this box (its country's prices when the platform set them), or None."""
++    cc = ''
++    if box.business_id and getattr(box.business, 'country', ''):
++        cc = box.business.country
++    cc = (cc or box.geo_cc or '').upper()
++    cp = (module.country_prices or {}).get(cc) if cc else None
++    if isinstance(cp, dict) and (_dec(cp.get('monthly')) is not None or _dec(cp.get('yearly')) is not None):
++        return {'month': _dec(cp.get('monthly')), 'year': _dec(cp.get('yearly')),
++                'currency': (str(cp.get('currency') or module.currency))[:3].upper()}
++    if module.monthly is None and module.yearly is None:
++        return None
++    return {'month': module.monthly, 'year': module.yearly, 'currency': module.currency}
++
++
++def _paid(box):
++    """{module key: (until, last period)} from the box's paid orders, and the modules whose trial it used."""
++    until = {}
++    for key, period, ends in (EhsModuleOrder.objects.filter(box=box, status='paid')
++                              .values_list('module__key', 'period', 'ends_at')):
++        if ends and (key not in until or ends > until[key][0]):
++            until[key] = (ends, period)
++    trials = set(EhsModuleOrder.objects.filter(box=box, period='trial').exclude(status__in=('cancelled', 'rejected'))
++                 .values_list('module__key', flat=True))
++    return until, trials
++
++
++def entry(box, m, now, paid=None, trials=None):
++    """What one module may do on one box."""
++    if paid is None:
++        paid, trials = _paid(box)
++    ov = (box.module_overrides or {}).get(m.key)
++    e = {'label': m.label or m.key, 'icon': m.icon, 'kind': m.kind, 'access': m.access, 'unpaid': m.unpaid,
++         'default_on': m.default_on, 'pitch': m.pitch, 'until': None, 'grace_until': None, 'why': '', 'trial': 0,
++         'price': None, 'grace_days': m.grace_days, 'uses_relay': m.uses_relay}
++    until, period = (paid or {}).get(m.key, (None, ''))
++    if ov == 'off':
++        e.update(state='off', why='TapTap switched it off for this box.')
++    elif m.access == 'off':
++        e.update(state='off', why='Not offered by TapTap.')
++    elif ov == 'free':
++        e.update(state='on', why='Given by TapTap.')
++    elif m.access == 'included':
++        e.update(state='on')
++    else:
++        first = (box.first_used or {}).get(m.key)
++        grand = bool(m.free_until and m.free_until > now and m.paid_since and first and first <= m.paid_since.isoformat())
++        if until and until > now:
++            e.update(state='trial' if period == 'trial' else 'paid', until=_iso(until))
++        elif grand:
++            e.update(state='on', until=_iso(m.free_until),
++                     why='Free until then: it was in use on this box before it became paid.')
++        elif until and until + timedelta(days=m.grace_days) > now:
++            e.update(state='grace', until=_iso(until), grace_until=_iso(until + timedelta(days=m.grace_days)),
++                     why='The subscription ended; it keeps working a few more days.')
++        else:
++            e.update(state='unpaid', until=_iso(until),
++                     why=('Works on this box; the TapTap relay waits for the subscription.' if m.unpaid == 'local'
++                          and m.kind == 'module' else 'Needs a subscription.'))
++        if m.trial_days and m.key not in (trials or set()) and until is None:
++            e['trial'] = m.trial_days                     # once per box, and only to a box that never had it
++    if m.access == 'paid':
++        p = price(m, box)
++        if p:
++            e['price'] = {'month': _money(p['month']), 'year': _money(p['year']), 'currency': p['currency']}
++    e['use'] = e['state'] in USABLE or (e['state'] == 'unpaid' and m.unpaid == 'local' and m.kind == 'module')
++    e['relay'] = e['state'] in USABLE
++    return e
++
++
++def license_for(box, now=None):
++    """What the box may use — sent with every check-in answer."""
++    now = now or timezone.now()
++    paid, trials = _paid(box)
++    mods = {m.key: entry(box, m, now, paid, trials) for m in EhsModule.objects.all()}
++    shell = 'basic'
++    if mods.get('shell_root', {}).get('state') in USABLE:
++        shell = 'root'
++    elif mods.get('shell_tools', {}).get('state') in USABLE:
++        shell = 'tools'
++    return {'v': 1, 'issued': _iso(now), 'modules': mods, 'shell': shell,
++            'wave': _wave_ready(), 'manual': sorted(BOX_METHODS - {'wave'})}
++
++
++def relay_allowed(router, device):
++    """(True, '') when this router's box may use the TapTap relay for this device; (False, why) when its module is
++    unpaid. Boxes TapTap does not know from the fleet (older ones) keep the relay as before."""
++    box = EhsBox.objects.filter(router=router).order_by('-last_seen').first() if router is not None else None
++    if box is None:
++        return True, ''
++    key = 'team' if str(device).startswith('team') else 'link'
++    m = EhsModule.objects.filter(key=key).first()
++    if m is None:
++        return True, ''
++    e = entry(box, m, timezone.now())
++    if e['relay']:
++        return True, ''
++    if e['state'] == 'off':
++        return False, f'{e["label"]}: {e["why"]}'
++    return False, (f'The TapTap relay for {e["label"]} needs a subscription. Subscribe on the box: System › Modules.')
++
++
++# ─────────────────────────── orders ───────────────────────────
++def _new_ref():
++    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
++    for _ in range(20):
++        ref = ORDER_PREFIX + ''.join(secrets.choice(alphabet) for _ in range(6))
++        if not EhsModuleOrder.objects.filter(ref=ref).exists():
++            return ref
++    raise RuntimeError('no free order reference')
++
++
++def take_orders(box, orders, now):
++    """Orders the box sends ({id, module, period, method, reference, phone, by, cancel}). The amount always comes
++    from TapTap's price list, never from the box. → the orders created now."""
++    created = []
++    if not isinstance(orders, list) or not box.pk:
++        return created
++    paid, trials = _paid(box)
++    for o in orders[:20]:
++        if not isinstance(o, dict):
++            continue
++        box_ref = _clean(o.get('id'), 36)
++        if not box_ref:
++            continue
++        old = EhsModuleOrder.objects.filter(box=box, box_ref=box_ref).first()
++        if old is not None:
++            if old.status == 'pending':
++                if o.get('cancel'):
++                    old.status, old.note = 'cancelled', 'Cancelled on the box.'
++                    old.save(update_fields=['status', 'note', 'updated_at'])
++                elif o.get('reference') and not old.reference and old.method != 'wave':
++                    old.reference, old.payer_phone = _clean(o.get('reference'), 120), _clean(o.get('phone'), 40)
++                    old.save(update_fields=['reference', 'payer_phone', 'updated_at'])
++                    created.append(old)                     # the team is told again: now it can be checked
++            continue
++        key = _clean(o.get('module'), 32)
++        m = EhsModule.objects.filter(key=key).first()
++        period = o.get('period') if o.get('period') in ('month', 'year', 'trial') else 'month'
++        method = o.get('method') if o.get('method') in BOX_METHODS else 'other'
++        base = dict(box=box, box_ref=box_ref, by=_clean(o.get('by'), 150), payer_phone=_clean(o.get('phone'), 40),
++                    reference=_clean(o.get('reference'), 120))
++        why = ''
++        if m is None or m.access != 'paid':
++            why = 'This module is not sold — nothing to pay.'
++        elif (box.module_overrides or {}).get(key) == 'off':
++            why = 'TapTap switched this module off for this box.'
++        if why:
++            if m is not None:
++                created.append(EhsModuleOrder.objects.create(ref=_new_ref(), module=m, period=period, status='rejected',
++                                                             note=why, method=method, **base))
++            continue
++        if period == 'trial':
++            if not m.trial_days or key in trials:
++                created.append(EhsModuleOrder.objects.create(
++                    ref=_new_ref(), module=m, period='trial', status='rejected', method='taptap',
++                    note='The free trial of this module was used already on this box.', **base))
++                continue
++            o2 = EhsModuleOrder(ref=_new_ref(), module=m, period='trial', days=m.trial_days, amount=0,
++                                currency=m.currency, method='taptap', **base)
++            o2.save()
++            activate(o2, None, now=now)
++            trials.add(key)
++            created.append(o2)
++            continue
++        p = price(m, box)
++        amount = p and p['month' if period == 'month' else 'year']
++        if amount is None:
++            created.append(EhsModuleOrder.objects.create(
++                ref=_new_ref(), module=m, period=period, status='rejected', method=method,
++                note=f'TapTap has no {"monthly" if period == "month" else "yearly"} price for it yet — ask TapTap.', **base))
++            continue
++        created.append(EhsModuleOrder.objects.create(
++            ref=_new_ref(), module=m, period=period, days=PERIOD_DAYS[period], amount=amount, currency=p['currency'],
++            method=method, **base))
++    return created
++
++
++def after_orders(orders):
++    """Outside the check-in's transaction: Wave checkouts for Wave orders, a word to the team for the others."""
++    for o in orders:
++        if o.status != 'pending':
++            continue
++        if o.method == 'wave' and not o.pay_url:
++            try:
++                wave_checkout(o)
++            except ValueError as e:
++                o.note = f'Wave is not available right now ({e}). Pay another way, or try again later.'[:300]
++                o.save(update_fields=['note', 'updated_at'])
++        elif o.method != 'wave':
++            box = o.box
++            _alert(f'Box subscription to confirm: {o.module.label or o.module.key} · {o.ref}',
++                   f'{box.name or box.appliance_id} ({box.appliance_id}) ordered {o.module.label or o.module.key} for '
++                   f'{o.get_period_display()} — {o.amount} {o.currency} by {o.get_method_display()}.\n'
++                   f'Transaction id: {o.reference or "(not given yet)"} · phone {o.payer_phone or "-"} · by {o.by or "-"}\n\n'
++                   f'Confirm or reject: {_site()}{reverse("platform_ehs_orders")}?q={o.ref}\n')
++
++
++def _wave_ready():
++    try:
++        from .online_buy import WaveProvider
++        w = WaveProvider()
++        return bool(w.api_key and w.iso_currency)
++    except Exception:
++        return False
++
++
++def wave_checkout(order):
++    """Open a Wave checkout on TapTap's account for one order; the box shows its link (and a QR code)."""
++    import json
++    from urllib.error import HTTPError, URLError
++    from urllib.request import Request, urlopen
++
++    from .online_buy import WaveProvider
++    w = WaveProvider()
++    if not w.api_key:
++        raise ValueError('TapTap has no Wave account set up')
++    if (w.iso_currency or '').upper() != order.currency.upper():
++        raise ValueError(f'Wave takes {w.iso_currency or "another currency"}, this price is in {order.currency}')
++    page = _site() + reverse('ehs_order_page', args=[order.ref])
++    body = json.dumps({'amount': _money(order.amount), 'currency': order.currency.upper(), 'client_reference': order.ref,
++                       'success_url': page, 'error_url': page + '?payment=error'}, separators=(',', ':')).encode()
++    headers = {'Authorization': f'Bearer {w.api_key}', 'Content-Type': 'application/json', 'Accept': 'application/json'}
++    if w.request_signing_secret:
++        headers['Wave-Signature'] = w._wave_signature(body, w.request_signing_secret)
++    try:
++        with urlopen(Request('https://api.wave.com/v1/checkout/sessions', data=body, headers=headers, method='POST'),
++                     timeout=12) as r:
++            payload = json.loads(r.read().decode())
++    except HTTPError as e:
++        raise ValueError(f'Wave refused: {e.read().decode(errors="replace")[:200] or e.code}')
++    except (URLError, TimeoutError, OSError) as e:
++        raise ValueError(f'Wave unreachable: {e}')
++    except ValueError as e:
++        raise ValueError(f'Wave answered oddly: {e}')
++    launch, sid = str(payload.get('wave_launch_url') or ''), str(payload.get('id') or '')
++    if not launch.startswith('https://') or not sid:
++        raise ValueError('Wave gave no checkout link')
++    order.pay_url, order.wave_session = launch[:500], sid[:120]
++    order.save(update_fields=['pay_url', 'wave_session', 'updated_at'])
++    return launch
++
++
++def is_order_ref(ref):
++    return str(ref or '').startswith(ORDER_PREFIX)
++
++
++def settle_wave(event):
++    """Wave's signed webhook for an order (core/online_buy.py hands over references starting with EHSM-)."""
++    ref = str(event.get('reference') or '')
++    with transaction.atomic():
++        o = EhsModuleOrder.objects.select_for_update().select_related('module', 'box').filter(ref=ref).first()
++        if o is None:
++            raise ValueError('Unknown module order.')
++        if o.status == 'paid' or not event.get('paid'):
++            return o
++        got, cur = _dec(event.get('amount')), str(event.get('currency') or '').upper()
++        if got is None or got < o.amount or (cur and cur != o.currency.upper()):
++            o.note = f'Wave said {event.get("amount")} {cur}, the order is {o.amount} {o.currency} — check by hand.'[:300]
++            o.save(update_fields=['note', 'updated_at'])
++            _alert(f'Wave payment does not match order {o.ref}', o.note)
++            return o
++        o.method, o.wave_txn = 'wave', _clean(event.get('transaction_id'), 120)
++        o.reference = o.reference or o.wave_txn
++        activate(o, None)
++    return o
++
++
++def activate(order, user, now=None, note=''):
++    """A paid order: the box's subscription to the module runs on from its end (or from now)."""
++    now = now or timezone.now()
++    cur = (EhsModuleOrder.objects.filter(box=order.box, module=order.module, status='paid').exclude(pk=order.pk)
++           .aggregate(m=Max('ends_at'))['m'])
++    start = cur if cur and cur > now else now
++    order.starts_at, order.ends_at = start, start + timedelta(days=order.days or 30)
++    order.status, order.confirmed_by, order.confirmed_at = 'paid', user, now
++    if note:
++        order.note = note[:300]
++    order.save()
++    return order
++
++
++def reject(order, user, why):
++    order.status, order.confirmed_by, order.confirmed_at = 'rejected', user, timezone.now()
++    order.note = (why or 'The payment was not found.')[:300]
++    order.save()
++
++
++def gift(box, module, days, user, why=''):
++    o = EhsModuleOrder(ref=_new_ref(), box=box, module=module, period='gift', days=max(1, min(int(days), 3650)),
++                       amount=0, currency=module.currency, method='taptap', by=user.get_username() if user else '')
++    o.save()
++    return activate(o, user, note=why or 'Given by TapTap.')
++
++
++def orders_out(box, now):
++    since = now - ORDERS_SHOWN
++    rows = (EhsModuleOrder.objects.filter(box=box).filter(Q(status='pending') | Q(updated_at__gte=since))
++            .select_related('module').order_by('-created_at')[:30])
++    return [{'id': o.box_ref, 'ref': o.ref, 'module': o.module.key, 'label': o.module.label or o.module.key,
++             'period': o.period, 'days': o.days, 'amount': _money(o.amount), 'currency': o.currency, 'method': o.method,
++             'status': o.status, 'pay_url': o.pay_url, 'note': o.note, 'reference': o.reference,
++             'starts': _iso(o.starts_at), 'ends': _iso(o.ends_at), 'at': _iso(o.created_at)} for o in rows]
++
++
++def has_pending(box):
++    return EhsModuleOrder.objects.filter(box=box, status='pending').exists()
++
++
++# ─────────────────────────── releases ───────────────────────────
++def suggest(message, files=None):
++    low = (message or '').lower()
++    for tag, kind in KIND_FOR_TAG:
++        if tag in low:
++            return kind
++    if files is None:
++        return 'update'
++    names = [f for f in files if isinstance(f, str)]
++    if names and all(LIGHT.search(n) for n in names):
++        return 'patch'
++    return 'update'
++
++
++def summarize(files):
++    names = [f.get('filename', '') for f in files if isinstance(f, dict)]
++    areas = {}
++    for n in names:
++        parts = n.split('/')
++        a = '/'.join(parts[:2]) if parts[0] == 'apps' and len(parts) > 2 else parts[0]
++        areas[a] = areas.get(a, 0) + 1
++    return {'count': len(names), 'migrations': sum(1 for n in names if '/migrations/' in n and n.endswith('.py')),
++            'system': any(n.startswith(('agent/', 'engine/', 'packaging/')) for n in names),
++            'packages': any(n in ('requirements.txt', 'packaging/apt-packages.txt') for n in names),
++            'areas': sorted(areas.items(), key=lambda kv: -kv[1])[:8], 'names': names[:60]}
++
++
++def record_commits(commits):
++    """New commits (GitHub's list, newest first) become releases waiting for review. The very first time — when TapTap
++    starts approving — the newest one is approved for every box, so nobody is stuck on the day it starts."""
++    first_time = not EhsRelease.objects.exists()
++    new = []
++    for c in commits if isinstance(commits, list) else []:
++        sha = str(c.get('sha') or '').lower()
++        if not SHA_RE.match(sha):
++            continue
++        msg = ((c.get('commit') or {}).get('message') or '').strip()
++        when = ((c.get('commit') or {}).get('committer') or {}).get('date') or None
++        author = ((c.get('commit') or {}).get('author') or {}).get('name') or ''
++        try:
++            r, made = EhsRelease.objects.get_or_create(sha=sha, defaults={
++                'title': msg.splitlines()[0][:200] if msg else '', 'message': msg[:4000], 'author': author[:120],
++                'committed_at': when, 'kind_suggested': suggest(msg), 'kind': suggest(msg)})
++        except IntegrityError:
++            continue
++        if made:
++            new.append(r)
++    if first_time and new:
++        base = max(new, key=lambda r: (r.committed_at or timezone.now()))
++        if base.kind != 'other':
++            base.status, base.ring, base.approved_at, base.decided_at = 'approved', 'all', timezone.now(), timezone.now()
++            base.notes = base.notes or 'The version boxes had when TapTap started approving updates.'
++            base.save()
++    if new:
++        _changed()
++    return new
++
++
++def note_reported(box, upd):
++    """A box saw a newer commit than TapTap knows (TapTap could not ask GitHub): it waits for review too."""
++    sha = str((upd or {}).get('newest') or '').lower()
++    if SHA_RE.match(sha) and not EhsRelease.objects.filter(sha=sha).exists():
++        title = _clean((upd or {}).get('newest_title'), 200)
++        try:
++            EhsRelease.objects.create(sha=sha, title=title, message=title, committed_at=timezone.now(),
++                                      kind=suggest(title), kind_suggested=suggest(title))
++        except IntegrityError:
++            pass
++
++
++def describe(limit=5):
++    """What the newest undescribed releases change (GitHub's file list) — a better suggested kind, and the page shows
++    migrations, system code and packages. A few per run, to stay inside GitHub's hourly limit."""
++    import json
++    import urllib.error
++    import urllib.request
++
++    from .ehs_fleet import REPO
++    done = 0
++    for r in EhsRelease.objects.filter(files={}).order_by('-committed_at')[:limit]:
++        headers = {'Accept': 'application/vnd.github+json', 'User-Agent': 'TapTap-fleet/1'}
++        if os.getenv('GITHUB_TOKEN'):
++            headers['Authorization'] = f"Bearer {os.getenv('GITHUB_TOKEN')}"
++        try:
++            with urllib.request.urlopen(urllib.request.Request(
++                    f'https://api.github.com/repos/{REPO}/commits/{r.sha}', headers=headers), timeout=10) as resp:
++                data = json.loads(resp.read(4 << 20) or b'{}')
++        except (urllib.error.URLError, OSError, ValueError) as e:
++            logger.info('ehs store: could not describe %s: %s', r.sha[:8], e)
++            break
++        summary = summarize(data.get('files') or [])
++        kind = suggest(r.message, summary['names'])
++        fields = {'files': summary or {'count': 0}, 'kind_suggested': kind}
++        if r.status == 'new' and r.decided_at is None:
++            fields['kind'] = kind
++        EhsRelease.objects.filter(pk=r.pk).update(**fields)
++        done += 1
++    return done
++
++
++def bucket(box):
++    return int(hashlib.sha256(box.appliance_id.encode()).hexdigest()[:8], 16) % 100
++
++
++def covers(release, box):
++    if release.ring == 'all' or box.ring == 'test':
++        return True
++    if release.ring == 'early':
++        return box.ring == 'early' or bucket(box) < release.early_percent
++    return False
++
++
++APPROVED_KEY = 'tt:ehs:approved'
++
++
++def _approved():
++    hit = cache.get(APPROVED_KEY)
++    if hit is None:
++        hit = list(EhsRelease.objects.filter(status='approved').order_by('-committed_at', '-id')[:50])
++        cache.set(APPROVED_KEY, hit, 60)
++    return hit
++
++
++def _changed():
++    cache.delete(APPROVED_KEY)
++    cache.delete(APPROVING_KEY)
++
++
++APPROVING_KEY = 'tt:ehs:approving'
++
++
++def approving():
++    """True once TapTap has releases: from then on boxes are judged against what they may install."""
++    hit = cache.get(APPROVING_KEY)
++    if hit is None:
++        hit = EhsRelease.objects.exists()
++        cache.set(APPROVING_KEY, hit, 300)
++    return hit
++
++
++def target_for(box, approved=None):
++    """The newest approved release this box's ring may have — never older than what it runs."""
++    for r in approved if approved is not None else _approved():
++        if covers(r, box):
++            if box.commit and r.sha != box.commit:
++                mine = EhsRelease.objects.filter(sha=box.commit).values_list('committed_at', flat=True).first() \
++                    if len(box.commit) == 40 else None
++                if mine and r.committed_at and mine > r.committed_at:
++                    return None                       # the box is ahead (a developer box): leave it
++            return r
++    return None
++
++
++def head_for(box, approved=None):
++    """The target as the fleet's verdict wants it ({'sha', 'date'}), or None while TapTap approves nothing yet."""
++    r = target_for(box, approved)
++    return {'sha': r.sha, 'title': r.title, 'date': _iso(r.approved_at or r.committed_at) or ''} if r else None
++
++
++def updates_for(box):
++    r = target_for(box)
++    out = {'approval': True, 'target': None, 'recalled': list(EhsRelease.objects.filter(status='recalled')
++                                                                .values_list('sha', flat=True)[:30]),
++           'reviewing': None}
++    if r is not None:
++        out['target'] = {'sha': r.sha, 'title': r.title, 'kind': r.kind, 'kind_label': r.get_kind_display(),
++                         'notes': r.notes, 'urgent': r.kind in URGENT_KINDS, 'approved_at': _iso(r.approved_at),
++                         'committed_at': _iso(r.committed_at), 'ring': r.ring}
++    waiting = EhsRelease.objects.filter(status='new').exclude(kind='other').order_by('-committed_at').first()
++    if waiting is not None and (r is None or (waiting.committed_at and r.committed_at
++                                              and waiting.committed_at > r.committed_at)):
++        out['reviewing'] = {'sha': waiting.sha, 'title': waiting.title, 'kind': waiting.kind}
++    return out
++
++
++REPORT_STATE = {'done': 'installed', 'failed': 'failed', 'rolled_back': 'rolled_back', 'running': 'installing'}
++
++
++def take_report(box, upd, now):
++    """How the box's last install went (upd.last = {action, sha, state, error, at}); failures may pause a rollout."""
++    last = (upd or {}).get('last') if isinstance(upd, dict) else None
++    if not isinstance(last, dict) or last.get('action') != 'install' or not box.pk:
++        return None
++    sha, state = str(last.get('sha') or '').lower(), REPORT_STATE.get(str(last.get('state') or ''))
++    if not SHA_RE.match(sha) or not state:
++        return None
++    r = EhsRelease.objects.filter(sha=sha).first()
++    if r is None:
++        return None
++    rep, made = EhsReleaseReport.objects.get_or_create(release=r, box=box, defaults={
++        'state': state, 'error': _clean(last.get('error'), 300), 'at': now})
++    if not made and rep.state == state:
++        return rep
++    if not made:
++        rep.state, rep.error, rep.at = state, _clean(last.get('error'), 300), now
++        rep.save()
++    if state in ('failed', 'rolled_back'):
++        transaction.on_commit(lambda: check_health(r.pk))
++    return rep
++
++
++def health(r):
++    reps = dict(r.reports.values_list('state').annotate(n=Count('id')))
++    on = EhsBox.objects.filter(commit=r.sha).count()
++    bad = reps.get('failed', 0) + reps.get('rolled_back', 0)
++    return {'running': on, 'installed': max(on, reps.get('installed', 0)), 'failed': reps.get('failed', 0),
++            'rolled_back': reps.get('rolled_back', 0), 'bad': bad, 'installing': reps.get('installing', 0)}
++
++
++def check_health(pk):
++    r = EhsRelease.objects.filter(pk=pk).first()
++    if r is None or r.status != 'approved':
++        return False
++    h = health(r)
++    if h['bad'] >= PAUSE_AT and h['bad'] * 100 >= PAUSE_PCT * (h['bad'] + h['installed']):
++        r.status = 'paused'
++        r.paused_reason = (f'Paused by itself: {h["bad"]} boxes could not install it '
++                           f'({h["failed"]} failed, {h["rolled_back"]} rolled back), {h["installed"]} run it.')[:300]
++        r.save(update_fields=['status', 'paused_reason', 'updated_at'])
++        _changed()
++        _alert(f'EasyHotSpot rollout paused: {r.sha[:8]} {r.title[:60]}',
++               f'{r.paused_reason}\n\nLook at the failures and resume or recall: '
++               f'{_site()}{reverse("platform_ehs_release", args=[r.sha])}\n')
++        return True
++    return False
++
++
++def decide(r, user, action, kind=None, ring=None, early_percent=None, notes=None, why=''):
++    now = timezone.now()
++    if kind in dict(EhsRelease.KINDS):
++        r.kind = kind
++    if notes is not None:
++        r.notes = notes[:4000]
++    if action == 'approve':
++        if ring in dict(EhsRelease.RINGS):
++            r.ring = ring
++        if early_percent is not None:
++            r.early_percent = max(1, min(int(early_percent), 100))
++        r.status, r.paused_reason = 'approved', ''
++        r.approved_at = r.approved_at or now
++    elif action == 'hold':
++        r.status = 'held'
++    elif action == 'pause':
++        r.status, r.paused_reason = 'paused', (why or 'Paused by TapTap.')[:300]
++    elif action == 'recall':
++        r.status = 'recalled'
++    elif action == 'review':
++        r.status = 'new'
++    elif action != 'save':
++        raise ValueError('unknown action')
++    r.decided_by, r.decided_at = user, now
++    r.save()
++    _changed()
++    return r
++
++
++def between(r):
++    """Unapproved commits a release brings along (newer than the last approved one before it)."""
++    prev = (EhsRelease.objects.filter(status='approved', committed_at__lt=r.committed_at).exclude(pk=r.pk)
++            .order_by('-committed_at').first()) if r.committed_at else None
++    qs = EhsRelease.objects.filter(committed_at__lt=r.committed_at) if r.committed_at else EhsRelease.objects.none()
++    if prev is not None:
++        qs = qs.filter(committed_at__gt=prev.committed_at)
++    return list(qs.exclude(pk=r.pk).order_by('-committed_at')[:30]), prev
++
++
++# ─────────────────────────── for the pages ───────────────────────────
++def module_stats():
++    now = timezone.now()
++    on = {}
++    for row in EhsBox.objects.exclude(modules_on=[]).values_list('modules_on', flat=True):
++        for k in row or []:
++            on[k] = on.get(k, 0) + 1
++    subs = dict(EhsModuleOrder.objects.filter(status='paid', ends_at__gt=now).exclude(period='trial')
++                .values_list('module__key').annotate(n=Count('box', distinct=True)))
++    trials = dict(EhsModuleOrder.objects.filter(status='paid', ends_at__gt=now, period='trial')
++                  .values_list('module__key').annotate(n=Count('box', distinct=True)))
++    revenue = {}
++    for key, cur, total in (EhsModuleOrder.objects.filter(status='paid').exclude(period__in=('trial', 'gift'))
++                            .values_list('module__key', 'currency').annotate(t=Sum('amount'))):
++        revenue.setdefault(key, []).append(f'{_money(total)} {cur}')
++    return {'on': on, 'subs': subs, 'trials': trials, 'revenue': revenue}
++
++
++def box_modules(box):
++    now = timezone.now()
++    paid, trials = _paid(box)
++    on = set(box.modules_on or [])
++    return [dict(entry(box, m, now, paid, trials), key=m.key, is_on=m.key in on,
++                 override=(box.module_overrides or {}).get(m.key, '')) for m in EhsModule.objects.all()]
++
++
++def pending_count():
++    return EhsModuleOrder.objects.filter(status='pending').exclude(method='wave').count()
++
++
++def review_count():
++    return EhsRelease.objects.filter(status='new').exclude(kind='other').count()
+diff --git a/core/link_relay.py b/core/link_relay.py
+index 1bc2f9a..1d50559 100644
+--- a/core/link_relay.py
++++ b/core/link_relay.py
+@@ -79,7 +79,12 @@ def api_alloc(request):
+     if request.method != 'POST':
+         raise Refused(405, 'POST only', 'method')
+     agent = _agent(request)
+-    p = allocate(agent.router, _device(_body(request)))
++    device = _device(_body(request))
++    from .ehs_store import relay_allowed
++    ok, why = relay_allowed(agent.router, device)       # a paid module's relay waits for its subscription
++    if not ok:
++        raise Refused(402, why, 'subscription')
++    p = allocate(agent.router, device)
+     return {'host': public_host(), 'phone_port': p.phone_port, 'box_port': p.box_port}
+ 
+ 
+diff --git a/core/migrations/0157_ehs_store.py b/core/migrations/0157_ehs_store.py
+new file mode 100644
+index 0000000..a34ba80
+--- /dev/null
++++ b/core/migrations/0157_ehs_store.py
+@@ -0,0 +1,489 @@
++# Generated by Django 5.2.6 on 2026-12-14 16:39
++
++import django.db.models.deletion
++from django.conf import settings
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("core", "0156_ehs_fleet"),
++        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
++    ]
++
++    operations = [
++        migrations.CreateModel(
++            name="EhsModule",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                ("key", models.CharField(max_length=32, unique=True)),
++                ("label", models.CharField(blank=True, max_length=120)),
++                ("icon", models.CharField(blank=True, max_length=40)),
++                ("description", models.TextField(blank=True, max_length=2000)),
++                (
++                    "kind",
++                    models.CharField(
++                        choices=[("module", "Module"), ("shell", "Terminal level")],
++                        default="module",
++                        max_length=8,
++                    ),
++                ),
++                (
++                    "access",
++                    models.CharField(
++                        choices=[
++                            ("included", "Included — free on every box"),
++                            ("paid", "Paid — needs a subscription"),
++                            ("off", "Not offered — boxes cannot use it"),
++                        ],
++                        default="included",
++                        max_length=10,
++                    ),
++                ),
++                (
++                    "default_on",
++                    models.BooleanField(
++                        blank=True,
++                        help_text="Switched on by itself on boxes that never chose (empty: the box decides)",
++                        null=True,
++                    ),
++                ),
++                (
++                    "unpaid",
++                    models.CharField(
++                        choices=[
++                            ("lock", "Locked until it is paid"),
++                            (
++                                "local",
++                                "Works on the box; the TapTap relay only when paid",
++                            ),
++                        ],
++                        default="lock",
++                        max_length=6,
++                    ),
++                ),
++                (
++                    "uses_relay",
++                    models.BooleanField(
++                        default=False,
++                        help_text="Reaches other places through the TapTap relay",
++                    ),
++                ),
++                (
++                    "monthly",
++                    models.DecimalField(
++                        blank=True, decimal_places=2, max_digits=10, null=True
++                    ),
++                ),
++                (
++                    "yearly",
++                    models.DecimalField(
++                        blank=True, decimal_places=2, max_digits=10, null=True
++                    ),
++                ),
++                ("currency", models.CharField(default="GMD", max_length=3)),
++                (
++                    "country_prices",
++                    models.JSONField(
++                        blank=True,
++                        default=dict,
++                        help_text='{"SN": {"monthly": "5000", "yearly": "50000", "currency": "XOF"}}',
++                    ),
++                ),
++                (
++                    "trial_days",
++                    models.PositiveSmallIntegerField(
++                        default=0, help_text="A free try, once per box (0 = none)"
++                    ),
++                ),
++                (
++                    "grace_days",
++                    models.PositiveSmallIntegerField(
++                        default=7,
++                        help_text="Days it keeps working after the subscription ends",
++                    ),
++                ),
++                (
++                    "paid_since",
++                    models.DateTimeField(
++                        blank=True, help_text="When it became paid", null=True
++                    ),
++                ),
++                (
++                    "free_until",
++                    models.DateTimeField(
++                        blank=True,
++                        help_text="Boxes that used it before it became paid keep it free until then",
++                        null=True,
++                    ),
++                ),
++                (
++                    "pitch",
++                    models.CharField(
++                        blank=True,
++                        help_text="One line for box owners: what they get",
++                        max_length=300,
++                    ),
++                ),
++                ("position", models.PositiveSmallIntegerField(default=100)),
++                ("created_at", models.DateTimeField(auto_now_add=True)),
++                ("updated_at", models.DateTimeField(auto_now=True)),
++            ],
++            options={
++                "ordering": ["position", "label", "key"],
++            },
++        ),
++        migrations.AddField(
++            model_name="ehsbox",
++            name="first_used",
++            field=models.JSONField(
++                blank=True,
++                default=dict,
++                help_text="{module key: when TapTap first saw it on} — for modules made paid later",
++            ),
++        ),
++        migrations.AddField(
++            model_name="ehsbox",
++            name="module_overrides",
++            field=models.JSONField(
++                blank=True,
++                default=dict,
++                help_text='TapTap switches for this box: {module key: "free" | "off"}',
++            ),
++        ),
++        migrations.AddField(
++            model_name="ehsbox",
++            name="modules_on",
++            field=models.JSONField(
++                blank=True,
++                default=list,
++                help_text="The modules switched on, as the box last said",
++            ),
++        ),
++        migrations.AddField(
++            model_name="ehsbox",
++            name="ring",
++            field=models.CharField(
++                choices=[
++                    ("test", "Test box — gets approved updates first"),
++                    ("early", "Early — always with the early boxes"),
++                    ("normal", "Normal"),
++                ],
++                default="normal",
++                help_text="Who gets an approved update first",
++                max_length=8,
++            ),
++        ),
++        migrations.CreateModel(
++            name="EhsRelease",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                ("sha", models.CharField(max_length=40, unique=True)),
++                ("title", models.CharField(blank=True, max_length=200)),
++                ("message", models.TextField(blank=True, max_length=4000)),
++                ("author", models.CharField(blank=True, max_length=120)),
++                (
++                    "committed_at",
++                    models.DateTimeField(blank=True, db_index=True, null=True),
++                ),
++                (
++                    "kind",
++                    models.CharField(
++                        choices=[
++                            ("hotfix", "Hotfix"),
++                            ("security", "Security fix"),
++                            ("update", "Update"),
++                            ("patch", "Patch"),
++                            ("other", "Other"),
++                        ],
++                        default="update",
++                        max_length=8,
++                    ),
++                ),
++                (
++                    "kind_suggested",
++                    models.CharField(
++                        blank=True,
++                        choices=[
++                            ("hotfix", "Hotfix"),
++                            ("security", "Security fix"),
++                            ("update", "Update"),
++                            ("patch", "Patch"),
++                            ("other", "Other"),
++                        ],
++                        max_length=8,
++                    ),
++                ),
++                (
++                    "files",
++                    models.JSONField(
++                        blank=True,
++                        default=dict,
++                        help_text="What it changes: count, migrations, areas …",
++                    ),
++                ),
++                (
++                    "status",
++                    models.CharField(
++                        choices=[
++                            ("new", "Waiting for review"),
++                            ("approved", "Approved"),
++                            ("paused", "Paused"),
++                            ("held", "Held back"),
++                            ("recalled", "Recalled"),
++                        ],
++                        db_index=True,
++                        default="new",
++                        max_length=8,
++                    ),
++                ),
++                (
++                    "ring",
++                    models.CharField(
++                        choices=[
++                            ("test", "Test boxes"),
++                            ("early", "Test and early boxes"),
++                            ("all", "Every box"),
++                        ],
++                        default="test",
++                        max_length=5,
++                    ),
++                ),
++                ("early_percent", models.PositiveSmallIntegerField(default=10)),
++                (
++                    "notes",
++                    models.TextField(
++                        blank=True,
++                        help_text="What changed, in words for box owners",
++                        max_length=4000,
++                    ),
++                ),
++                ("decided_at", models.DateTimeField(blank=True, null=True)),
++                ("approved_at", models.DateTimeField(blank=True, null=True)),
++                ("paused_reason", models.CharField(blank=True, max_length=300)),
++                ("created_at", models.DateTimeField(auto_now_add=True)),
++                ("updated_at", models.DateTimeField(auto_now=True)),
++                (
++                    "decided_by",
++                    models.ForeignKey(
++                        blank=True,
++                        null=True,
++                        on_delete=django.db.models.deletion.SET_NULL,
++                        related_name="+",
++                        to=settings.AUTH_USER_MODEL,
++                    ),
++                ),
++            ],
++            options={
++                "ordering": ["-committed_at", "-id"],
++            },
++        ),
++        migrations.CreateModel(
++            name="EhsModuleOrder",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                ("ref", models.CharField(max_length=16, unique=True)),
++                (
++                    "box_ref",
++                    models.CharField(
++                        blank=True, help_text="The order's id on the box", max_length=36
++                    ),
++                ),
++                (
++                    "period",
++                    models.CharField(
++                        choices=[
++                            ("month", "1 month"),
++                            ("year", "1 year"),
++                            ("trial", "Free trial"),
++                            ("gift", "Given by TapTap"),
++                        ],
++                        default="month",
++                        max_length=6,
++                    ),
++                ),
++                ("days", models.PositiveSmallIntegerField(default=30)),
++                (
++                    "amount",
++                    models.DecimalField(decimal_places=2, default=0, max_digits=10),
++                ),
++                ("currency", models.CharField(default="GMD", max_length=3)),
++                (
++                    "method",
++                    models.CharField(
++                        choices=[
++                            ("wave", "Wave"),
++                            ("qmoney", "QMoney"),
++                            ("afrimoney", "Afrimoney"),
++                            ("cash", "Cash"),
++                            ("bank", "Bank transfer"),
++                            ("other", "Other"),
++                            ("taptap", "TapTap"),
++                        ],
++                        default="wave",
++                        max_length=10,
++                    ),
++                ),
++                (
++                    "reference",
++                    models.CharField(
++                        blank=True,
++                        help_text="The transaction id the owner gave",
++                        max_length=120,
++                    ),
++                ),
++                ("payer_phone", models.CharField(blank=True, max_length=40)),
++                (
++                    "by",
++                    models.CharField(
++                        blank=True,
++                        help_text="Who ordered it on the box",
++                        max_length=150,
++                    ),
++                ),
++                (
++                    "status",
++                    models.CharField(
++                        choices=[
++                            ("pending", "Waiting for payment"),
++                            ("paid", "Paid"),
++                            ("rejected", "Rejected"),
++                            ("cancelled", "Cancelled"),
++                        ],
++                        db_index=True,
++                        default="pending",
++                        max_length=10,
++                    ),
++                ),
++                ("wave_session", models.CharField(blank=True, max_length=120)),
++                ("pay_url", models.URLField(blank=True, max_length=500)),
++                ("wave_txn", models.CharField(blank=True, max_length=120)),
++                ("starts_at", models.DateTimeField(blank=True, null=True)),
++                ("ends_at", models.DateTimeField(blank=True, null=True)),
++                ("confirmed_at", models.DateTimeField(blank=True, null=True)),
++                (
++                    "note",
++                    models.CharField(
++                        blank=True,
++                        help_text="Why it was rejected, or a word from TapTap",
++                        max_length=300,
++                    ),
++                ),
++                ("created_at", models.DateTimeField(auto_now_add=True)),
++                ("updated_at", models.DateTimeField(auto_now=True)),
++                (
++                    "box",
++                    models.ForeignKey(
++                        on_delete=django.db.models.deletion.CASCADE,
++                        related_name="module_orders",
++                        to="core.ehsbox",
++                    ),
++                ),
++                (
++                    "confirmed_by",
++                    models.ForeignKey(
++                        blank=True,
++                        null=True,
++                        on_delete=django.db.models.deletion.SET_NULL,
++                        related_name="+",
++                        to=settings.AUTH_USER_MODEL,
++                    ),
++                ),
++                (
++                    "module",
++                    models.ForeignKey(
++                        on_delete=django.db.models.deletion.PROTECT,
++                        related_name="orders",
++                        to="core.ehsmodule",
++                    ),
++                ),
++            ],
++            options={
++                "ordering": ["-created_at"],
++                "constraints": [
++                    models.UniqueConstraint(
++                        condition=models.Q(("box_ref", ""), _negated=True),
++                        fields=("box", "box_ref"),
++                        name="ehs_order_once_per_box",
++                    )
++                ],
++            },
++        ),
++        migrations.CreateModel(
++            name="EhsReleaseReport",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                (
++                    "state",
++                    models.CharField(
++                        choices=[
++                            ("installing", "Installing"),
++                            ("installed", "Installed"),
++                            ("failed", "Failed"),
++                            ("rolled_back", "Rolled back"),
++                        ],
++                        max_length=12,
++                    ),
++                ),
++                ("error", models.CharField(blank=True, max_length=300)),
++                ("at", models.DateTimeField()),
++                (
++                    "box",
++                    models.ForeignKey(
++                        on_delete=django.db.models.deletion.CASCADE,
++                        related_name="release_reports",
++                        to="core.ehsbox",
++                    ),
++                ),
++                (
++                    "release",
++                    models.ForeignKey(
++                        on_delete=django.db.models.deletion.CASCADE,
++                        related_name="reports",
++                        to="core.ehsrelease",
++                    ),
++                ),
++            ],
++            options={
++                "ordering": ["-at"],
++                "constraints": [
++                    models.UniqueConstraint(
++                        fields=("release", "box"), name="ehs_release_report_once"
++                    )
++                ],
++            },
++        ),
++    ]
+diff --git a/core/models.py b/core/models.py
+index ac6c31c..1acd38a 100644
+--- a/core/models.py
++++ b/core/models.py
+@@ -1531,4 +1531,5 @@ from .models_community import (CommunityFollow, CommunityImage, CommunityMember,
+ from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest, LinkRelayPair, LinkRelayStatus, SocialRelayBlock, SocialRelayNode, SocialRelayTx  # noqa: E402,F401
+ from .models_wifi_lock import MemberWifiLock, MemberWifiPlace, MemberWifiSighting, PlanWifiLock  # noqa: E402,F401
+ from .models_family_roam import MemberRoamSetting, MemberRoamUsage, PlanRoamRule  # noqa: E402,F401
+-from .models_fleet import EhsBox, EhsBoxHelp, EhsBoxHelpMessage  # noqa: E402,F401
++from .models_fleet import (EhsBox, EhsBoxHelp, EhsBoxHelpMessage, EhsModule, EhsModuleOrder,  # noqa: E402,F401
++                           EhsRelease, EhsReleaseReport)
+diff --git a/core/models_fleet.py b/core/models_fleet.py
+index 2612115..f021d17 100644
+--- a/core/models_fleet.py
++++ b/core/models_fleet.py
+@@ -42,6 +42,14 @@ class EhsBox(models.Model):
+     pin_at = models.DateTimeField(null=True, blank=True)
+     note = models.CharField(max_length=300, blank=True, help_text="TapTap staff's own note")
+     wants_update_check = models.BooleanField(default=False, help_text='Ask the box to look for updates at its next check-in')
++    RINGS = [('test', 'Test box — gets approved updates first'), ('early', 'Early — always with the early boxes'),
++             ('normal', 'Normal')]
++    ring = models.CharField(max_length=8, choices=RINGS, default='normal', help_text='Who gets an approved update first')
++    module_overrides = models.JSONField(default=dict, blank=True,
++                                        help_text='TapTap switches for this box: {module key: "free" | "off"}')
++    modules_on = models.JSONField(default=list, blank=True, help_text='The modules switched on, as the box last said')
++    first_used = models.JSONField(default=dict, blank=True,
++                                  help_text='{module key: when TapTap first saw it on} — for modules made paid later')
+     first_seen = models.DateTimeField(auto_now_add=True)
+     last_seen = models.DateTimeField(db_index=True)
+     went_offline_at = models.DateTimeField(null=True, blank=True)
+@@ -105,3 +113,133 @@ class EhsBoxHelpMessage(models.Model):
+         ordering = ['id']
+         constraints = [models.UniqueConstraint(fields=['help', 'box_ref'], condition=~models.Q(box_ref=''),
+                                                name='ehs_help_message_once')]
++
++
++class EhsModule(models.Model):
++    """One module of the EasyHotSpot box as TapTap offers it (core/ehs_store.py). Boxes tell TapTap which modules they
++    have; the platform decides: included in every box, paid (monthly / yearly), or not offered — and what an unpaid
++    paid module still does: nothing (locked), or everything on the box but nothing through TapTap (the relay)."""
++    ACCESS = [('included', 'Included — free on every box'), ('paid', 'Paid — needs a subscription'),
++              ('off', 'Not offered — boxes cannot use it')]
++    UNPAID = [('lock', 'Locked until it is paid'), ('local', 'Works on the box; the TapTap relay only when paid')]
++    KINDS = [('module', 'Module'), ('shell', 'Terminal level')]
++    key = models.CharField(max_length=32, unique=True)
++    label = models.CharField(max_length=120, blank=True)
++    icon = models.CharField(max_length=40, blank=True)
++    description = models.TextField(blank=True, max_length=2000)
++    kind = models.CharField(max_length=8, choices=KINDS, default='module')
++    access = models.CharField(max_length=10, choices=ACCESS, default='included')
++    default_on = models.BooleanField(null=True, blank=True,
++                                     help_text='Switched on by itself on boxes that never chose (empty: the box decides)')
++    unpaid = models.CharField(max_length=6, choices=UNPAID, default='lock')
++    uses_relay = models.BooleanField(default=False, help_text='Reaches other places through the TapTap relay')
++    monthly = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
++    yearly = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
++    currency = models.CharField(max_length=3, default='GMD')
++    country_prices = models.JSONField(default=dict, blank=True,
++                                      help_text='{"SN": {"monthly": "5000", "yearly": "50000", "currency": "XOF"}}')
++    trial_days = models.PositiveSmallIntegerField(default=0, help_text='A free try, once per box (0 = none)')
++    grace_days = models.PositiveSmallIntegerField(default=7, help_text='Days it keeps working after the subscription ends')
++    paid_since = models.DateTimeField(null=True, blank=True, help_text='When it became paid')
++    free_until = models.DateTimeField(null=True, blank=True,
++                                      help_text='Boxes that used it before it became paid keep it free until then')
++    pitch = models.CharField(max_length=300, blank=True, help_text='One line for box owners: what they get')
++    position = models.PositiveSmallIntegerField(default=100)
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        ordering = ['position', 'label', 'key']
++
++    def __str__(self):
++        return self.label or self.key
++
++
++class EhsModuleOrder(models.Model):
++    """A box owner's order for a module — a month or a year, a free trial, or a gift from TapTap. Wave orders are
++    confirmed by Wave's signed webhook; QMoney, Afrimoney, cash or bank by TapTap staff with the transaction id the owner
++    gave. A paid order extends the box's subscription: from the end of the one running, or from when it is confirmed."""
++    STATUS = [('pending', 'Waiting for payment'), ('paid', 'Paid'), ('rejected', 'Rejected'), ('cancelled', 'Cancelled')]
++    PERIODS = [('month', '1 month'), ('year', '1 year'), ('trial', 'Free trial'), ('gift', 'Given by TapTap')]
++    METHODS = [('wave', 'Wave'), ('qmoney', 'QMoney'), ('afrimoney', 'Afrimoney'), ('cash', 'Cash'),
++               ('bank', 'Bank transfer'), ('other', 'Other'), ('taptap', 'TapTap')]
++    ref = models.CharField(max_length=16, unique=True)
++    box = models.ForeignKey(EhsBox, on_delete=models.CASCADE, related_name='module_orders')
++    module = models.ForeignKey(EhsModule, on_delete=models.PROTECT, related_name='orders')
++    box_ref = models.CharField(max_length=36, blank=True, help_text="The order's id on the box")
++    period = models.CharField(max_length=6, choices=PERIODS, default='month')
++    days = models.PositiveSmallIntegerField(default=30)
++    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
++    currency = models.CharField(max_length=3, default='GMD')
++    method = models.CharField(max_length=10, choices=METHODS, default='wave')
++    reference = models.CharField(max_length=120, blank=True, help_text='The transaction id the owner gave')
++    payer_phone = models.CharField(max_length=40, blank=True)
++    by = models.CharField(max_length=150, blank=True, help_text='Who ordered it on the box')
++    status = models.CharField(max_length=10, choices=STATUS, default='pending', db_index=True)
++    wave_session = models.CharField(max_length=120, blank=True)
++    pay_url = models.URLField(max_length=500, blank=True)
++    wave_txn = models.CharField(max_length=120, blank=True)
++    starts_at = models.DateTimeField(null=True, blank=True)
++    ends_at = models.DateTimeField(null=True, blank=True)
++    confirmed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
++    confirmed_at = models.DateTimeField(null=True, blank=True)
++    note = models.CharField(max_length=300, blank=True, help_text='Why it was rejected, or a word from TapTap')
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        ordering = ['-created_at']
++        constraints = [models.UniqueConstraint(fields=['box', 'box_ref'], condition=~models.Q(box_ref=''),
++                                               name='ehs_order_once_per_box')]
++
++    def __str__(self):
++        return f'{self.ref} · {self.module_id} · {self.get_status_display()}'
++
++
++class EhsRelease(models.Model):
++    """One commit of EasyHotSpot. Boxes install only what TapTap approved — first the test boxes, then the early ones,
++    then every box — and a rollout pauses by itself when boxes report failed installs."""
++    KINDS = [('hotfix', 'Hotfix'), ('security', 'Security fix'), ('update', 'Update'), ('patch', 'Patch'),
++             ('other', 'Other')]
++    STATUS = [('new', 'Waiting for review'), ('approved', 'Approved'), ('paused', 'Paused'), ('held', 'Held back'),
++              ('recalled', 'Recalled')]
++    RINGS = [('test', 'Test boxes'), ('early', 'Test and early boxes'), ('all', 'Every box')]
++    sha = models.CharField(max_length=40, unique=True)
++    title = models.CharField(max_length=200, blank=True)
++    message = models.TextField(blank=True, max_length=4000)
++    author = models.CharField(max_length=120, blank=True)
++    committed_at = models.DateTimeField(null=True, blank=True, db_index=True)
++    kind = models.CharField(max_length=8, choices=KINDS, default='update')
++    kind_suggested = models.CharField(max_length=8, choices=KINDS, blank=True)
++    files = models.JSONField(default=dict, blank=True, help_text='What it changes: count, migrations, areas …')
++    status = models.CharField(max_length=8, choices=STATUS, default='new', db_index=True)
++    ring = models.CharField(max_length=5, choices=RINGS, default='test')
++    early_percent = models.PositiveSmallIntegerField(default=10)
++    notes = models.TextField(blank=True, max_length=4000, help_text='What changed, in words for box owners')
++    decided_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
++    decided_at = models.DateTimeField(null=True, blank=True)
++    approved_at = models.DateTimeField(null=True, blank=True)
++    paused_reason = models.CharField(max_length=300, blank=True)
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        ordering = ['-committed_at', '-id']
++
++    def __str__(self):
++        return f'{self.sha[:8]} · {self.title[:40]}'
++
++
++class EhsReleaseReport(models.Model):
++    """What one box says about installing one release."""
++    STATES = [('installing', 'Installing'), ('installed', 'Installed'), ('failed', 'Failed'),
++              ('rolled_back', 'Rolled back')]
++    release = models.ForeignKey(EhsRelease, on_delete=models.CASCADE, related_name='reports')
++    box = models.ForeignKey(EhsBox, on_delete=models.CASCADE, related_name='release_reports')
++    state = models.CharField(max_length=12, choices=STATES)
++    error = models.CharField(max_length=300, blank=True)
++    at = models.DateTimeField()
++
++    class Meta:
++        ordering = ['-at']
++        constraints = [models.UniqueConstraint(fields=['release', 'box'], name='ehs_release_report_once')]
+diff --git a/core/online_buy.py b/core/online_buy.py
+index 9f5dfb6..a02fc11 100644
+--- a/core/online_buy.py
++++ b/core/online_buy.py
+@@ -979,6 +979,10 @@ def online_buy_webhook(request, provider_code):
+         return JsonResponse({"ok": False, "error": "unknown provider"}, status=404)
+     try:
+         event = provider.verify_webhook(request)
++        from . import ehs_store
++        if provider.code == "wave" and ehs_store.is_order_ref(event.get("reference")):
++            order = ehs_store.settle_wave(event)            # an EasyHotSpot module subscription
++            return JsonResponse({"ok": True, "reference": order.ref, "status": order.status})
+         purchase = settle_provider_event(provider.code, event)
+     except PermissionError as exc:
+         return JsonResponse({"ok": False, "error": str(exc)}, status=401)
+diff --git a/core/templatetags/taptap_extras.py b/core/templatetags/taptap_extras.py
+index 3e0cc87..5b70db5 100644
+--- a/core/templatetags/taptap_extras.py
++++ b/core/templatetags/taptap_extras.py
+@@ -329,6 +329,16 @@ def ehs_box_help_open():
+         return 0
+ 
+ 
++@register.simple_tag
++def ehs_store_waiting():
++    """Platform nav: box payments to confirm and EasyHotSpot releases to review (core/ehs_store.py)."""
++    try:
++        from core.ehs_store import pending_count, review_count
++        return pending_count() + review_count()
++    except Exception:
++        return 0
++
++
+ @register.filter
+ def iso(value):
+     """An ISO 8601 text (as EasyHotSpot boxes send it) → a datetime the |date filter can show; '' when it is not one."""
+diff --git a/core/tests/test_ehs_store.py b/core/tests/test_ehs_store.py
+new file mode 100644
+index 0000000..7ee3d49
+--- /dev/null
++++ b/core/tests/test_ehs_store.py
+@@ -0,0 +1,327 @@
++"""EasyHotSpot modules, subscriptions and approved updates (core/ehs_store.py): the catalogue fills itself from the
++boxes, paid modules are ordered on the box and paid with Wave (webhook) or by hand (staff confirm), the relay refuses an
++unpaid box, and boxes install only releases TapTap approved — ring by ring, paused by itself when installs fail."""
++import hashlib
++import hmac
++import io
++import json
++import os
++import time
++from datetime import timedelta
++from decimal import Decimal
++from unittest import mock
++
++from django.contrib.auth.models import User
++from django.core import mail
++from django.core.cache import cache
++from django.test import TestCase, override_settings
++from django.utils import timezone
++
++from core import ehs_fleet as F
++from core import ehs_store as S
++from core.models import Business, Router
++from core.models_fleet import EhsBox, EhsModule, EhsModuleOrder, EhsRelease, EhsReleaseReport
++from core.tests.test_ehs_fleet import AID, CACHE, GAMBIA, HEAD, Box
++
++MODS = [{'key': 'hotspot', 'label': 'Hotspot & vouchers', 'icon': 'bi-wifi', 'desc': 'Captive portal.', 'on': True},
++        {'key': 'cctv', 'label': 'CCTV & video recorder', 'icon': 'bi-camera-video', 'on': True},
++        {'key': 'link', 'label': 'Phone app & secure tunnel', 'icon': 'bi-phone', 'on': True},
++        {'key': 'team', 'label': 'Boxes together', 'icon': 'bi-diagram-2', 'on': False}]
++
++
++def commit(sha, title, minutes_ago):
++    when = (timezone.now() - timedelta(minutes=minutes_ago)).strftime('%Y-%m-%dT%H:%M:%SZ')
++    return {'sha': sha, 'commit': {'message': title, 'committer': {'date': when}, 'author': {'name': 'bfoon'}}}
++
++
++class Base(TestCase):
++    def setUp(self):
++        cache.clear()
++        self.box = Box()
++        mock.patch.object(F, 'newest', return_value=HEAD).start()
++        mock.patch.object(F, 'PER_MINUTE', 1000).start()
++        mock.patch.dict(os.environ, {'IP_GEO_ONLINE': '0', 'GEOIP_CITY_DB': '', 'IPINFO_TOKEN': ''}).start()
++        self.boss = User.objects.create_superuser('boss', 'boss@taptap.test', 'S3cure-pass!')
++
++    def tearDown(self):
++        mock.patch.stopall()
++
++    def checkin(self, box=None, **kw):
++        box = box or self.box
++        kw.setdefault('mods', MODS)
++        raw = box.raw(box.body(**kw))
++        r = self.client.post('/api/fleet/v1/checkin', raw, content_type='application/json',
++                             HTTP_X_EHS_SIGNATURE=box.sign(raw), REMOTE_ADDR=GAMBIA)
++        self.assertEqual(r.status_code, 200, r.content)
++        return r.json()
++
++    def paid(self, key, **kw):
++        m = EhsModule.objects.get(key=key)
++        for k, v in dict({'access': 'paid', 'monthly': Decimal('500'), 'yearly': Decimal('5000'),
++                          'paid_since': timezone.now()}, **kw).items():
++            setattr(m, k, v)
++        m.save()
++        return m
++
++
++@override_settings(CACHES=CACHE, SITE_URL='https://taptap.test')
++class ModuleTests(Base):
++    def test_modules_join_the_catalogue_as_included_and_run(self):
++        d = self.checkin()
++        keys = set(EhsModule.objects.values_list('key', flat=True))
++        self.assertTrue({'hotspot', 'cctv', 'link', 'team', 'shell_tools', 'shell_root'} <= keys)
++        lic = d['license']
++        self.assertEqual(lic['modules']['cctv']['state'], 'on')            # included: nothing changes for anyone
++        self.assertTrue(lic['modules']['cctv']['use'] and lic['modules']['link']['relay'])
++        self.assertEqual(lic['shell'], 'basic')                            # the terminal levels are sold
++        self.assertEqual(lic['modules']['shell_root']['access'], 'paid')
++        b = EhsBox.objects.get()
++        self.assertEqual(b.modules_on, ['cctv', 'hotspot', 'link'])
++        self.assertIn('cctv', b.first_used)
++        self.assertTrue(EhsModule.objects.get(key='link').uses_relay)
++
++    def test_a_paid_module_ordered_paid_by_hand_and_confirmed(self):
++        self.checkin()
++        self.paid('cctv', free_until=None)
++        lic = self.checkin()['license']['modules']['cctv']
++        self.assertEqual((lic['state'], lic['use']), ('unpaid', False))       # locked
++        self.assertEqual(lic['price'], {'month': '500', 'year': '5000', 'currency': 'GMD'})
++        d = self.checkin(orders=[{'id': 'o-1', 'module': 'cctv', 'period': 'month', 'method': 'qmoney',
++                                  'reference': 'QM-778', 'amount': '1', 'by': 'admin'}])
++        o = EhsModuleOrder.objects.get()
++        self.assertEqual((o.status, o.amount, o.currency, o.reference), ('pending', Decimal('500'), 'GMD', 'QM-778'))
++        self.assertEqual(d['orders'][0]['status'], 'pending')
++        self.assertEqual(d['next'], 60)                                       # quick check-ins while it waits
++        self.assertIn('QM-778', mail.outbox[-1].body)                         # the team is told
++        self.checkin(orders=[{'id': 'o-1', 'module': 'cctv', 'period': 'month', 'method': 'qmoney'}])
++        self.assertEqual(EhsModuleOrder.objects.count(), 1)                   # sent again: once
++        self.client.force_login(self.boss)
++        r = self.client.post('/platform/boxes/orders/', {'id': o.pk, 'action': 'confirm'})
++        self.assertEqual(r.status_code, 302)
++        lic = self.checkin()['license']['modules']['cctv']
++        self.assertEqual((lic['state'], lic['use']), ('paid', True))
++        until = timezone.datetime.fromisoformat(lic['until'])
++        self.assertAlmostEqual((until - timezone.now()).days, 29, delta=1)
++        # a year more, paid before the month ended: runs on from the end
++        self.checkin(orders=[{'id': 'o-2', 'module': 'cctv', 'period': 'year', 'method': 'cash', 'reference': 'R1'}])
++        o2 = EhsModuleOrder.objects.get(box_ref='o-2')
++        self.assertEqual(o2.amount, Decimal('5000'))
++        S.activate(o2, self.boss)
++        self.assertEqual(o2.starts_at, until)
++        # the month ends: grace days, then locked again
++        with mock.patch('django.utils.timezone.now', return_value=o2.ends_at + timedelta(days=3)):
++            e = S.entry(EhsBox.objects.get(), EhsModule.objects.get(key='cctv'), timezone.now())
++        self.assertEqual((e['state'], e['use']), ('grace', True))
++        with mock.patch('django.utils.timezone.now', return_value=o2.ends_at + timedelta(days=8)):
++            e = S.entry(EhsBox.objects.get(), EhsModule.objects.get(key='cctv'), timezone.now())
++        self.assertEqual((e['state'], e['use']), ('unpaid', False))
++
++    def test_reject_and_cancel(self):
++        self.checkin()
++        self.paid('cctv')
++        self.checkin(orders=[{'id': 'o-1', 'module': 'cctv', 'period': 'month', 'method': 'afrimoney'},
++                             {'id': 'o-2', 'module': 'cctv', 'period': 'month', 'method': 'cash'}])
++        o1, o2 = EhsModuleOrder.objects.get(box_ref='o-1'), EhsModuleOrder.objects.get(box_ref='o-2')
++        self.client.force_login(self.boss)
++        self.client.post('/platform/boxes/orders/', {'id': o1.pk, 'action': 'reject', 'why': 'No such payment'})
++        d = self.checkin(orders=[{'id': 'o-2', 'cancel': True}])
++        st = {o['id']: (o['status'], o['note']) for o in d['orders']}
++        self.assertEqual(st['o-1'], ('rejected', 'No such payment'))
++        self.assertEqual(st['o-2'][0], 'cancelled')
++        o = self.checkin(orders=[{'id': 'o-3', 'module': 'hotspot', 'period': 'month'}])['orders'][0]
++        self.assertEqual((o['id'], o['status']), ('o-3', 'rejected'))            # included: nothing to pay
++
++    def test_a_free_trial_once(self):
++        self.checkin()
++        self.paid('cctv', trial_days=7)
++        self.assertEqual(self.checkin()['license']['modules']['cctv']['trial'], 7)
++        d = self.checkin(orders=[{'id': 't-1', 'module': 'cctv', 'period': 'trial'}])
++        self.assertEqual((d['license']['modules']['cctv']['state'], d['license']['modules']['cctv']['trial']), ('trial', 0))
++        d = self.checkin(orders=[{'id': 't-2', 'module': 'cctv', 'period': 'trial'}])
++        self.assertEqual({o['id']: o['status'] for o in d['orders']}['t-2'], 'rejected')
++
++    def test_earlier_users_keep_it_free_until_the_date(self):
++        self.checkin()                                    # the box uses cctv before it became paid
++        self.paid('cctv', free_until=timezone.now() + timedelta(days=30))
++        e = self.checkin()['license']['modules']['cctv']
++        self.assertEqual((e['state'], e['use']), ('on', True))
++        other = Box('EHS-ZZZZ-YYYY-2345-XXXX')
++        e2 = self.checkin(box=other)['license']['modules']['cctv']       # a box that starts using it now pays
++        self.assertEqual(e2['state'], 'unpaid')
++
++    def test_switches_per_box_and_terminal_levels(self):
++        self.checkin()
++        b = EhsBox.objects.get()
++        self.client.force_login(self.boss)
++        self.client.post(f'/platform/boxes/{b.pk}/', {'action': 'module', 'key': 'hotspot', 'value': 'off'})
++        self.client.post(f'/platform/boxes/{b.pk}/', {'action': 'gift', 'key': 'shell_tools', 'days': '30'})
++        lic = self.checkin()['license']
++        self.assertEqual((lic['modules']['hotspot']['state'], lic['modules']['hotspot']['use']), ('off', False))
++        self.assertEqual(lic['shell'], 'tools')
++        self.client.post(f'/platform/boxes/{b.pk}/', {'action': 'module', 'key': 'shell_root', 'value': 'free'})
++        self.assertEqual(self.checkin()['license']['shell'], 'root')
++        self.client.post(f'/platform/boxes/{b.pk}/', {'action': 'module', 'key': 'hotspot', 'value': ''})
++        self.assertEqual(self.checkin()['license']['modules']['hotspot']['state'], 'on')
++
++    def test_the_relay_waits_for_the_subscription(self):
++        biz = Business.objects.create(user=User.objects.create_user('kunda'), business_name='Kunda Net', owner_name='Awa',
++                                      phone='1', trial_ends_at=timezone.now() + timedelta(days=30))
++        router = Router.objects.create(business=biz, name='Kunda tower', ip_address='', connection_mode='agent')
++        self.checkin()
++        EhsBox.objects.update(router=router)
++        self.assertEqual(S.relay_allowed(router, 'phone-1'), (True, ''))
++        self.paid('link', unpaid='local')
++        lic = self.checkin()['license']['modules']['link']
++        self.assertEqual((lic['use'], lic['relay']), (True, False))          # works on the box, no relay
++        ok, why = S.relay_allowed(router, 'phone-1')
++        self.assertFalse(ok)
++        self.assertIn('needs a subscription', why)
++        self.assertEqual(S.relay_allowed(router, 'team-ab12cd'), (True, ''))   # Boxes together: still included
++        S.gift(EhsBox.objects.get(), EhsModule.objects.get(key='link'), 30, self.boss)
++        self.assertEqual(S.relay_allowed(router, 'phone-1'), (True, ''))
++
++
++@override_settings(CACHES=CACHE, SITE_URL='https://taptap.test')
++class WaveTests(Base):
++    def setUp(self):
++        super().setUp()
++        from core.online_buy import WaveProvider
++        for name, val in (('api_key', 'wave_sn_prod_x'), ('iso_currency', 'GMD'), ('request_signing_secret', ''),
++                          ('webhook_secret', 'whsec_test')):
++            mock.patch.object(WaveProvider, name, new_callable=mock.PropertyMock, return_value=val).start()
++
++    def hook(self, ref, amount='500', currency='GMD', status='succeeded'):
++        body = json.dumps({'id': 'evt_1', 'type': 'checkout.session.completed', 'data': {
++            'id': 'cos-1', 'client_reference': ref, 'amount': amount, 'currency': currency,
++            'payment_status': status, 'checkout_status': 'complete', 'transaction_id': 'TWAVE1'}}).encode()
++        ts = str(int(time.time()))
++        sig = hmac.new(b'whsec_test', ts.encode() + body, hashlib.sha256).hexdigest()
++        return self.client.post('/api/online-buy/webhook/wave/', body, content_type='application/json',
++                                HTTP_WAVE_SIGNATURE=f't={ts},v1={sig}')
++
++    def test_wave_checkout_and_webhook_turn_it_on(self):
++        self.checkin()
++        self.paid('cctv')
++        resp = mock.MagicMock()
++        resp.__enter__.return_value = io.BytesIO(json.dumps({'id': 'cos-1', 'wave_launch_url': 'https://pay.wave.com/c/cos-1'}).encode())
++        with mock.patch('urllib.request.urlopen', return_value=resp) as up:
++            d = self.checkin(orders=[{'id': 'w-1', 'module': 'cctv', 'period': 'month', 'method': 'wave'}])
++        sent = json.loads(up.call_args[0][0].data)
++        self.assertEqual((sent['amount'], sent['currency'], sent['client_reference'][:5]), ('500', 'GMD', 'EHSM-'))
++        o = EhsModuleOrder.objects.get()
++        self.assertEqual(o.pay_url, 'https://pay.wave.com/c/cos-1')
++        self.assertEqual(self.checkin()['orders'][0]['pay_url'], 'https://pay.wave.com/c/cos-1')
++        self.assertEqual(self.hook(o.ref, amount='400').status_code, 200)          # too little: kept, checked by hand
++        o.refresh_from_db()
++        self.assertEqual(o.status, 'pending')
++        self.assertIn('check by hand', o.note)
++        self.assertEqual(self.hook(o.ref).json()['status'], 'paid')
++        self.assertEqual(self.hook(o.ref).json()['status'], 'paid')              # Wave retries: once
++        self.assertEqual(self.checkin()['license']['modules']['cctv']['state'], 'paid')
++        self.assertEqual(self.client.get(f'/ehs/order/{o.ref}/').status_code, 200)
++        self.assertEqual(self.hook('EHSM-NOPE00').status_code, 400)
++
++    def test_wave_down_says_pay_another_way(self):
++        self.checkin()
++        self.paid('cctv')
++        with mock.patch('urllib.request.urlopen', side_effect=OSError('timed out')):
++            d = self.checkin(orders=[{'id': 'w-1', 'module': 'cctv', 'period': 'month', 'method': 'wave'}])
++        o = EhsModuleOrder.objects.get()
++        self.assertIn('Pay another way', o.note)
++        self.assertEqual(o.status, 'pending')
++
++
++@override_settings(CACHES=CACHE, SITE_URL='https://taptap.test')
++class ReleaseTests(Base):
++    A, B, C = 'a' * 40, 'c' * 40, 'd' * 40
++
++    def test_first_sight_approves_the_baseline_then_everything_waits(self):
++        S.record_commits([commit(self.A, 'Faster portal', 60)])
++        a = EhsRelease.objects.get(sha=self.A)
++        self.assertEqual((a.status, a.ring), ('approved', 'all'))
++        S.record_commits([commit(self.B, '[hotfix] Voucher crash', 5), commit(self.A, 'Faster portal', 60)])
++        b = EhsRelease.objects.get(sha=self.B)
++        self.assertEqual((b.status, b.kind), ('new', 'hotfix'))
++        d = self.checkin(upd={'state': 'current', 'commit': self.A, 'checked': '2026-12-14T02:00:00Z'})
++        self.assertEqual(d['updates']['target']['sha'], self.A)
++        self.assertEqual(d['updates']['reviewing']['sha'], self.B)
++        self.assertEqual(EhsBox.objects.get().verdict, 'current')        # judged against what it may install
++
++    def test_rings_test_then_early_then_everyone(self):
++        S.record_commits([commit(self.A, 'Base', 60)])
++        S.record_commits([commit(self.B, 'New hotspot pages', 5)])
++        b = EhsRelease.objects.get(sha=self.B)
++        tester, normal = Box('EHS-TEST-AAAA-2345-BBBB'), self.box
++        self.checkin(box=tester)
++        self.checkin(box=normal)
++        EhsBox.objects.filter(appliance_id='EHS-TEST-AAAA-2345-BBBB').update(ring='test')
++        self.client.force_login(self.boss)
++        self.client.post(f'/platform/boxes/releases/{self.B}/', {'action': 'approve', 'ring': 'test', 'kind': 'update',
++                                                                 'notes': 'New pages', 'early_percent': '10'})
++        self.assertEqual(self.checkin(box=tester)['updates']['target']['sha'], self.B)
++        self.assertEqual(self.checkin(box=normal)['updates']['target']['sha'], self.A)
++        self.client.post(f'/platform/boxes/releases/{self.B}/', {'action': 'approve', 'ring': 'early', 'early_percent': '100'})
++        self.assertEqual(self.checkin(box=normal)['updates']['target']['sha'], self.B)
++        self.client.post(f'/platform/boxes/releases/{self.B}/', {'action': 'approve', 'ring': 'all', 'kind': 'hotfix'})
++        t = self.checkin(box=normal)['updates']['target']
++        self.assertEqual((t['sha'], t['kind'], t['urgent'], t['notes']), (self.B, 'hotfix', True, 'New pages'))
++        # a box already ahead (a developer's) is left alone
++        S.record_commits([commit(self.C, 'Work in progress', 1)])
++        d = self.checkin(box=normal, upd={'state': 'current', 'commit': self.C})
++        self.assertIsNone(d['updates']['target'])
++
++    def test_failed_installs_pause_the_rollout(self):
++        S.record_commits([commit(self.A, 'Base', 60)])
++        S.record_commits([commit(self.B, 'Risky', 5)])
++        S.decide(EhsRelease.objects.get(sha=self.B), self.boss, 'approve', ring='all')
++        boxes = [Box(f'EHS-BOX{"ABC"[i]}-AAAA-2345-BBBB') for i in range(3)]
++        with self.captureOnCommitCallbacks(execute=True):
++            for i, bx in enumerate(boxes[:2]):
++                self.checkin(box=bx, upd={'state': 'failed', 'commit': self.A, 'last': {
++                    'action': 'install', 'sha': self.B, 'state': 'rolled_back' if i else 'failed', 'error': 'migrate failed'}})
++        b = EhsRelease.objects.get(sha=self.B)
++        self.assertEqual(b.status, 'paused')
++        self.assertIn('2 boxes could not install it', b.paused_reason)
++        self.assertIn('rollout paused', mail.outbox[-1].subject)
++        self.assertEqual(EhsReleaseReport.objects.count(), 2)
++        self.assertEqual(self.checkin(box=boxes[2])['updates']['target']['sha'], self.A)   # nobody else starts it
++        S.decide(b, self.boss, 'recall')
++        self.assertIn(self.B, self.checkin(box=boxes[2])['updates']['recalled'])
++
++    def test_kinds_suggested_from_message_and_files(self):
++        self.assertEqual(S.suggest('[security] Close admin XSS'), 'security')
++        self.assertEqual(S.suggest('Fix typo', ['docs/manual/02-hotspot.md', 'templates/x.html']), 'patch')
++        self.assertEqual(S.suggest('Talk', ['apps/talk/migrations/0009_x.py', 'apps/talk/views.py']), 'update')
++        s = S.summarize([{'filename': 'apps/talk/migrations/0009_x.py'}, {'filename': 'agent/core.py'},
++                         {'filename': 'requirements.txt'}])
++        self.assertEqual((s['count'], s['migrations'], s['system'], s['packages']), (3, 1, True, True))
++
++
++@override_settings(CACHES=CACHE, SITE_URL='https://taptap.test')
++class PageTests(Base):
++    def test_pages_for_the_platform_only(self):
++        self.checkin()
++        S.record_commits([commit('a' * 40, 'Base', 60), commit('c' * 40, 'Next', 5)])
++        self.paid('cctv', country_prices={'SN': {'monthly': '5000', 'yearly': '', 'currency': 'XOF'}})
++        self.checkin(orders=[{'id': 'o-1', 'module': 'cctv', 'period': 'month', 'method': 'cash'}])
++        b = EhsBox.objects.get()
++        agent = User.objects.create_user('agent', 'a@taptap.test', 'x')
++        for user, code in ((agent, 403), (self.boss, 200)):
++            self.client.force_login(user)
++            for url in ('/platform/boxes/modules/', '/platform/boxes/orders/', '/platform/boxes/releases/',
++                        f'/platform/boxes/releases/{"c" * 40}/'):
++                r = self.client.get(url)
++                self.assertEqual(r.status_code if code == 200 else min(r.status_code, 403), code, url)
++        r = self.client.get(f'/platform/boxes/{b.pk}/')
++        self.assertContains(r, 'CCTV &amp; video recorder')
++        self.assertContains(r, 'Gets approved updates')
++        self.assertContains(self.client.get('/platform/boxes/releases/'), 'Waiting for review')
++        r = self.client.post('/platform/boxes/modules/', {'key': 'team', 'access': 'paid', 'monthly': '300', 'yearly': '',
++                                                          'currency': 'gmd', 'unpaid': 'local', 'trial_days': '14',
++                                                          'grace_days': '5', 'country_prices': 'SN 2000 - XOF\nbad line'})
++        t = EhsModule.objects.get(key='team')
++        self.assertEqual((t.access, t.monthly, t.yearly, t.currency, t.trial_days), ('paid', Decimal('300'), None, 'GMD', 14))
++        self.assertEqual(t.country_prices, {'SN': {'monthly': '2000', 'yearly': '', 'currency': 'XOF'}})
++        self.assertIsNotNone(t.free_until)                 # earlier users keep it 30 days by default
++        b.geo_cc = 'SN'
++        self.assertEqual(S.price(EhsModule.objects.get(key='cctv'), b)['currency'], 'XOF')
+diff --git a/core/urls.py b/core/urls.py
+index 997a3ac..a042078 100644
+--- a/core/urls.py
++++ b/core/urls.py
+@@ -1,7 +1,7 @@
+ from django.urls import path
+ from . import views, views_business as vb, views_studio as vs, views_wan as vw, views_agents as va, views_auth
+ from . import ehs_designs
+-from . import ehs_fleet, views_fleet as vfleet
++from . import ehs_fleet, views_fleet as vfleet, views_ehs_store as vstore
+ from . import print_gps
+ from . import views_agent_benefits as vagb
+ from . import views_wan_doctor as vdoc
+@@ -200,6 +200,9 @@ urlpatterns = [
+     # Platform › Server: the Debian host and its Docker containers (core/views_server.py, tools/hostmon)
+     path('platform/server/',vserver.server,name='platform_server'),
+     path('platform/boxes/',vfleet.boxes,name='platform_boxes'), path('platform/boxes/api/',vfleet.boxes_api,name='platform_boxes_api'),
++    path('platform/boxes/modules/',vstore.modules,name='platform_ehs_modules'), path('platform/boxes/orders/',vstore.orders,name='platform_ehs_orders'),
++    path('platform/boxes/releases/',vstore.releases,name='platform_ehs_releases'), path('platform/boxes/releases/<str:sha>/',vstore.release,name='platform_ehs_release'),
++    path('ehs/order/<str:ref>/',vstore.order_page,name='ehs_order_page'),
+     path('platform/boxes/<int:pk>/',vfleet.box_detail,name='platform_box'),
+     path('platform/boxes/help/',vfleet.box_help_list,name='platform_box_help_list'), path('platform/boxes/help/<str:ref>/',vfleet.box_help,name='platform_box_help'),
+     path('api/fleet/v1/checkin',ehs_fleet.api_checkin,name='fleet_checkin'),
+diff --git a/core/views_ehs_store.py b/core/views_ehs_store.py
+new file mode 100644
+index 0000000..06146bc
+--- /dev/null
++++ b/core/views_ehs_store.py
+@@ -0,0 +1,175 @@
++"""Platform › EasyHotSpot boxes › Modules, Subscriptions and Releases (core/ehs_store.py): what boxes may use and pay
++for, the payments to confirm, and which EasyHotSpot versions boxes may install. Superusers only — money and the code
++every box runs. The order page (/ehs/order/<ref>/) is public: it is where Wave sends a payer back."""
++from datetime import datetime, time as dtime, timedelta
++from decimal import Decimal
++
++from django.contrib import messages
++from django.core.paginator import Paginator
++from django.db.models import Q
++from django.http import Http404
++from django.shortcuts import get_object_or_404, redirect, render
++from django.utils import timezone
++from django.views.decorators.http import require_POST
++
++from . import ehs_store as S
++from .models_fleet import EhsBox, EhsModule, EhsModuleOrder, EhsRelease
++from .views_platform import audit, superuser_required
++
++
++def _tabs(request, active):
++    return {'tab': active, 'n_orders': S.pending_count(), 'n_reviews': S.review_count()}
++
++
++def _country_prices(text):
++    """"SN 5000 50000 XOF" lines → {"SN": {"monthly": "5000", "yearly": "50000", "currency": "XOF"}}."""
++    out = {}
++    for line in (text or '').splitlines():
++        parts = line.replace(',', ' ').split()
++        if len(parts) < 3 or len(parts[0]) != 2:
++            continue
++        cc, monthly, yearly = parts[0].upper(), parts[1], parts[2]
++        cur = (parts[3] if len(parts) > 3 else '').upper()[:3]
++        if S._dec(monthly if monthly != '-' else None) is None and S._dec(yearly if yearly != '-' else None) is None:
++            continue
++        out[cc] = {'monthly': monthly if monthly != '-' else '', 'yearly': yearly if yearly != '-' else '',
++                   'currency': cur}
++    return out
++
++
++def _date(v):
++    try:
++        d = datetime.strptime(str(v or ''), '%Y-%m-%d').date()
++    except ValueError:
++        return None
++    return timezone.make_aware(datetime.combine(d, dtime(23, 59)))
++
++
++@superuser_required
++def modules(request):
++    if request.method == 'POST':
++        m = get_object_or_404(EhsModule, key=request.POST.get('key'))
++        before = m.access
++        p = request.POST
++        m.label = p.get('label', m.label)[:120]
++        m.pitch = p.get('pitch', '')[:300]
++        m.access = p.get('access') if p.get('access') in dict(EhsModule.ACCESS) else m.access
++        m.unpaid = p.get('unpaid') if p.get('unpaid') in dict(EhsModule.UNPAID) else m.unpaid
++        m.default_on = {'1': True, '0': False}.get(p.get('default_on'))
++        m.uses_relay = bool(p.get('uses_relay'))
++        m.monthly, m.yearly = S._dec(p.get('monthly')), S._dec(p.get('yearly'))
++        m.currency = (p.get('currency') or m.currency).upper()[:3]
++        m.country_prices = _country_prices(p.get('country_prices'))
++        for f in ('trial_days', 'grace_days', 'position'):
++            try:
++                setattr(m, f, max(0, min(int(p.get(f) or 0), 3650 if f != 'position' else 999)))
++            except ValueError:
++                pass
++        m.free_until = _date(p.get('free_until'))
++        note = ''
++        if m.access == 'paid' and before != 'paid':
++            m.paid_since = timezone.now()
++            if m.free_until is None:
++                m.free_until = timezone.now() + timedelta(days=30)
++                note = (' Boxes that already use it keep it free for 30 days (until '
++                        f'{m.free_until:%d %b %Y}) — change "free until" to give more or less.')
++        m.save()
++        audit(request, None, 'ehs-module.save', f'{m.key}: {m.access}, {m.monthly}/{m.yearly} {m.currency}')
++        messages.success(request, f'{m.label or m.key} saved. Boxes get it at their next check-in.{note}')
++        return redirect(f'{request.path}#m-{m.key}')
++    S.ensure_shell_modules()
++    stats = S.module_stats()
++    rows = []
++    for m in EhsModule.objects.all():
++        cp = '\n'.join(f'{cc} {v.get("monthly") or "-"} {v.get("yearly") or "-"} {v.get("currency") or ""}'.strip()
++                       for cc, v in sorted((m.country_prices or {}).items()))
++        rows.append({'m': m, 'on': stats['on'].get(m.key, 0), 'subs': stats['subs'].get(m.key, 0),
++                     'trials': stats['trials'].get(m.key, 0), 'revenue': ', '.join(stats['revenue'].get(m.key, [])),
++                     'cp': cp})
++    return render(request, 'core/platform/ehs_modules.html', dict(
++        _tabs(request, 'modules'), rows=rows, access=EhsModule.ACCESS, unpaid=EhsModule.UNPAID,
++        boxes=EhsBox.objects.count()))
++
++
++@superuser_required
++def orders(request):
++    if request.method == 'POST':
++        o = get_object_or_404(EhsModuleOrder.objects.select_related('module', 'box'), pk=request.POST.get('id'))
++        act = request.POST.get('action')
++        if o.status != 'pending' and act in ('confirm', 'reject'):
++            messages.info(request, f'{o.ref} is {o.get_status_display().lower()} already.')
++        elif act == 'confirm':
++            if request.POST.get('reference'):
++                o.reference = request.POST['reference'][:120]
++            S.activate(o, request.user, note=request.POST.get('note', ''))
++            audit(request, o.box.business, 'ehs-order.confirm', f'{o.ref} {o.module.key} {o.amount} {o.currency}')
++            messages.success(request, f'{o.ref} confirmed — {o.module.label or o.module.key} runs until '
++                                      f'{o.ends_at:%d %b %Y}. The box turns it on within a minute.')
++        elif act == 'reject':
++            S.reject(o, request.user, request.POST.get('why', ''))
++            audit(request, o.box.business, 'ehs-order.reject', f'{o.ref}: {o.note}')
++            messages.info(request, f'{o.ref} rejected. The box shows why.')
++        return redirect(request.get_full_path())
++    show = request.GET.get('show', 'pending')
++    q = request.GET.get('q', '').strip()
++    qs = EhsModuleOrder.objects.select_related('module', 'box', 'box__business', 'confirmed_by')
++    if q:
++        qs = qs.filter(Q(ref__iexact=q) | Q(reference__icontains=q) | Q(box__appliance_id__icontains=q)
++                       | Q(box__name__icontains=q) | Q(payer_phone__icontains=q))
++    elif show in dict(EhsModuleOrder.STATUS):
++        qs = qs.filter(status=show)
++    page = Paginator(qs.order_by('-created_at'), 50).get_page(request.GET.get('page'))
++    counts = {s: EhsModuleOrder.objects.filter(status=s).count() for s, _ in EhsModuleOrder.STATUS}
++    return render(request, 'core/platform/ehs_orders.html', dict(
++        _tabs(request, 'orders'), page=page, show=show, q=q, counts=counts, statuses=EhsModuleOrder.STATUS))
++
++
++@superuser_required
++def releases(request):
++    show = request.GET.get('show', 'all')
++    qs = EhsRelease.objects.all()
++    if show in dict(EhsRelease.STATUS):
++        qs = qs.filter(status=show)
++    rows = []
++    for r in qs.order_by('-committed_at', '-id')[:80]:
++        rows.append({'r': r, 'h': S.health(r)})
++    return render(request, 'core/platform/ehs_releases.html', dict(
++        _tabs(request, 'releases'), rows=rows, show=show, statuses=EhsRelease.STATUS,
++        boxes=EhsBox.objects.count(), test_boxes=EhsBox.objects.filter(ring='test').count()))
++
++
++@superuser_required
++def release(request, sha):
++    r = get_object_or_404(EhsRelease, sha=sha)
++    if request.method == 'POST':
++        act = request.POST.get('action')
++        try:
++            S.decide(r, request.user, act, kind=request.POST.get('kind'), ring=request.POST.get('ring'),
++                     early_percent=request.POST.get('early_percent') or None, notes=request.POST.get('notes'),
++                     why=request.POST.get('why', ''))
++        except ValueError:
++            messages.error(request, 'Unknown action.')
++            return redirect(request.path)
++        audit(request, None, f'ehs-release.{act}', f'{r.sha[:8]} {r.kind} {r.ring} — {r.title[:80]}')
++        messages.success(request, {
++            'approve': f'Approved for {r.get_ring_display().lower()}. Boxes see it at their next check-in.',
++            'hold': 'Held back: no box gets it.', 'pause': 'Paused: no more boxes start it.',
++            'recall': 'Recalled: no more boxes get it, and the boxes that have it show a warning.',
++            'review': 'Back in the review queue.', 'save': 'Saved.'}.get(act, 'Saved.'))
++        return redirect(request.path)
++    brings, prev = S.between(r)
++    reports = r.reports.select_related('box').order_by('-at')[:60]
++    early = sum(1 for b in EhsBox.objects.exclude(ring='test').only('appliance_id', 'ring')
++                if b.ring == 'early' or S.bucket(b) < r.early_percent)
++    return render(request, 'core/platform/ehs_release.html', dict(
++        _tabs(request, 'releases'), r=r, h=S.health(r), brings=brings, prev=prev, reports=reports,
++        kinds=EhsRelease.KINDS, rings=EhsRelease.RINGS, boxes=EhsBox.objects.count(),
++        test_boxes=EhsBox.objects.filter(ring='test').count(), early_boxes=early))
++
++
++def order_page(request, ref):
++    """Where Wave sends the payer back — what was paid for, and whether it went through."""
++    o = EhsModuleOrder.objects.select_related('module', 'box').filter(ref=ref.upper()).first()
++    if o is None:
++        raise Http404
++    return render(request, 'core/ehs_order.html', {'o': o, 'error': request.GET.get('payment') == 'error'})
+diff --git a/core/views_fleet.py b/core/views_fleet.py
+index 8fb9c52..ee9a6e8 100644
+--- a/core/views_fleet.py
++++ b/core/views_fleet.py
+@@ -125,6 +125,37 @@ def box_detail(request, pk):
+             box.note = request.POST.get('note', '')[:300]
+             box.save(update_fields=['note'])
+             messages.success(request, 'Note saved.')
++        elif act in ('module', 'gift', 'ring') and request.user.is_superuser:
++            from . import ehs_store as S
++            from .models_fleet import EhsModule
++            if act == 'ring' and request.POST.get('ring') in dict(EhsBox.RINGS):
++                box.ring = request.POST['ring']
++                box.save(update_fields=['ring'])
++                _audit(request, box, 'ehs-box.ring', f'{box.appliance_id} → {box.ring}')
++                messages.success(request, f'Now: {box.get_ring_display()}.')
++            elif act == 'module':
++                m = get_object_or_404(EhsModule, key=request.POST.get('key'))
++                ov = dict(box.module_overrides or {})
++                val = request.POST.get('value')
++                if val in ('free', 'off'):
++                    ov[m.key] = val
++                else:
++                    ov.pop(m.key, None)
++                box.module_overrides = ov
++                box.save(update_fields=['module_overrides'])
++                _audit(request, box, 'ehs-box.module', f'{box.appliance_id} {m.key} → {val or "as the catalogue says"}')
++                messages.success(request, {'free': f'{m.label or m.key} is free on this box.',
++                                           'off': f'{m.label or m.key} is blocked on this box.'}.get(
++                    val, f'{m.label or m.key} follows the catalogue again.') + ' The box gets it at its next check-in.')
++            elif act == 'gift':
++                m = get_object_or_404(EhsModule, key=request.POST.get('key'))
++                try:
++                    days = int(request.POST.get('days') or 30)
++                except ValueError:
++                    days = 30
++                o = S.gift(box, m, days, request.user, request.POST.get('why', ''))
++                _audit(request, box, 'ehs-box.gift', f'{box.appliance_id} {m.key} {days} days ({o.ref})')
++                messages.success(request, f'Gave {days} days of {m.label or m.key} — until {o.ends_at:%d %b %Y}.')
+         elif act == 'forget' and request.user.is_superuser:
+             _audit(request, box, 'ehs-box.forget', box.appliance_id)
+             box.delete()
+@@ -137,7 +168,16 @@ def box_detail(request, pk):
+         'box': box, 'j': F.box_json(box, now), 'online': F.online(box, now), 'lat': lat, 'lng': lng, 'how': how,
+         'head': F.newest(), 'upd': box.update or {}, 'st': box.stats or {},
+         'helps': box.help_requests.select_related('assigned_to').order_by('-updated_at')[:20],
+-        'flag': ip_geo.flag(box.geo_cc)})
++        'flag': ip_geo.flag(box.geo_cc), **_store(request, box)})
++
++
++def _store(request, box):
++    """Modules, orders and the approved update — for the box page."""
++    from . import ehs_store as S
++    target = S.target_for(box)
++    return {'mods': S.box_modules(box), 'orders': box.module_orders.select_related('module')[:20],
++            'target': target, 'rings': EhsBox.RINGS, 'can_sell': request.user.is_superuser,
++            'recalled': bool(box.commit) and S.EhsRelease.objects.filter(sha=box.commit, status='recalled').exists()}
+ 
+ 
+ def box_url(box):
+diff --git a/templates/core/ehs_order.html b/templates/core/ehs_order.html
+new file mode 100644
+index 0000000..54e2303
+--- /dev/null
++++ b/templates/core/ehs_order.html
+@@ -0,0 +1,25 @@
++<!doctype html>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
++{% if o.status == 'pending' %}<meta http-equiv="refresh" content="8">{% endif %}
++<title>{{ o.module.label|default:o.module.key }} — EasyHotSpot subscription</title><style>
++*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#132235;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
++.wrap{max-width:460px;margin:0 auto;padding:6vh 16px 40px}.card{background:#fff;border:1px solid #dde5ee;border-radius:20px;padding:26px 22px;text-align:center}
++.brand{font-weight:900;font-size:14px;color:#5b6b7d;margin-bottom:14px;letter-spacing:.04em}.muted{color:#6d7c8d;font-size:14px}
++.big{font-size:21px;font-weight:900;margin:6px 0 4px}.amt{font:900 30px/1.2 system-ui;margin:10px 0}
++.ic{width:58px;height:58px;border-radius:50%;font-size:30px;line-height:58px;margin:0 auto 10px;font-weight:900}
++.ic.ok{background:#e4f7ee;color:#127a4c}.ic.wait{background:#fff4dc;color:#9a6200}.ic.bad{background:#fdeaea;color:#a12b2b}
++.ref{margin-top:16px;font-size:12px;color:#8a9aab;font-family:ui-monospace,Menlo,monospace}
++@media (prefers-color-scheme:dark){body{background:#0e1620;color:#e7eef6}.card{background:#16212d;border-color:#2a3846}.muted,.brand{color:#9fb0c2}}
++</style></head><body><main class="wrap"><div class="card">
++<div class="brand">EASYHOTSPOT · TAPTAP</div>
++{% if o.status == 'paid' %}<div class="ic ok">✓</div><div class="big">Paid — thank you</div>
++  <p class="muted">{{ o.module.label|default:o.module.key }} is on for {{ o.box.name|default:"your box" }} until <b>{{ o.ends_at|date:"d M Y" }}</b>. The box turns it on within a minute.</p>
++{% elif o.status == 'pending' and error %}<div class="ic bad">!</div><div class="big">The payment did not go through</div>
++  <p class="muted">Nothing was taken. Open the box's Modules page to try again or pay another way.</p>
++{% elif o.status == 'pending' %}<div class="ic wait">…</div><div class="big">Waiting for the payment</div>
++  <p class="muted">This page updates by itself. Paid with Wave? It is confirmed in a few seconds.</p>
++{% else %}<div class="ic bad">×</div><div class="big">{{ o.get_status_display }}</div><p class="muted">{{ o.note }}</p>{% endif %}
++<div class="amt">{% if o.amount %}{{ o.amount|floatformat:"-2" }} {{ o.currency }}{% else %}Free{% endif %}</div>
++<div class="muted">{{ o.module.label|default:o.module.key }} · {{ o.get_period_display }}</div>
++<div class="ref">{{ o.ref }}</div>
++</div></main></body></html>
+diff --git a/templates/core/platform/_ehs_tabs.html b/templates/core/platform/_ehs_tabs.html
+new file mode 100644
+index 0000000..a4d9650
+--- /dev/null
++++ b/templates/core/platform/_ehs_tabs.html
+@@ -0,0 +1,14 @@
++{# Platform › EasyHotSpot boxes: the box pages' tabs (core/views_fleet.py, core/views_ehs_store.py) #}
++<style>
++.ehs-tabs{display:flex;gap:.35rem;flex-wrap:wrap;margin-bottom:1rem}.ehs-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.32rem .9rem;font-size:.84rem;text-decoration:none;color:#344256;background:#fff;font-weight:600}
++.ehs-tabs a.on{background:#102033;border-color:#102033;color:#fff}.ehs-tabs .badge{font-size:.68rem;vertical-align:1px}
++</style>
++<nav class="ehs-tabs">
++  <a href="{% url 'platform_boxes' %}" class="{% if tab == 'map' %}on{% endif %}"><i class="bi bi-globe2"></i> Map</a>
++  <a href="{% url 'platform_box_help_list' %}" class="{% if tab == 'help' %}on{% endif %}"><i class="bi bi-life-preserver"></i> Help</a>
++  {% if request.user.is_superuser %}
++  <a href="{% url 'platform_ehs_modules' %}" class="{% if tab == 'modules' %}on{% endif %}"><i class="bi bi-grid-3x3-gap"></i> Modules &amp; prices</a>
++  <a href="{% url 'platform_ehs_orders' %}" class="{% if tab == 'orders' %}on{% endif %}"><i class="bi bi-receipt"></i> Subscriptions{% if n_orders %} <span class="badge rounded-pill text-bg-warning">{{ n_orders }}</span>{% endif %}</a>
++  <a href="{% url 'platform_ehs_releases' %}" class="{% if tab == 'releases' %}on{% endif %}"><i class="bi bi-rocket-takeoff"></i> Releases{% if n_reviews %} <span class="badge rounded-pill text-bg-danger">{{ n_reviews }}</span>{% endif %}</a>
++  {% endif %}
++</nav>
+diff --git a/templates/core/platform/base.html b/templates/core/platform/base.html
+index e26aba0..075a113 100644
+--- a/templates/core/platform/base.html
++++ b/templates/core/platform/base.html
+@@ -21,7 +21,7 @@
+ <a href="{% url 'platform_landing' %}" class="{% if n == 'platform_landing' %}active{% endif %}"><i class="bi bi-megaphone"></i> Landing &amp; adverts</a>
+ <a href="{% url 'platform_market' %}" class="{% if n == 'platform_market' or n == 'platform_market_seller' %}active{% endif %}"><i class="bi bi-shop-window"></i> Market sellers</a>
+ <a href="/platform/wave/" class="{% if n == 'platform_wave' %}active{% endif %}"><i class="bi bi-wallet2"></i> Wave</a>
+-<a href="{% url 'platform_traffic' %}" class="{% if n == 'platform_traffic' %}active{% endif %}"><i class="bi bi-activity"></i> Traffic</a><a href="{% url 'platform_server' %}" class="{% if n == 'platform_server' %}active{% endif %}"><i class="bi bi-hdd-rack"></i> Server <span id="ttSrvNavDot" class="tt-srv-navdot" hidden></span></a>{% ehs_box_help_open as box_help_n %}<a href="{% url 'platform_boxes' %}" class="{% if n == 'platform_boxes' or n == 'platform_box' or n == 'platform_box_help_list' or n == 'platform_box_help' %}active{% endif %}"><i class="bi bi-router"></i> EasyHotSpot boxes{% if box_help_n %} <span class="badge rounded-pill text-bg-danger" title="Boxes asking for help">{{ box_help_n }}</span>{% endif %}</a><a href="{% url 'platform_link_relay' %}" class="{% if n == 'platform_link_relay' %}active{% endif %}"><i class="bi bi-broadcast-pin"></i> Link relay</a><a href="{% url 'platform_audit' %}" class="{% if n == 'platform_audit' %}active{% endif %}"><i class="bi bi-journal-text"></i> Support log</a><a href="{% url 'platform_support_team' %}" class="{% if n == 'platform_support_team' %}active{% endif %}"><i class="bi bi-headset"></i> Support team</a><a href="{% url 'chat_page' %}"><i class="bi bi-chat-dots"></i> Support inbox</a>
++<a href="{% url 'platform_traffic' %}" class="{% if n == 'platform_traffic' %}active{% endif %}"><i class="bi bi-activity"></i> Traffic</a><a href="{% url 'platform_server' %}" class="{% if n == 'platform_server' %}active{% endif %}"><i class="bi bi-hdd-rack"></i> Server <span id="ttSrvNavDot" class="tt-srv-navdot" hidden></span></a>{% ehs_box_help_open as box_help_n %}<a href="{% url 'platform_boxes' %}" class="{% if n == 'platform_boxes' or n == 'platform_box' or n == 'platform_box_help_list' or n == 'platform_box_help' or n == 'platform_ehs_modules' or n == 'platform_ehs_orders' or n == 'platform_ehs_releases' or n == 'platform_ehs_release' %}active{% endif %}"><i class="bi bi-router"></i> EasyHotSpot boxes{% if box_help_n %} <span class="badge rounded-pill text-bg-danger" title="Boxes asking for help">{{ box_help_n }}</span>{% endif %}{% if request.user.is_superuser %}{% ehs_store_waiting as store_n %}{% if store_n %} <span class="badge rounded-pill text-bg-warning" title="Payments to confirm and releases to review">{{ store_n }}</span>{% endif %}{% endif %}</a><a href="{% url 'platform_link_relay' %}" class="{% if n == 'platform_link_relay' %}active{% endif %}"><i class="bi bi-broadcast-pin"></i> Link relay</a><a href="{% url 'platform_audit' %}" class="{% if n == 'platform_audit' %}active{% endif %}"><i class="bi bi-journal-text"></i> Support log</a><a href="{% url 'platform_support_team' %}" class="{% if n == 'platform_support_team' %}active{% endif %}"><i class="bi bi-headset"></i> Support team</a><a href="{% url 'chat_page' %}"><i class="bi bi-chat-dots"></i> Support inbox</a>
+ <div class="nav-label">Tools</div><a href="/admin/"><i class="bi bi-database-gear"></i> Django admin</a>
+ {% if current_business %}<a href="{% url 'dashboard' %}"><i class="bi bi-grid-1x2"></i> My business</a>{% endif %}
+ {% endwith %}</nav><div class="sidebar-bottom"><a href="{% url 'account_password' %}"><i class="bi bi-key"></i> My password</a><a href="{% url 'logout' %}"><i class="bi bi-box-arrow-left"></i> Sign out</a></div></aside>
+diff --git a/templates/core/platform/box_detail.html b/templates/core/platform/box_detail.html
+index a3d4b1a..eef4bb2 100644
+--- a/templates/core/platform/box_detail.html
++++ b/templates/core/platform/box_detail.html
+@@ -43,6 +43,25 @@
+       <p class="small text-secondary mt-1 mb-0">Drag the pin to where the box really is, then press <b>Pin it here</b>.</p>
+     </div>
+ 
++    <div class="panel mb-3"><div class="panel-head"><div><h3>Modules</h3><p>What this box may use — from the catalogue, its subscriptions and your switches</p></div>
++      {% if can_sell %}<a class="small" href="{% url 'platform_ehs_modules' %}">Catalogue &amp; prices</a>{% endif %}</div>
++      <style>.bm{display:grid;grid-template-columns:28px 1fr auto;gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #f0f3f7}.bm:last-child{border-bottom:0}
++        .bm i.bi{font-size:1.05rem;color:#5b6b7d}.bm .on{color:#138453}.bm small{color:#6b7c8f}.bst{font-size:.7rem;font-weight:800;border-radius:999px;padding:.1rem .55rem;white-space:nowrap}
++        .bst.on,.bst.paid{background:#e4f7ee;color:#138453}.bst.trial{background:#eef4ff;color:#1558b8}.bst.grace{background:#fff4dc;color:#9a6200}.bst.unpaid{background:#fdeaea;color:#b42323}.bst.off{background:#f1f3f6;color:#5b6b7d}
++        .bm form{display:flex;gap:.25rem;align-items:center}</style>
++      {% for m in mods %}<div class="bm">
++        <i class="bi {{ m.icon|default:'bi-box' }} {% if m.is_on %}on{% endif %}" title="{% if m.is_on %}Switched on on the box{% else %}Off on the box{% endif %}"></i>
++        <span><b class="small">{{ m.label }}</b> <span class="bst {{ m.state }}">{% if m.state == 'on' %}{% if m.override == 'free' %}given{% elif m.access == 'included' %}included{% else %}free{% endif %}{% elif m.state == 'unpaid' and m.use %}on the box only{% else %}{{ m.state }}{% endif %}</span>
++          {% if m.until or m.why %}<div><small>{% if m.until %}until {{ m.until|iso|date:"d M Y" }}{% if m.grace_until %} · grace to {{ m.grace_until|iso|date:"d M Y" }}{% endif %}{% if m.why %} · {% endif %}{% endif %}{{ m.why }}</small></div>{% endif %}</span>
++        {% if can_sell %}<span class="d-flex gap-1 align-items-center"><form method="post">{% csrf_token %}<input type="hidden" name="key" value="{{ m.key }}">
++          <select name="value" class="form-select form-select-sm" onchange="this.form.submit()" title="TapTap's switch for this box"><option value="" {% if not m.override %}selected{% endif %}>Catalogue</option><option value="free" {% if m.override == 'free' %}selected{% endif %}>Free here</option><option value="off" {% if m.override == 'off' %}selected{% endif %}>Blocked here</option></select>
++          <input type="hidden" name="action" value="module"></form>
++          {% if m.access == 'paid' %}<form method="post">{% csrf_token %}<input type="hidden" name="key" value="{{ m.key }}"><input type="hidden" name="action" value="gift">
++            <input name="days" type="number" min="1" value="30" class="form-control form-control-sm" style="width:64px" title="Days to give"><button class="btn btn-sm btn-outline-success" title="Give these days of it">+</button></form>{% endif %}</span>{% endif %}
++      </div>{% empty %}<p class="small text-secondary mb-0">The box has not told TapTap its modules yet (older version).</p>{% endfor %}
++      {% if orders %}<h6 class="mt-3 mb-1 small fw-bold">Orders</h6>{% for o in orders %}<div class="small d-flex gap-2 py-1"><span class="font-monospace">{{ o.ref }}</span><span class="flex-grow-1">{{ o.module.label|default:o.module.key }} · {{ o.get_period_display }} · {% if o.amount %}{{ o.amount|floatformat:"-2" }} {{ o.currency }}{% else %}free{% endif %} · {{ o.get_method_display }}</span><span class="{% if o.status == 'pending' %}text-warning fw-bold{% endif %}">{{ o.get_status_display }}</span></div>{% endfor %}{% endif %}
++    </div>
++
+     <div class="panel"><div class="panel-head"><div><h3>Help requests from this box</h3></div></div>
+       {% for h in helps %}<a class="d-flex gap-2 py-2 border-bottom text-decoration-none text-body" href="{% url 'platform_box_help' h.ref %}">
+         <span class="font-monospace small">{{ h.ref }}</span><span class="flex-grow-1">{% if h.urgent %}<b class="text-danger">Urgent · </b>{% endif %}{{ h.message|truncatechars:90 }}</span>
+@@ -56,12 +75,15 @@
+       {% if not box.private %}<span class="fl-st {{ box.verdict }}">{{ j.verdict_label }}</span>{% endif %}</div>
+       <div class="bx-facts mb-2">
+         <div><small>Runs</small><b class="font-monospace">{{ box.commit|slice:":8"|default:"?" }}</b><div class="small text-secondary">v{{ box.version|default:"?" }}</div></div>
+-        <div><small>Newest</small><b class="font-monospace">{{ head.sha|slice:":8"|default:"?" }}</b><div class="small text-secondary">{{ head.title|truncatechars:40 }}</div></div>
++        <div><small>{% if target %}May install{% else %}Newest{% endif %}</small><b class="font-monospace">{% if target %}{{ target.sha|slice:":8" }}{% else %}{{ head.sha|slice:":8"|default:"?" }}{% endif %}</b><div class="small text-secondary">{% if target %}{{ target.get_kind_display }} · {{ target.title|truncatechars:34 }}{% else %}{{ head.title|truncatechars:40 }}{% endif %}</div></div>
+         <div><small>Mode</small><b>{{ upd.mode|default:"—" }}</b><div class="small text-secondary">{% if upd.checked %}checked {{ upd.checked|iso|date:"d M H:i" }}{% else %}never checked{% endif %}</div></div>
+       </div>
+       {% if upd.newest %}<p class="small mb-1">The box knows <code>{{ upd.newest|slice:":8" }}</code> “{{ upd.newest_title }}” — {{ upd.newest_status|default:upd.state }}{% if upd.urgency and upd.urgency != "normal" %} · <b class="text-danger">{{ upd.urgency }}</b>{% endif %}{% if upd.scheduled_for %} · installs {{ upd.scheduled_for|iso|date:"d M H:i" }}{% endif %}.</p>{% endif %}
+       {% if upd.error %}<div class="alert alert-warning small py-2 mb-2">{{ upd.error }}</div>{% endif %}
+       {% if upd.hold_until %}<p class="small text-secondary mb-1">Automatic installs paused until {{ upd.hold_until|iso|date:"d M H:i" }}.</p>{% endif %}
++      {% if recalled %}<div class="alert alert-danger small py-2 mb-2">It runs a release TapTap recalled.</div>{% endif %}
++      {% if can_sell %}<form method="post" class="d-flex gap-2 align-items-center small mb-2">{% csrf_token %}<input type="hidden" name="action" value="ring"><span>Gets approved updates:</span>
++        <select name="ring" class="form-select form-select-sm" style="max-width:260px" onchange="this.form.submit()">{% for k, v in rings %}<option value="{{ k }}" {% if box.ring == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></form>{% endif %}
+       <form method="post" class="mt-2">{% csrf_token %}<button name="action" value="check_updates" class="btn btn-sm btn-outline-dark" {% if box.wants_update_check %}disabled{% endif %}>
+         <i class="bi bi-cloud-arrow-down"></i> {% if box.wants_update_check %}Asked — at its next check-in{% else %}Ask it to check for updates now{% endif %}</button></form>
+     </div>
+diff --git a/templates/core/platform/box_help_list.html b/templates/core/platform/box_help_list.html
+index 43cdb8b..8a32b19 100644
+--- a/templates/core/platform/box_help_list.html
++++ b/templates/core/platform/box_help_list.html
+@@ -12,6 +12,7 @@
+ .bh-st.new{background:#fdeaea;color:#b42323}.bh-st.waiting{background:#fff4dc;color:#9a6200}.bh-st.open{background:#eef4ff;color:#1558b8}.bh-st.solved{background:#e4f7ee;color:#138453}
+ </style>{% endblock %}
+ {% block content %}
++{% with tab='help' %}{% include 'core/platform/_ehs_tabs.html' %}{% endwith %}
+ <p class="mb-3"><a href="{% url 'platform_boxes' %}"><i class="bi bi-arrow-left"></i> EasyHotSpot boxes</a></p>
+ <div class="panel">
+   <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+diff --git a/templates/core/platform/boxes.html b/templates/core/platform/boxes.html
+index 3efa9bd..b383b24 100644
+--- a/templates/core/platform/boxes.html
++++ b/templates/core/platform/boxes.html
+@@ -31,6 +31,7 @@
+ .fl-links i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:2px;background:#dc2626}.fl-links i.up{background:#16a34a}
+ </style>{% endblock %}
+ {% block content %}
++{% with tab='map' %}{% include 'core/platform/_ehs_tabs.html' %}{% endwith %}
+ <div class="fl-pulse mb-3">
+   <svg class="fl-ring" viewBox="0 0 42 42" role="img" aria-label="{{ s.pct }}% of working boxes are up to date">
+     <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="4.2"/>
+diff --git a/templates/core/platform/ehs_modules.html b/templates/core/platform/ehs_modules.html
+new file mode 100644
+index 0000000..5c7ff7a
+--- /dev/null
++++ b/templates/core/platform/ehs_modules.html
+@@ -0,0 +1,52 @@
++{% extends 'core/platform/base.html' %}
++{% load taptap_extras %}
++{% block title %}Box modules — Platform{% endblock %}{% block heading %}EasyHotSpot modules &amp; prices{% endblock %}
++{% block extra_head %}<style>
++.md{border:1px solid #e3e9f0;border-radius:16px;background:#fff;margin-bottom:.8rem}.md>summary{list-style:none;display:grid;grid-template-columns:44px 1fr auto;gap:.9rem;align-items:center;padding:.85rem 1rem;cursor:pointer}
++.md>summary::-webkit-details-marker{display:none}.md[open]>summary{border-bottom:1px solid #eef1f5}
++.md-ic{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;font-size:1.25rem;background:#eef4ff;color:#1558b8}
++.md-ic.paid{background:#fff4dc;color:#9a6200}.md-ic.off{background:#f1f3f6;color:#8392a5}.md-ic.shell{background:#102033;color:#3ddc84}
++.md b{display:block}.md small{color:#6b7c8f}.md-acc{font-size:.72rem;font-weight:800;border-radius:999px;padding:.15rem .65rem;white-space:nowrap}
++.md-acc.included{background:#e4f7ee;color:#138453}.md-acc.paid{background:#fff4dc;color:#9a6200}.md-acc.off{background:#f1f3f6;color:#5b6b7d}
++.md-nums{display:flex;gap:1rem;font-size:.8rem;color:#5b6b7d;flex-wrap:wrap;margin-top:.15rem}.md-nums b{display:inline;color:#132235}
++.md form{padding:1rem}.md label{font-size:.78rem;font-weight:700;color:#4b5b6e;margin-bottom:.2rem}
++.md-help{font-size:.76rem;color:#6b7c8f}
++</style>{% endblock %}
++{% block content %}
++{% include 'core/platform/_ehs_tabs.html' %}
++<div class="panel mb-3"><p class="mb-1">Every module of the EasyHotSpot box, as boxes report them — new ones join as <b>included</b>, so nothing changes until you decide.</p>
++  <p class="small text-secondary mb-0"><b>Included</b>: free on every box · <b>Paid</b>: a monthly or yearly subscription per box (a free trial once, if you give days) · <b>Not offered</b>: boxes cannot use it. An unpaid module is either <b>locked</b>, or works on the box with the <b>TapTap relay</b> only when paid — the relay itself refuses an unpaid box. Changes reach boxes at their next check-in (10 minutes at most). {{ boxes }} box{{ boxes|pluralize:"es" }} known.</p></div>
++{% for row in rows %}{% with m=row.m %}
++<details class="md" id="m-{{ m.key }}" {% if request.GET.open == m.key %}open{% endif %}>
++  <summary><span class="md-ic {% if m.kind == 'shell' %}shell{% else %}{{ m.access }}{% endif %}"><i class="bi {{ m.icon|default:'bi-box' }}"></i></span>
++    <span><b>{{ m.label|default:m.key }} <span class="font-monospace small text-secondary fw-normal">{{ m.key }}</span></b>
++      <div class="md-nums"><span><b>{{ row.on }}</b> box{{ row.on|pluralize:"es" }} use it</span>{% if m.access == 'paid' %}<span><b>{{ row.subs }}</b> paying</span><span><b>{{ row.trials }}</b> on trial</span>
++        <span>{% if m.monthly is not None %}{{ m.monthly|floatformat:"-2" }} {{ m.currency }}/month{% endif %}{% if m.monthly is not None and m.yearly is not None %} · {% endif %}{% if m.yearly is not None %}{{ m.yearly|floatformat:"-2" }} {{ m.currency }}/year{% endif %}{% if m.monthly is None and m.yearly is None %}<span class="text-danger">no price yet — boxes cannot order</span>{% endif %}</span>
++        {% if row.revenue %}<span>earned <b>{{ row.revenue }}</b></span>{% endif %}{% if m.free_until %}<span>free for earlier users until <b>{{ m.free_until|date:"d M Y" }}</b></span>{% endif %}{% endif %}</div></span>
++    <span class="md-acc {{ m.access }}">{{ m.get_access_display|truncatewords:1|cut:"…"|cut:" —" }}</span></summary>
++  <form method="post">{% csrf_token %}<input type="hidden" name="key" value="{{ m.key }}">
++    <div class="row g-2">
++      <div class="col-md-4"><label>Name boxes show</label><input name="label" class="form-control form-control-sm" value="{{ m.label }}" maxlength="120"></div>
++      <div class="col-md-8"><label>One line for box owners: what they get</label><input name="pitch" class="form-control form-control-sm" value="{{ m.pitch }}" maxlength="300" placeholder="{{ m.description|truncatechars:120 }}"></div>
++      <div class="col-md-4"><label>Access</label><select name="access" class="form-select form-select-sm">{% for k, v in access %}<option value="{{ k }}" {% if m.access == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
++      <div class="col-md-4"><label>On by default</label><select name="default_on" class="form-select form-select-sm">
++        <option value="" {% if m.default_on is None %}selected{% endif %}>The box decides</option><option value="1" {% if m.default_on %}selected{% endif %}>On by default</option><option value="0" {% if m.default_on == False %}selected{% endif %}>Off by default</option></select>
++        <div class="md-help">For boxes whose owner never switched it.</div></div>
++      <div class="col-md-4"><label>When it is not paid</label><select name="unpaid" class="form-select form-select-sm" {% if m.kind == 'shell' %}disabled{% endif %}>{% for k, v in unpaid %}<option value="{{ k }}" {% if m.unpaid == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
++        <div class="form-check mt-1"><input class="form-check-input" type="checkbox" name="uses_relay" id="r-{{ m.key }}" {% if m.uses_relay %}checked{% endif %}><label class="form-check-label md-help" for="r-{{ m.key }}">Uses the TapTap relay</label></div></div>
++      <div class="col-6 col-md-2"><label>Per month</label><input name="monthly" class="form-control form-control-sm" inputmode="decimal" value="{{ m.monthly|default_if_none:'' }}"></div>
++      <div class="col-6 col-md-2"><label>Per year</label><input name="yearly" class="form-control form-control-sm" inputmode="decimal" value="{{ m.yearly|default_if_none:'' }}"></div>
++      <div class="col-4 col-md-2"><label>Currency</label><input name="currency" class="form-control form-control-sm text-uppercase" maxlength="3" value="{{ m.currency }}"></div>
++      <div class="col-4 col-md-2"><label>Free trial (days)</label><input name="trial_days" type="number" min="0" class="form-control form-control-sm" value="{{ m.trial_days }}"></div>
++      <div class="col-4 col-md-2"><label>Grace (days)</label><input name="grace_days" type="number" min="0" class="form-control form-control-sm" value="{{ m.grace_days }}"></div>
++      <div class="col-md-2"><label>Free for earlier users until</label><input name="free_until" type="date" class="form-control form-control-sm" value="{{ m.free_until|date:'Y-m-d' }}"></div>
++      <div class="col-md-8"><label>Other countries' prices</label><textarea name="country_prices" rows="2" class="form-control form-control-sm font-monospace" placeholder="SN 5000 50000 XOF&#10;SL 150 1500 SLE">{{ row.cp }}</textarea>
++        <div class="md-help">One country a line: code, per month, per year, currency (- for none). Boxes in other countries pay the prices above. Wave works where its currency is TapTap's Wave currency; elsewhere owners pay by hand.</div></div>
++      <div class="col-md-2"><label>Order</label><input name="position" type="number" min="0" class="form-control form-control-sm" value="{{ m.position }}"></div>
++      <div class="col-md-2 d-flex align-items-end"><button class="btn btn-sm btn-primary w-100">Save</button></div>
++    </div>
++    {% if m.description %}<p class="md-help mt-2 mb-0">{{ m.description }}</p>{% endif %}
++  </form>
++</details>
++{% endwith %}{% empty %}<div class="panel"><p class="mb-0 text-secondary">No modules yet — they appear when the first box with this version checks in.</p></div>{% endfor %}
++{% endblock %}
+diff --git a/templates/core/platform/ehs_orders.html b/templates/core/platform/ehs_orders.html
+new file mode 100644
+index 0000000..87fd38b
+--- /dev/null
++++ b/templates/core/platform/ehs_orders.html
+@@ -0,0 +1,38 @@
++{% extends 'core/platform/base.html' %}
++{% load taptap_extras %}
++{% block title %}Box subscriptions — Platform{% endblock %}{% block heading %}EasyHotSpot subscriptions{% endblock %}
++{% block extra_head %}<style>
++.bh-tabs{display:flex;gap:.4rem;flex-wrap:wrap}.bh-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.28rem .85rem;font-size:.82rem;text-decoration:none;color:#344256;background:#fff}
++.bh-tabs a.on{background:#102033;border-color:#102033;color:#fff}
++.or{display:grid;grid-template-columns:1fr auto;gap:.8rem;padding:.9rem .3rem;border-bottom:1px solid #eef1f5}.or:last-child{border-bottom:0}
++.or b{font-size:.98rem}.or small{color:#6b7c8f}.or-amt{font-weight:900;font-size:1.05rem;white-space:nowrap}
++.st{font-size:.72rem;font-weight:800;border-radius:999px;padding:.12rem .6rem}.st.pending{background:#fff4dc;color:#9a6200}.st.paid{background:#e4f7ee;color:#138453}.st.rejected,.st.cancelled{background:#f1f3f6;color:#5b6b7d}
++.or form{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.45rem}
++</style>{% endblock %}
++{% block content %}
++{% include 'core/platform/_ehs_tabs.html' %}
++<div class="panel">
++  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
++    <div class="bh-tabs">{% for k, v in statuses %}<a href="?show={{ k }}" class="{% if show == k and not q %}on{% endif %}">{{ v }} · {{ counts|get_item:k }}</a>{% endfor %}<a href="?show=all" class="{% if show == 'all' and not q %}on{% endif %}">All</a></div>
++    <form class="ms-auto d-flex gap-1"><input name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Order, transaction id, box, phone"><button class="btn btn-sm btn-outline-dark"><i class="bi bi-search"></i></button></form>
++  </div>
++  <p class="small text-secondary">Wave orders confirm themselves (Wave's signed webhook checks the amount). QMoney, Afrimoney, cash and bank: find the payment with the transaction id the owner gave, then confirm — the module is on at the box's next check-in, within a minute. Paying again before the end adds to the time left.</p>
++  {% for o in page %}
++  <div class="or">
++    <div><b>{{ o.module.label|default:o.module.key }} · {{ o.get_period_display }}</b> <span class="st {{ o.status }}">{{ o.get_status_display }}</span>
++      <div><small><span class="font-monospace">{{ o.ref }}</span> · <a href="{% url 'platform_box' o.box.pk %}">{{ o.box.name|default:o.box.appliance_id }}</a>{% if o.box.business %} · {{ o.box.business.business_name }}{% endif %} · {{ o.created_at|date:"d M Y H:i" }}{% if o.by %} · by {{ o.by }}{% endif %}</small></div>
++      <div><small>{{ o.get_method_display }}{% if o.reference %} · transaction <b class="font-monospace">{{ o.reference }}</b>{% elif o.method != 'wave' and o.status == 'pending' %} · <span class="text-danger">no transaction id yet</span>{% endif %}{% if o.payer_phone %} · {{ o.payer_phone }}{% endif %}{% if o.ends_at %} · runs {{ o.starts_at|date:"d M Y" }} → <b>{{ o.ends_at|date:"d M Y" }}</b>{% endif %}{% if o.confirmed_by %} · by {{ o.confirmed_by.get_username }}{% endif %}</small></div>
++      {% if o.note %}<div><small class="text-secondary">{{ o.note }}</small></div>{% endif %}
++      {% if o.status == 'pending' %}
++      <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ o.pk }}">
++        <input name="reference" class="form-control form-control-sm" style="max-width:220px" placeholder="Transaction id" value="{{ o.reference }}">
++        <button name="action" value="confirm" class="btn btn-sm btn-success"><i class="bi bi-check2"></i> Payment received</button>
++        <input name="why" class="form-control form-control-sm" style="max-width:260px" placeholder="Why not (the box shows it)">
++        <button name="action" value="reject" class="btn btn-sm btn-outline-danger" formnovalidate>Reject</button></form>{% endif %}
++    </div>
++    <div class="or-amt">{% if o.amount %}{{ o.amount|floatformat:"-2" }} {{ o.currency }}{% else %}free{% endif %}</div>
++  </div>
++  {% empty %}<p class="text-secondary mb-0">Nothing here.</p>{% endfor %}
++  {% if page.has_other_pages %}<nav class="mt-2 small">{% if page.has_previous %}<a href="?show={{ show }}&q={{ q }}&page={{ page.previous_page_number }}">← Newer</a>{% endif %} <span class="mx-2">{{ page.number }} / {{ page.paginator.num_pages }}</span> {% if page.has_next %}<a href="?show={{ show }}&q={{ q }}&page={{ page.next_page_number }}">Older →</a>{% endif %}</nav>{% endif %}
++</div>
++{% endblock %}
+diff --git a/templates/core/platform/ehs_release.html b/templates/core/platform/ehs_release.html
+new file mode 100644
+index 0000000..95179ae
+--- /dev/null
++++ b/templates/core/platform/ehs_release.html
+@@ -0,0 +1,63 @@
++{% extends 'core/platform/base.html' %}{% load taptap_extras %}
++{% block title %}{{ r.sha|slice:":8" }} — EasyHotSpot releases{% endblock %}{% block heading %}Release {{ r.sha|slice:":8" }}{% endblock %}
++{% block extra_head %}<style>
++.kd{font-size:.72rem;font-weight:900;text-transform:uppercase;border-radius:8px;padding:.3rem .55rem}
++.kd.hotfix{background:#fdeaea;color:#b42323}.kd.security{background:#2b1240;color:#f0c6ff}.kd.update{background:#eef4ff;color:#1558b8}.kd.patch{background:#e4f7ee;color:#138453}.kd.other{background:#f1f3f6;color:#5b6b7d}
++.rs{font-size:.75rem;font-weight:800;border-radius:999px;padding:.15rem .65rem}.rs.new{background:#fff4dc;color:#9a6200}.rs.approved{background:#e4f7ee;color:#138453}.rs.paused{background:#fdeaea;color:#b42323}.rs.held,.rs.recalled{background:#f1f3f6;color:#5b6b7d}
++.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.6rem}.facts div{background:#f6f8fb;border-radius:12px;padding:.6rem .75rem}.facts small{display:block;color:#6b7c8f;font-size:.72rem}.facts b{font-size:1.15rem}.facts .bad b{color:#b42323}
++.rel-rings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.rel-rings label{display:block;border:1px solid #dbe3ec;border-radius:12px;padding:.6rem .7rem;cursor:pointer;font-size:.85rem;line-height:1.3;min-width:0}
++.rel-rings input{margin-right:.35rem}.rel-rings small{display:block;color:#6b7c8f;font-size:.74rem;margin-top:.15rem}
++.rel-rings label:has(input:checked){border-color:#102033;box-shadow:inset 0 0 0 1px #102033;background:#f6f8fb}
++.early{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.early input{width:80px!important;flex:none}
++pre.msg{white-space:pre-wrap;background:#f6f8fb;border-radius:12px;padding:.8rem;font-size:.82rem;margin:0}
++</style>{% endblock %}
++{% block content %}
++{% include 'core/platform/_ehs_tabs.html' %}
++<p class="mb-3"><a href="{% url 'platform_ehs_releases' %}"><i class="bi bi-arrow-left"></i> All releases</a></p>
++<div class="row g-3">
++  <div class="col-xl-7">
++    <div class="panel mb-3">
++      <div class="d-flex gap-2 align-items-center mb-2"><span class="kd {{ r.kind }}">{{ r.get_kind_display }}</span><span class="rs {{ r.status }}">{{ r.get_status_display }}{% if r.status == 'approved' %} · {{ r.get_ring_display|lower }}{% endif %}</span>
++        <a class="ms-auto small" href="https://github.com/bfoon/EasyHotSpot_Network/commit/{{ r.sha }}" target="_blank" rel="noopener">On GitHub <i class="bi bi-box-arrow-up-right"></i></a></div>
++      <h4 class="mb-1">{{ r.title|default:"(no message)" }}</h4>
++      <p class="small text-secondary"><span class="font-monospace">{{ r.sha }}</span> · {{ r.committed_at|date:"d M Y H:i"|default:"?" }}{% if r.author %} · {{ r.author }}{% endif %}{% if r.decided_by %} · decided by {{ r.decided_by.get_username }} {{ r.decided_at|date:"d M H:i" }}{% endif %}</p>
++      {% if r.paused_reason and r.status == 'paused' %}<div class="alert alert-danger small py-2">{{ r.paused_reason }}</div>{% endif %}
++      {% if r.message and r.message != r.title %}<pre class="msg">{{ r.message }}</pre>{% endif %}
++    </div>
++    <div class="panel mb-3"><div class="panel-head"><div><h3>What it changes</h3><p>{% if r.files.count %}From GitHub · suggested: <b>{{ r.get_kind_suggested_display|default:"—" }}</b>{% else %}Not read from GitHub yet{% endif %}</p></div></div>
++      {% if r.files.count %}<div class="facts mb-2"><div><small>Files</small><b>{{ r.files.count }}</b></div><div class="{% if r.files.migrations %}bad{% endif %}"><small>Database migrations</small><b>{{ r.files.migrations }}</b></div>
++        <div><small>Firewall / agent / packaging</small><b>{% if r.files.system %}yes{% else %}no{% endif %}</b></div><div><small>New packages</small><b>{% if r.files.packages %}yes{% else %}no{% endif %}</b></div></div>
++      <p class="small mb-0">{% for a, n in r.files.areas %}<span class="badge text-bg-light border me-1">{{ a }} · {{ n }}</span>{% endfor %}</p>{% endif %}
++      {% if brings %}<div class="alert alert-warning small mt-3 mb-0"><b>Approving this also brings {{ brings|length }} earlier commit{{ brings|length|pluralize }}</b> not approved on their own{% if prev %} (since {{ prev.sha|slice:":8" }}){% endif %}:
++        <ul class="mb-0 mt-1">{% for b in brings %}<li><a href="{% url 'platform_ehs_release' b.sha %}" class="font-monospace">{{ b.sha|slice:":8" }}</a> {{ b.title|truncatechars:70 }} — <i>{{ b.get_status_display|lower }}</i></li>{% endfor %}</ul></div>{% endif %}
++    </div>
++    <div class="panel"><div class="panel-head"><div><h3>How installs went</h3><p>What the boxes said</p></div></div>
++      <div class="facts mb-2"><div><small>Run it now</small><b>{{ h.running }}</b></div><div><small>Installing</small><b>{{ h.installing }}</b></div><div class="{% if h.failed %}bad{% endif %}"><small>Failed</small><b>{{ h.failed }}</b></div><div class="{% if h.rolled_back %}bad{% endif %}"><small>Rolled back</small><b>{{ h.rolled_back }}</b></div></div>
++      {% for rep in reports %}<div class="d-flex gap-2 small py-1 border-bottom"><a href="{% url 'platform_box' rep.box.pk %}">{{ rep.box.name|default:rep.box.appliance_id }}</a><span class="{% if rep.state == 'failed' or rep.state == 'rolled_back' %}text-danger fw-bold{% endif %}">{{ rep.get_state_display }}</span><span class="text-secondary flex-grow-1">{{ rep.error|truncatechars:120 }}</span><span class="text-secondary">{{ rep.at|date:"d M H:i" }}</span></div>
++      {% empty %}<p class="small text-secondary mb-0">No box has reported on it yet.</p>{% endfor %}
++    </div>
++  </div>
++  <div class="col-xl-5">
++    <form method="post" class="panel">{% csrf_token %}
++      <div class="panel-head"><div><h3>Decide</h3><p>Boxes see it at their next check-in (10 minutes at most)</p></div></div>
++      <label class="small fw-bold mb-1">It is a</label>
++      <select name="kind" class="form-select form-select-sm mb-1">{% for k, v in kinds %}<option value="{{ k }}" {% if r.kind == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
++      <p class="small text-secondary">A hotfix or security fix is downloaded at once and the box's admins are asked to restart now (otherwise it installs in the box's night window, like the others).</p>
++      <label class="small fw-bold mb-1">Who gets it</label>
++      <div class="rel-rings mb-2">{% for k, v in rings %}<label><input type="radio" name="ring" value="{{ k }}" {% if r.ring == k %}checked{% endif %}>{{ v }}
++        <small>{% if k == 'test' %}{{ test_boxes }} box{{ test_boxes|pluralize:"es" }}{% elif k == 'early' %}about {{ early_boxes|add:test_boxes }} of {{ boxes }}{% else %}all {{ boxes }}{% endif %}</small></label>{% endfor %}</div>
++      <div class="early mb-2 small"><span>Early boxes:</span><input name="early_percent" type="number" min="1" max="100" value="{{ r.early_percent }}" class="form-control form-control-sm"><span>% of the others — always the same boxes</span></div>
++      <label class="small fw-bold mb-1">What changed — in words for box owners</label>
++      <textarea name="notes" rows="4" class="form-control form-control-sm mb-2" placeholder="Shown on the box's Updates page">{{ r.notes }}</textarea>
++      <div class="d-flex flex-wrap gap-2">
++        <button name="action" value="approve" class="btn btn-success btn-sm"><i class="bi bi-check2-circle"></i> {% if r.status == 'approved' %}Save and keep going{% elif r.status == 'paused' %}Resume{% else %}Approve{% endif %}</button>
++        <button name="action" value="save" class="btn btn-outline-dark btn-sm">Save only</button>
++        {% if r.status == 'approved' %}<button name="action" value="pause" class="btn btn-outline-warning btn-sm">Pause</button>{% endif %}
++        {% if r.status != 'held' and r.status != 'approved' and r.status != 'recalled' %}<button name="action" value="hold" class="btn btn-outline-secondary btn-sm">Hold back</button>{% endif %}
++        {% if r.status == 'approved' or r.status == 'paused' %}<button name="action" value="recall" class="btn btn-outline-danger btn-sm" onclick="return confirm('Recall? No more boxes get it, and boxes that have it show a warning.')">Recall</button>{% endif %}
++        {% if r.status == 'held' or r.status == 'recalled' %}<button name="action" value="review" class="btn btn-link btn-sm">Back to review</button>{% endif %}
++      </div>
++    </form>
++  </div>
++</div>
++{% endblock %}
+diff --git a/templates/core/platform/ehs_releases.html b/templates/core/platform/ehs_releases.html
+new file mode 100644
+index 0000000..de9f965
+--- /dev/null
++++ b/templates/core/platform/ehs_releases.html
+@@ -0,0 +1,31 @@
++{% extends 'core/platform/base.html' %}{% load taptap_extras %}
++{% block title %}EasyHotSpot releases — Platform{% endblock %}{% block heading %}EasyHotSpot releases{% endblock %}
++{% block extra_head %}<style>
++.bh-tabs{display:flex;gap:.4rem;flex-wrap:wrap}.bh-tabs a{border:1px solid #dbe3ec;border-radius:999px;padding:.28rem .85rem;font-size:.82rem;text-decoration:none;color:#344256;background:#fff}
++.bh-tabs a.on{background:#102033;border-color:#102033;color:#fff}
++.rl{display:grid;grid-template-columns:auto 1fr auto;gap:.9rem;align-items:center;padding:.8rem .4rem;border-bottom:1px solid #eef1f5;text-decoration:none;color:inherit}.rl:hover{background:#f7f9fb}.rl:last-child{border-bottom:0}
++.kd{font-size:.7rem;font-weight:900;letter-spacing:.03em;text-transform:uppercase;border-radius:8px;padding:.3rem .5rem;min-width:74px;text-align:center}
++.kd.hotfix{background:#fdeaea;color:#b42323}.kd.security{background:#2b1240;color:#f0c6ff}.kd.update{background:#eef4ff;color:#1558b8}.kd.patch{background:#e4f7ee;color:#138453}.kd.other{background:#f1f3f6;color:#5b6b7d}
++.rl b{display:block}.rl small{color:#6b7c8f}
++.rs{font-size:.72rem;font-weight:800;border-radius:999px;padding:.12rem .6rem;white-space:nowrap}
++.rs.new{background:#fff4dc;color:#9a6200}.rs.approved{background:#e4f7ee;color:#138453}.rs.paused{background:#fdeaea;color:#b42323}.rs.held,.rs.recalled{background:#f1f3f6;color:#5b6b7d}
++.rh{font-size:.75rem;color:#5b6b7d;text-align:right}.rh .bad{color:#b42323;font-weight:700}
++</style>{% endblock %}
++{% block content %}
++{% include 'core/platform/_ehs_tabs.html' %}
++<div class="panel">
++  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
++    <div class="bh-tabs"><a href="?show=all" class="{% if show == 'all' %}on{% endif %}">All</a>{% for k, v in statuses %}<a href="?show={{ k }}" class="{% if show == k %}on{% endif %}">{{ v }}</a>{% endfor %}</div>
++  </div>
++  <p class="small text-secondary">Every commit of EasyHotSpot waits here. Boxes install only what you approve — <b>test boxes</b> first ({{ test_boxes }} of {{ boxes }}; mark them on a box's page), then <b>early</b> boxes, then <b>every box</b>. A box always installs the newest release it may have, which includes the commits before it. When installs fail on several boxes, the rollout pauses by itself and the support team gets an email.</p>
++  {% for row in rows %}{% with r=row.r h=row.h %}
++  <a class="rl" href="{% url 'platform_ehs_release' r.sha %}">
++    <span class="kd {{ r.kind }}">{{ r.get_kind_display }}</span>
++    <span><b>{{ r.title|default:"(no message)"|truncatechars:110 }}</b>
++      <small><span class="font-monospace">{{ r.sha|slice:":8" }}</span> · {{ r.committed_at|date:"d M Y H:i"|default:"?" }}{% if r.author %} · {{ r.author }}{% endif %}{% if r.files.count %} · {{ r.files.count }} file{{ r.files.count|pluralize }}{% if r.files.migrations %} · <b>{{ r.files.migrations }} migration{{ r.files.migrations|pluralize }}</b>{% endif %}{% if r.files.system %} · system code{% endif %}{% endif %}</small></span>
++    <span class="rh"><span class="rs {{ r.status }}">{{ r.get_status_display }}{% if r.status == 'approved' %} · {{ r.get_ring_display|lower }}{% endif %}</span><br>
++      {{ h.running }} run{{ h.running|pluralize:"s," }} it{% if h.bad %} · <span class="bad">{{ h.bad }} failed</span>{% endif %}</span>
++  </a>
++  {% endwith %}{% empty %}<p class="text-secondary mb-0">No releases yet — TapTap reads them from GitHub every few minutes.</p>{% endfor %}
++</div>
++{% endblock %}

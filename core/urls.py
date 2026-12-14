@@ -1,7 +1,7 @@
 from django.urls import path
 from . import views, views_business as vb, views_studio as vs, views_wan as vw, views_agents as va, views_auth
 from . import ehs_designs
-from . import ehs_fleet, views_fleet as vfleet
+from . import ehs_fleet, views_fleet as vfleet, views_ehs_store as vstore
 from . import print_gps
 from . import views_agent_benefits as vagb
 from . import views_wan_doctor as vdoc
@@ -200,6 +200,9 @@ urlpatterns = [
     # Platform › Server: the Debian host and its Docker containers (core/views_server.py, tools/hostmon)
     path('platform/server/',vserver.server,name='platform_server'),
     path('platform/boxes/',vfleet.boxes,name='platform_boxes'), path('platform/boxes/api/',vfleet.boxes_api,name='platform_boxes_api'),
+    path('platform/boxes/modules/',vstore.modules,name='platform_ehs_modules'), path('platform/boxes/orders/',vstore.orders,name='platform_ehs_orders'),
+    path('platform/boxes/releases/',vstore.releases,name='platform_ehs_releases'), path('platform/boxes/releases/<str:sha>/',vstore.release,name='platform_ehs_release'),
+    path('ehs/order/<str:ref>/',vstore.order_page,name='ehs_order_page'),
     path('platform/boxes/<int:pk>/',vfleet.box_detail,name='platform_box'),
     path('platform/boxes/help/',vfleet.box_help_list,name='platform_box_help_list'), path('platform/boxes/help/<str:ref>/',vfleet.box_help,name='platform_box_help'),
     path('api/fleet/v1/checkin',ehs_fleet.api_checkin,name='fleet_checkin'),

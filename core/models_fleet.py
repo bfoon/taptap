@@ -42,6 +42,14 @@ class EhsBox(models.Model):
     pin_at = models.DateTimeField(null=True, blank=True)
     note = models.CharField(max_length=300, blank=True, help_text="TapTap staff's own note")
     wants_update_check = models.BooleanField(default=False, help_text='Ask the box to look for updates at its next check-in')
+    RINGS = [('test', 'Test box — gets approved updates first'), ('early', 'Early — always with the early boxes'),
+             ('normal', 'Normal')]
+    ring = models.CharField(max_length=8, choices=RINGS, default='normal', help_text='Who gets an approved update first')
+    module_overrides = models.JSONField(default=dict, blank=True,
+                                        help_text='TapTap switches for this box: {module key: "free" | "off"}')
+    modules_on = models.JSONField(default=list, blank=True, help_text='The modules switched on, as the box last said')
+    first_used = models.JSONField(default=dict, blank=True,
+                                  help_text='{module key: when TapTap first saw it on} — for modules made paid later')
     first_seen = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(db_index=True)
     went_offline_at = models.DateTimeField(null=True, blank=True)
@@ -105,3 +113,133 @@ class EhsBoxHelpMessage(models.Model):
         ordering = ['id']
         constraints = [models.UniqueConstraint(fields=['help', 'box_ref'], condition=~models.Q(box_ref=''),
                                                name='ehs_help_message_once')]
+
+
+class EhsModule(models.Model):
+    """One module of the EasyHotSpot box as TapTap offers it (core/ehs_store.py). Boxes tell TapTap which modules they
+    have; the platform decides: included in every box, paid (monthly / yearly), or not offered — and what an unpaid
+    paid module still does: nothing (locked), or everything on the box but nothing through TapTap (the relay)."""
+    ACCESS = [('included', 'Included — free on every box'), ('paid', 'Paid — needs a subscription'),
+              ('off', 'Not offered — boxes cannot use it')]
+    UNPAID = [('lock', 'Locked until it is paid'), ('local', 'Works on the box; the TapTap relay only when paid')]
+    KINDS = [('module', 'Module'), ('shell', 'Terminal level')]
+    key = models.CharField(max_length=32, unique=True)
+    label = models.CharField(max_length=120, blank=True)
+    icon = models.CharField(max_length=40, blank=True)
+    description = models.TextField(blank=True, max_length=2000)
+    kind = models.CharField(max_length=8, choices=KINDS, default='module')
+    access = models.CharField(max_length=10, choices=ACCESS, default='included')
+    default_on = models.BooleanField(null=True, blank=True,
+                                     help_text='Switched on by itself on boxes that never chose (empty: the box decides)')
+    unpaid = models.CharField(max_length=6, choices=UNPAID, default='lock')
+    uses_relay = models.BooleanField(default=False, help_text='Reaches other places through the TapTap relay')
+    monthly = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    yearly = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    currency = models.CharField(max_length=3, default='GMD')
+    country_prices = models.JSONField(default=dict, blank=True,
+                                      help_text='{"SN": {"monthly": "5000", "yearly": "50000", "currency": "XOF"}}')
+    trial_days = models.PositiveSmallIntegerField(default=0, help_text='A free try, once per box (0 = none)')
+    grace_days = models.PositiveSmallIntegerField(default=7, help_text='Days it keeps working after the subscription ends')
+    paid_since = models.DateTimeField(null=True, blank=True, help_text='When it became paid')
+    free_until = models.DateTimeField(null=True, blank=True,
+                                      help_text='Boxes that used it before it became paid keep it free until then')
+    pitch = models.CharField(max_length=300, blank=True, help_text='One line for box owners: what they get')
+    position = models.PositiveSmallIntegerField(default=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['position', 'label', 'key']
+
+    def __str__(self):
+        return self.label or self.key
+
+
+class EhsModuleOrder(models.Model):
+    """A box owner's order for a module — a month or a year, a free trial, or a gift from TapTap. Wave orders are
+    confirmed by Wave's signed webhook; QMoney, Afrimoney, cash or bank by TapTap staff with the transaction id the owner
+    gave. A paid order extends the box's subscription: from the end of the one running, or from when it is confirmed."""
+    STATUS = [('pending', 'Waiting for payment'), ('paid', 'Paid'), ('rejected', 'Rejected'), ('cancelled', 'Cancelled')]
+    PERIODS = [('month', '1 month'), ('year', '1 year'), ('trial', 'Free trial'), ('gift', 'Given by TapTap')]
+    METHODS = [('wave', 'Wave'), ('qmoney', 'QMoney'), ('afrimoney', 'Afrimoney'), ('cash', 'Cash'),
+               ('bank', 'Bank transfer'), ('other', 'Other'), ('taptap', 'TapTap')]
+    ref = models.CharField(max_length=16, unique=True)
+    box = models.ForeignKey(EhsBox, on_delete=models.CASCADE, related_name='module_orders')
+    module = models.ForeignKey(EhsModule, on_delete=models.PROTECT, related_name='orders')
+    box_ref = models.CharField(max_length=36, blank=True, help_text="The order's id on the box")
+    period = models.CharField(max_length=6, choices=PERIODS, default='month')
+    days = models.PositiveSmallIntegerField(default=30)
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    currency = models.CharField(max_length=3, default='GMD')
+    method = models.CharField(max_length=10, choices=METHODS, default='wave')
+    reference = models.CharField(max_length=120, blank=True, help_text='The transaction id the owner gave')
+    payer_phone = models.CharField(max_length=40, blank=True)
+    by = models.CharField(max_length=150, blank=True, help_text='Who ordered it on the box')
+    status = models.CharField(max_length=10, choices=STATUS, default='pending', db_index=True)
+    wave_session = models.CharField(max_length=120, blank=True)
+    pay_url = models.URLField(max_length=500, blank=True)
+    wave_txn = models.CharField(max_length=120, blank=True)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=300, blank=True, help_text='Why it was rejected, or a word from TapTap')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(fields=['box', 'box_ref'], condition=~models.Q(box_ref=''),
+                                               name='ehs_order_once_per_box')]
+
+    def __str__(self):
+        return f'{self.ref} · {self.module_id} · {self.get_status_display()}'
+
+
+class EhsRelease(models.Model):
+    """One commit of EasyHotSpot. Boxes install only what TapTap approved — first the test boxes, then the early ones,
+    then every box — and a rollout pauses by itself when boxes report failed installs."""
+    KINDS = [('hotfix', 'Hotfix'), ('security', 'Security fix'), ('update', 'Update'), ('patch', 'Patch'),
+             ('other', 'Other')]
+    STATUS = [('new', 'Waiting for review'), ('approved', 'Approved'), ('paused', 'Paused'), ('held', 'Held back'),
+              ('recalled', 'Recalled')]
+    RINGS = [('test', 'Test boxes'), ('early', 'Test and early boxes'), ('all', 'Every box')]
+    sha = models.CharField(max_length=40, unique=True)
+    title = models.CharField(max_length=200, blank=True)
+    message = models.TextField(blank=True, max_length=4000)
+    author = models.CharField(max_length=120, blank=True)
+    committed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    kind = models.CharField(max_length=8, choices=KINDS, default='update')
+    kind_suggested = models.CharField(max_length=8, choices=KINDS, blank=True)
+    files = models.JSONField(default=dict, blank=True, help_text='What it changes: count, migrations, areas …')
+    status = models.CharField(max_length=8, choices=STATUS, default='new', db_index=True)
+    ring = models.CharField(max_length=5, choices=RINGS, default='test')
+    early_percent = models.PositiveSmallIntegerField(default=10)
+    notes = models.TextField(blank=True, max_length=4000, help_text='What changed, in words for box owners')
+    decided_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    paused_reason = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-committed_at', '-id']
+
+    def __str__(self):
+        return f'{self.sha[:8]} · {self.title[:40]}'
+
+
+class EhsReleaseReport(models.Model):
+    """What one box says about installing one release."""
+    STATES = [('installing', 'Installing'), ('installed', 'Installed'), ('failed', 'Failed'),
+              ('rolled_back', 'Rolled back')]
+    release = models.ForeignKey(EhsRelease, on_delete=models.CASCADE, related_name='reports')
+    box = models.ForeignKey(EhsBox, on_delete=models.CASCADE, related_name='release_reports')
+    state = models.CharField(max_length=12, choices=STATES)
+    error = models.CharField(max_length=300, blank=True)
+    at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-at']
+        constraints = [models.UniqueConstraint(fields=['release', 'box'], name='ehs_release_report_once')]

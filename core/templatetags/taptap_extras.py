@@ -329,6 +329,16 @@ def ehs_box_help_open():
         return 0
 
 
+@register.simple_tag
+def ehs_store_waiting():
+    """Platform nav: box payments to confirm and EasyHotSpot releases to review (core/ehs_store.py)."""
+    try:
+        from core.ehs_store import pending_count, review_count
+        return pending_count() + review_count()
+    except Exception:
+        return 0
+
+
 @register.filter
 def iso(value):
     """An ISO 8601 text (as EasyHotSpot boxes send it) → a datetime the |date filter can show; '' when it is not one."""

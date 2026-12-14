@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+{% if o.status == 'pending' %}<meta http-equiv="refresh" content="8">{% endif %}
+<title>{{ o.module.label|default:o.module.key }} — EasyHotSpot subscription</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#132235;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:460px;margin:0 auto;padding:6vh 16px 40px}.card{background:#fff;border:1px solid #dde5ee;border-radius:20px;padding:26px 22px;text-align:center}
+.brand{font-weight:900;font-size:14px;color:#5b6b7d;margin-bottom:14px;letter-spacing:.04em}.muted{color:#6d7c8d;font-size:14px}
+.big{font-size:21px;font-weight:900;margin:6px 0 4px}.amt{font:900 30px/1.2 system-ui;margin:10px 0}
+.ic{width:58px;height:58px;border-radius:50%;font-size:30px;line-height:58px;margin:0 auto 10px;font-weight:900}
+.ic.ok{background:#e4f7ee;color:#127a4c}.ic.wait{background:#fff4dc;color:#9a6200}.ic.bad{background:#fdeaea;color:#a12b2b}
+.ref{margin-top:16px;font-size:12px;color:#8a9aab;font-family:ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){body{background:#0e1620;color:#e7eef6}.card{background:#16212d;border-color:#2a3846}.muted,.brand{color:#9fb0c2}}
+</style></head><body><main class="wrap"><div class="card">
+<div class="brand">EASYHOTSPOT · TAPTAP</div>
+{% if o.status == 'paid' %}<div class="ic ok">✓</div><div class="big">Paid — thank you</div>
+  <p class="muted">{{ o.module.label|default:o.module.key }} is on for {{ o.box.name|default:"your box" }} until <b>{{ o.ends_at|date:"d M Y" }}</b>. The box turns it on within a minute.</p>
+{% elif o.status == 'pending' and error %}<div class="ic bad">!</div><div class="big">The payment did not go through</div>
+  <p class="muted">Nothing was taken. Open the box's Modules page to try again or pay another way.</p>
+{% elif o.status == 'pending' %}<div class="ic wait">…</div><div class="big">Waiting for the payment</div>
+  <p class="muted">This page updates by itself. Paid with Wave? It is confirmed in a few seconds.</p>
+{% else %}<div class="ic bad">×</div><div class="big">{{ o.get_status_display }}</div><p class="muted">{{ o.note }}</p>{% endif %}
+<div class="amt">{% if o.amount %}{{ o.amount|floatformat:"-2" }} {{ o.currency }}{% else %}Free{% endif %}</div>
+<div class="muted">{{ o.module.label|default:o.module.key }} · {{ o.get_period_display }}</div>
+<div class="ref">{{ o.ref }}</div>
+</div></main></body></html>

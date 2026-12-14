@@ -43,6 +43,25 @@
       <p class="small text-secondary mt-1 mb-0">Drag the pin to where the box really is, then press <b>Pin it here</b>.</p>
     </div>
 
+    <div class="panel mb-3"><div class="panel-head"><div><h3>Modules</h3><p>What this box may use — from the catalogue, its subscriptions and your switches</p></div>
+      {% if can_sell %}<a class="small" href="{% url 'platform_ehs_modules' %}">Catalogue &amp; prices</a>{% endif %}</div>
+      <style>.bm{display:grid;grid-template-columns:28px 1fr auto;gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #f0f3f7}.bm:last-child{border-bottom:0}
+        .bm i.bi{font-size:1.05rem;color:#5b6b7d}.bm .on{color:#138453}.bm small{color:#6b7c8f}.bst{font-size:.7rem;font-weight:800;border-radius:999px;padding:.1rem .55rem;white-space:nowrap}
+        .bst.on,.bst.paid{background:#e4f7ee;color:#138453}.bst.trial{background:#eef4ff;color:#1558b8}.bst.grace{background:#fff4dc;color:#9a6200}.bst.unpaid{background:#fdeaea;color:#b42323}.bst.off{background:#f1f3f6;color:#5b6b7d}
+        .bm form{display:flex;gap:.25rem;align-items:center}</style>
+      {% for m in mods %}<div class="bm">
+        <i class="bi {{ m.icon|default:'bi-box' }} {% if m.is_on %}on{% endif %}" title="{% if m.is_on %}Switched on on the box{% else %}Off on the box{% endif %}"></i>
+        <span><b class="small">{{ m.label }}</b> <span class="bst {{ m.state }}">{% if m.state == 'on' %}{% if m.override == 'free' %}given{% elif m.access == 'included' %}included{% else %}free{% endif %}{% elif m.state == 'unpaid' and m.use %}on the box only{% else %}{{ m.state }}{% endif %}</span>
+          {% if m.until or m.why %}<div><small>{% if m.until %}until {{ m.until|iso|date:"d M Y" }}{% if m.grace_until %} · grace to {{ m.grace_until|iso|date:"d M Y" }}{% endif %}{% if m.why %} · {% endif %}{% endif %}{{ m.why }}</small></div>{% endif %}</span>
+        {% if can_sell %}<span class="d-flex gap-1 align-items-center"><form method="post">{% csrf_token %}<input type="hidden" name="key" value="{{ m.key }}">
+          <select name="value" class="form-select form-select-sm" onchange="this.form.submit()" title="TapTap's switch for this box"><option value="" {% if not m.override %}selected{% endif %}>Catalogue</option><option value="free" {% if m.override == 'free' %}selected{% endif %}>Free here</option><option value="off" {% if m.override == 'off' %}selected{% endif %}>Blocked here</option></select>
+          <input type="hidden" name="action" value="module"></form>
+          {% if m.access == 'paid' %}<form method="post">{% csrf_token %}<input type="hidden" name="key" value="{{ m.key }}"><input type="hidden" name="action" value="gift">
+            <input name="days" type="number" min="1" value="30" class="form-control form-control-sm" style="width:64px" title="Days to give"><button class="btn btn-sm btn-outline-success" title="Give these days of it">+</button></form>{% endif %}</span>{% endif %}
+      </div>{% empty %}<p class="small text-secondary mb-0">The box has not told TapTap its modules yet (older version).</p>{% endfor %}
+      {% if orders %}<h6 class="mt-3 mb-1 small fw-bold">Orders</h6>{% for o in orders %}<div class="small d-flex gap-2 py-1"><span class="font-monospace">{{ o.ref }}</span><span class="flex-grow-1">{{ o.module.label|default:o.module.key }} · {{ o.get_period_display }} · {% if o.amount %}{{ o.amount|floatformat:"-2" }} {{ o.currency }}{% else %}free{% endif %} · {{ o.get_method_display }}</span><span class="{% if o.status == 'pending' %}text-warning fw-bold{% endif %}">{{ o.get_status_display }}</span></div>{% endfor %}{% endif %}
+    </div>
+
     <div class="panel"><div class="panel-head"><div><h3>Help requests from this box</h3></div></div>
       {% for h in helps %}<a class="d-flex gap-2 py-2 border-bottom text-decoration-none text-body" href="{% url 'platform_box_help' h.ref %}">
         <span class="font-monospace small">{{ h.ref }}</span><span class="flex-grow-1">{% if h.urgent %}<b class="text-danger">Urgent · </b>{% endif %}{{ h.message|truncatechars:90 }}</span>
@@ -56,12 +75,15 @@
       {% if not box.private %}<span class="fl-st {{ box.verdict }}">{{ j.verdict_label }}</span>{% endif %}</div>
       <div class="bx-facts mb-2">
         <div><small>Runs</small><b class="font-monospace">{{ box.commit|slice:":8"|default:"?" }}</b><div class="small text-secondary">v{{ box.version|default:"?" }}</div></div>
-        <div><small>Newest</small><b class="font-monospace">{{ head.sha|slice:":8"|default:"?" }}</b><div class="small text-secondary">{{ head.title|truncatechars:40 }}</div></div>
+        <div><small>{% if target %}May install{% else %}Newest{% endif %}</small><b class="font-monospace">{% if target %}{{ target.sha|slice:":8" }}{% else %}{{ head.sha|slice:":8"|default:"?" }}{% endif %}</b><div class="small text-secondary">{% if target %}{{ target.get_kind_display }} · {{ target.title|truncatechars:34 }}{% else %}{{ head.title|truncatechars:40 }}{% endif %}</div></div>
         <div><small>Mode</small><b>{{ upd.mode|default:"—" }}</b><div class="small text-secondary">{% if upd.checked %}checked {{ upd.checked|iso|date:"d M H:i" }}{% else %}never checked{% endif %}</div></div>
       </div>
       {% if upd.newest %}<p class="small mb-1">The box knows <code>{{ upd.newest|slice:":8" }}</code> “{{ upd.newest_title }}” — {{ upd.newest_status|default:upd.state }}{% if upd.urgency and upd.urgency != "normal" %} · <b class="text-danger">{{ upd.urgency }}</b>{% endif %}{% if upd.scheduled_for %} · installs {{ upd.scheduled_for|iso|date:"d M H:i" }}{% endif %}.</p>{% endif %}
       {% if upd.error %}<div class="alert alert-warning small py-2 mb-2">{{ upd.error }}</div>{% endif %}
       {% if upd.hold_until %}<p class="small text-secondary mb-1">Automatic installs paused until {{ upd.hold_until|iso|date:"d M H:i" }}.</p>{% endif %}
+      {% if recalled %}<div class="alert alert-danger small py-2 mb-2">It runs a release TapTap recalled.</div>{% endif %}
+      {% if can_sell %}<form method="post" class="d-flex gap-2 align-items-center small mb-2">{% csrf_token %}<input type="hidden" name="action" value="ring"><span>Gets approved updates:</span>
+        <select name="ring" class="form-select form-select-sm" style="max-width:260px" onchange="this.form.submit()">{% for k, v in rings %}<option value="{{ k }}" {% if box.ring == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></form>{% endif %}
       <form method="post" class="mt-2">{% csrf_token %}<button name="action" value="check_updates" class="btn btn-sm btn-outline-dark" {% if box.wants_update_check %}disabled{% endif %}>
         <i class="bi bi-cloud-arrow-down"></i> {% if box.wants_update_check %}Asked — at its next check-in{% else %}Ask it to check for updates now{% endif %}</button></form>
     </div>

@@ -79,7 +79,12 @@ def api_alloc(request):
     if request.method != 'POST':
         raise Refused(405, 'POST only', 'method')
     agent = _agent(request)
-    p = allocate(agent.router, _device(_body(request)))
+    device = _device(_body(request))
+    from .ehs_store import relay_allowed
+    ok, why = relay_allowed(agent.router, device)       # a paid module's relay waits for its subscription
+    if not ok:
+        raise Refused(402, why, 'subscription')
+    p = allocate(agent.router, device)
     return {'host': public_host(), 'phone_port': p.phone_port, 'box_port': p.box_port}
 
 

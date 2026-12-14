@@ -31,6 +31,7 @@
 .fl-links i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:2px;background:#dc2626}.fl-links i.up{background:#16a34a}
 </style>{% endblock %}
 {% block content %}
+{% with tab='map' %}{% include 'core/platform/_ehs_tabs.html' %}{% endwith %}
 <div class="fl-pulse mb-3">
   <svg class="fl-ring" viewBox="0 0 42 42" role="img" aria-label="{{ s.pct }}% of working boxes are up to date">
     <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="4.2"/>
