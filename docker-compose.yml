@@ -78,6 +78,7 @@ services:
     volumes:
       - static_volume:/app/staticfiles
       - router_backups:/app/router_backups
+      - cdn_files:/app/cdn_files      # TapTap CDN: its own files and releases (core/cdn.py)
 
   worker:
     build: .
@@ -97,6 +98,7 @@ services:
     volumes:
       - static_volume:/app/staticfiles
       - router_backups:/app/router_backups
+      - cdn_files:/app/cdn_files      # TapTap CDN: its own files and releases (core/cdn.py)
 
   vouchers:
     # Voucher fast lane: pushes new/changed vouchers to Direct API / Tunnel routers the moment they change, and the
@@ -137,6 +139,7 @@ services:
         condition: service_healthy
     volumes:
       - router_backups:/app/router_backups
+      - cdn_files:/app/cdn_files      # TapTap CDN: its own files and releases (core/cdn.py)
 
   backup:
     # Backups and restore (Platform › Server › Backups, tools/backup/README.md). One .tar file per backup: the whole
@@ -259,3 +262,4 @@ volumes:
   monitor_data:
   backups:
   router_backups:
+  cdn_files:

@@ -2,6 +2,7 @@ from django.urls import path
 from . import views, views_business as vb, views_studio as vs, views_wan as vw, views_agents as va, views_auth
 from . import ehs_designs
 from . import ehs_fleet, views_fleet as vfleet, views_ehs_store as vstore
+from . import cdn_api, views_cdn as vcdn
 from . import print_gps
 from . import views_agent_benefits as vagb
 from . import views_wan_doctor as vdoc
@@ -206,6 +207,14 @@ urlpatterns = [
     path('platform/boxes/<int:pk>/',vfleet.box_detail,name='platform_box'),
     path('platform/boxes/help/',vfleet.box_help_list,name='platform_box_help_list'), path('platform/boxes/help/<str:ref>/',vfleet.box_help,name='platform_box_help'),
     path('api/fleet/v1/checkin',ehs_fleet.api_checkin,name='fleet_checkin'),
+    # TapTap CDN (core/cdn.py): boxes lend space, TapTap routes; partners publish
+    path('platform/boxes/cdn/',vcdn.cdn,name='platform_cdn'),
+    path('api/cdn/v1/sync',cdn_api.api_sync,name='cdn_sync'), path('api/cdn/v1/sources',cdn_api.api_sources,name='cdn_sources'),
+    path('api/cdn/v1/release/<str:sha>',cdn_api.api_release,name='cdn_release'),
+    path('api/cdn/v1/partner/objects',cdn_api.api_partner_objects,name='cdn_partner_objects'),
+    path('api/cdn/v1/partner/usage',cdn_api.api_partner_usage,name='cdn_partner_usage'),
+    path('cdn/get/<str:oid>/<path:name>',cdn_api.cdn_get,name='cdn_get'), path('cdn/get/<str:oid>',cdn_api.cdn_get,name='cdn_get_bare'),
+    path('cdn/origin/<int:pk>/<path:name>',cdn_api.cdn_origin,name='cdn_origin'),
     path('platform/link-relay/',vlr.link_relay,name='platform_link_relay'), path('platform/link-relay/api/',vlr.link_relay_api,name='platform_link_relay_api'),
     path('platform/link-relay/<int:pk>/release/',vlr.link_relay_release,name='platform_link_relay_release'),
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),

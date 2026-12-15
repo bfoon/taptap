@@ -450,6 +450,14 @@ def fleet_geolocate(box_id):
 
 
 @shared_task(ignore_result=True)
+def cdn_housekeeping():
+    """TapTap CDN, every 2 minutes: fingerprints from the origins, public updates checked against the vendor,
+    approved releases on the CDN, the month closed on the 1st (core/cdn.py)."""
+    from .cdn import housekeeping
+    return housekeeping()
+
+
+@shared_task(ignore_result=True)
 def fleet_housekeeping():
     """EasyHotSpot fleet, every 5 minutes: places, update verdicts against the newest version, boxes gone quiet."""
     from .ehs_fleet import housekeeping

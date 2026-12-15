@@ -162,7 +162,7 @@ class EhsModuleOrder(models.Model):
     STATUS = [('pending', 'Waiting for payment'), ('paid', 'Paid'), ('rejected', 'Rejected'), ('cancelled', 'Cancelled')]
     PERIODS = [('month', '1 month'), ('year', '1 year'), ('trial', 'Free trial'), ('gift', 'Given by TapTap')]
     METHODS = [('wave', 'Wave'), ('qmoney', 'QMoney'), ('afrimoney', 'Afrimoney'), ('cash', 'Cash'),
-               ('bank', 'Bank transfer'), ('other', 'Other'), ('taptap', 'TapTap')]
+               ('bank', 'Bank transfer'), ('other', 'Other'), ('taptap', 'TapTap'), ('cdn', 'TapTap CDN credit')]
     ref = models.CharField(max_length=16, unique=True)
     box = models.ForeignKey(EhsBox, on_delete=models.CASCADE, related_name='module_orders')
     module = models.ForeignKey(EhsModule, on_delete=models.PROTECT, related_name='orders')

@@ -1,0 +1,156 @@
+{% extends 'core/platform/base.html' %}
+{% load taptap_extras %}
+{% block title %}CDN — Platform{% endblock %}{% block heading %}TapTap CDN{% endblock %}
+{% block extra_head %}<style>
+.cdn-sub{display:flex;gap:.3rem;flex-wrap:wrap;margin:-.3rem 0 1rem;border-bottom:1px solid #e3e9f0}
+.cdn-sub a{padding:.45rem .8rem;font-size:.85rem;font-weight:600;color:#5b6b7d;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
+.cdn-sub a.on{color:#102033;border-bottom-color:#1558b8}
+.cdn-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin-bottom:1rem}
+.cdn-tile{background:#fff;border:1px solid #e3e9f0;border-radius:14px;padding:.75rem .95rem}
+.cdn-tile .k{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:#6b7c8f;font-weight:700}
+.cdn-tile .v{font-size:1.45rem;font-weight:800;color:#102033;font-variant-numeric:tabular-nums}
+.cdn-tile.hero{background:linear-gradient(135deg,#0c2b4a,#1558b8);border:0}.cdn-tile.hero .k{color:#b9d3f5}.cdn-tile.hero .v{color:#fff}
+.cdn-t{width:100%;font-size:.84rem}.cdn-t th{font-size:.7rem;text-transform:uppercase;color:#6b7c8f;font-weight:700;border-bottom:1px solid #e3e9f0;padding:.4rem .5rem}
+.cdn-t td{padding:.45rem .5rem;border-bottom:1px solid #f1f4f8;vertical-align:middle}
+.pill{display:inline-block;border-radius:999px;padding:.08rem .55rem;font-size:.7rem;font-weight:700;white-space:nowrap}
+.pill.ok{background:#e4f7ee;color:#138453}.pill.warn{background:#fff4dc;color:#9a6200}.pill.bad{background:#fde8e8;color:#b42318}.pill.mute{background:#f1f3f6;color:#5b6b7d}.pill.blue{background:#eef4ff;color:#1558b8}
+.src{display:grid;grid-template-columns:28px 1fr 140px;gap:.6rem;align-items:center;padding:.5rem .6rem;border:1px solid #e3e9f0;border-radius:12px;margin-bottom:.4rem;background:#fff}
+.src .n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:#eef4ff;color:#1558b8;font-size:.8rem}
+.src.first .n{background:#1558b8;color:#fff}
+.bar{height:7px;border-radius:99px;background:#eef1f5;overflow:hidden}.bar span{display:block;height:100%;background:linear-gradient(90deg,#1558b8,#3ddc84)}
+.how{font-size:.8rem;color:#5b6b7d}
+</style>{% endblock %}
+{% block content %}
+{% include 'core/platform/_ehs_tabs.html' %}
+<nav class="cdn-sub">{% for k, icon, label in tabs %}{% if k not in 'payouts partners settings' or request.user.is_superuser %}
+  <a href="?t={{ k }}" class="{% if cdn_tab == k %}on{% endif %}"><i class="bi {{ icon }}"></i> {{ label }}</a>{% endif %}{% endfor %}</nav>
+
+<div class="cdn-tiles">
+  <div class="cdn-tile hero"><div class="k">Boxes online</div><div class="v">{{ ov.online }} <small style="font-size:.85rem;color:#b9d3f5">of {{ ov.nodes }}</small></div></div>
+  <div class="cdn-tile"><div class="k">Reachable by other boxes</div><div class="v">{{ ov.reachable }}</div></div>
+  <div class="cdn-tile"><div class="k">Space lent</div><div class="v">{{ ov.space_gb }} GB</div><div class="how">{{ ov.used_gb }} GB in use</div></div>
+  <div class="cdn-tile"><div class="k">Files</div><div class="v">{{ ov.objects }}</div>{% if ov.waiting %}<div class="how">{{ ov.waiting }} being checked</div>{% endif %}</div>
+  <div class="cdn-tile"><div class="k">To customers this month</div><div class="v">{{ ov.customers_gb }} GB</div>{% if ov.partner_gb %}<div class="how">{{ ov.partner_gb }} GB partner content</div>{% endif %}</div>
+  <div class="cdn-tile"><div class="k">Box to box</div><div class="v">{{ ov.boxes_gb }} GB</div></div>
+</div>
+
+{% if cdn_tab == 'overview' %}
+<div class="row g-3">
+<div class="col-lg-6"><div class="panel h-100">
+  <h6 class="fw-bold">How it works</h6>
+  <ol class="how mb-0 ps-3">
+    <li>Owners lend disk space on their box (<b>System › TapTap CDN</b>). Every file is kept encrypted with its own key; keys stay in the box's memory, from TapTap.</li>
+    <li>TapTap takes each file's <b>fingerprint from the company's own server</b> — TapTap, GitHub for releases, the vendor, the partner — before any box keeps it. Every piece a box receives is checked against it.</li>
+    <li>When a box's network is <b>quiet</b>, it asks for its plan: the newest release and apps first, then what customers nearby ask for most — each with the fastest sources (boxes nearby that have it, measured box to box), filled from several at once. A new file comes from its origin once per town: one box brings it, the others of the town fetch it from that box.</li>
+    <li>A customer link (<code>/cdn/get/…</code>) goes to the customer's own box when it can serve it; boxes are paid for what TapTap routed and the receiving box signed.</li>
+  </ol>
+  <p class="how mt-2 mb-0">TapTap's CDN key: <code>{{ pub|truncatechars:20 }}</code> — boxes pin it at their first sync.</p>
+</div></div>
+<div class="col-lg-6"><div class="panel h-100">
+  <h6 class="fw-bold">Where would it come from?</h6>
+  <form class="row g-2 mb-2"><input type="hidden" name="t" value="overview">
+    <div class="col-6"><select name="obj" class="form-select form-select-sm"><option value="">A file…</option>{% for o in objects %}<option value="{{ o.pk }}" {% if route.obj.pk == o.pk %}selected{% endif %}>{{ o.name|truncatechars:40 }}</option>{% endfor %}</select></div>
+    <div class="col-4"><select name="node" class="form-select form-select-sm"><option value="">For a box…</option>{% for n in nodes %}<option value="{{ n.pk }}" {% if route.node.pk == n.pk %}selected{% endif %}>{{ n.box.name|default:n.box.appliance_id|truncatechars:24 }}</option>{% endfor %}</select></div>
+    <div class="col-2"><button class="btn btn-sm btn-primary w-100">Route</button></div></form>
+  {% if route %}{% if route.has %}<p class="how mb-2"><span class="pill ok">has it</span> {{ route.node.box.name|default:route.node.box.appliance_id }} serves its own customers from its disk.</p>{% endif %}
+    {% for s in route.sources %}<div class="src {% if forloop.first %}first{% endif %}"><span class="n">{{ forloop.counter }}</span>
+      <span><b>{% if s.kind == 'box' %}Box {{ s.aid }}{% elif s.kind == 'mirror' %}Mirror · {{ s.name }}{% else %}{{ s.kind|capfirst }} origin{% endif %}</b>
+        <div class="how text-truncate">{% if s.near %}{{ s.near }} · {% endif %}{{ s.url|truncatechars:60 }}</div></span>
+      <span><div class="small fw-bold text-end">~{{ s.mbps }} Mbit/s</div><div class="bar"><span style="width:{% widthratio s.mbps 30 100 %}%"></span></div></span></div>
+    {% empty %}<p class="how">No source — the file is not ready.</p>{% endfor %}
+  {% else %}<p class="how mb-0">Pick a file and a box: the sources in the order that box would use them, with the speed TapTap expects (what was measured between the boxes, else the same city, ISP or country). Boxes are free, origins cost bandwidth: an origin goes first only when it is much faster.</p>{% endif %}
+</div></div></div>
+
+{% elif cdn_tab == 'boxes' %}
+<div class="panel p-0"><table class="cdn-t"><thead><tr><th>Box</th><th>Where</th><th>Lends</th><th>Files</th><th>Reach</th><th>Now</th><th>This month</th><th>Paid as</th></tr></thead><tbody>
+{% for r in rows %}{% with n=r.n m=r.m %}<tr>
+  <td><a href="{% url 'platform_box' n.box.pk %}"><b>{{ n.box.name|default:n.box.appliance_id }}</b></a><div class="how font-monospace">{{ n.box.appliance_id }}</div></td>
+  <td>{{ n.box.geo_city|default:"—" }}<div class="how">{{ n.box.geo_isp|truncatechars:28 }}</div></td>
+  <td>{{ n.space_gb }} GB<div class="bar mt-1" style="width:90px"><span style="width:{{ r.pct }}%"></span></div><div class="how">{{ r.used_gb }} GB used</div></td>
+  <td>{{ n.files }}</td>
+  <td>{% if n.reachable %}{% if n.probe_ok is False %}<span class="pill bad" title="TapTap tried its port {{ n.port }} and could not reach it: other boxes are not sent there">not reached</span>{% else %}<span class="pill ok" title="{% if n.probe_ok %}TapTap reached its port {{ n.port }} {{ n.probed_at|timesince }} ago{% else %}Not checked by TapTap yet{% endif %}">{{ n.reach_how|default:"open" }}{% if n.probe_ok %} ✓{% endif %}</span>{% endif %}{% else %}<span class="pill mute">own customers only</span>{% endif %}</td>
+  <td>{% if not n.on %}<span class="pill mute">left</span>{% elif not r.online %}<span class="pill bad">offline</span>{% elif n.quiet %}<span class="pill blue">quiet{% if r.filling %} · filling {{ r.filling }}{% endif %}</span>{% else %}<span class="pill warn">busy {{ n.busy }} %</span>{% endif %}</td>
+  <td><b>{{ m.gb }} GB</b> <span class="how">({{ m.customers_gb }} customers · {{ m.boxes_gb }} boxes)</span>
+    <div class="how">{% if m.tier %}tier {{ m.tier.gb }} GB → {{ m.tier.fee }} {{ m.currency }}{% else %}below the first tier{% endif %} · there {{ m.availability }} %{% if m.availability < m.needs %} <span class="text-danger">(needs {{ m.needs }})</span>{% endif %}</div></td>
+  <td>{% if n.payout == 'wave' %}Wave{% else %}TapTap credit{% endif %}{% if n.payout == 'wave' %}<div class="how">{{ n.wave_number|default:"no number" }}</div>{% else %}<div class="how">credit {{ n.credit }}</div>{% endif %}</td>
+</tr>{% endwith %}{% empty %}<tr><td colspan="8" class="text-secondary p-3">No box has joined yet — owners join on their box: System › TapTap CDN.</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% elif cdn_tab == 'files' %}
+{% if request.user.is_superuser %}<details class="panel mb-3"><summary class="fw-bold">Put a file on the CDN</summary>
+  <form method="post" enctype="multipart/form-data" class="row g-2 mt-1">{% csrf_token %}<input type="hidden" name="action" value="publish">
+    <div class="col-md-5"><label class="small fw-bold">Upload</label><input type="file" name="file" class="form-control form-control-sm"></div>
+    <div class="col-md-7"><label class="small fw-bold">… or where it is (TapTap takes its fingerprint there)</label><input name="url" class="form-control form-control-sm" placeholder="https://…"></div>
+    <div class="col-md-3"><label class="small fw-bold">Name</label><input name="name" class="form-control form-control-sm" placeholder="ehs-talk-1.10.apk"></div>
+    <div class="col-md-2"><label class="small fw-bold">Kind</label><select name="kind" class="form-select form-select-sm">{% for k, v in kinds %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="small fw-bold">Family</label><input name="family" class="form-control form-control-sm" placeholder="ehs-talk-apk"></div>
+    <div class="col-md-1"><label class="small fw-bold">Version</label><input name="version" class="form-control form-control-sm"></div>
+    <div class="col-md-1"><label class="small fw-bold">Priority</label><input name="priority" type="number" min="1" max="100" value="50" class="form-control form-control-sm"></div>
+    <div class="col-md-2"><label class="small fw-bold">Countries</label><input name="regions" class="form-control form-control-sm" placeholder="GM SN (empty: all)"></div>
+    <div class="col-md-1 d-flex align-items-end"><button class="btn btn-sm btn-primary w-100">Add</button></div>
+    <div class="col-12 how">Priority 100: every box in the CDN keeps it (apps, must-haves). A newer version in the same family replaces the older one on every box.</div>
+  </form></details>{% endif %}
+<div class="panel p-0"><table class="cdn-t"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Fingerprint</th><th>Boxes</th><th>Asked</th><th></th></tr></thead><tbody>
+{% for o in objects %}<tr>
+  <td><b>{{ o.name }}</b><div class="how">{% if o.family %}{{ o.family }} {{ o.version }}{% endif %}{% if o.provider %} · {{ o.provider }}{% endif %}{% if o.regions %} · {{ o.regions|join:" " }}{% endif %}</div></td>
+  <td>{{ o.get_kind_display }}{% if o.priority >= 100 %} <span class="pill blue">every box</span>{% endif %}</td>
+  <td>{{ o.size|filesizeformat }}</td>
+  <td>{% if o.status == 'ready' %}<span class="pill ok" title="{{ o.oid }}">{{ o.oid|truncatechars:13 }}</span>{% elif o.status == 'new' %}<span class="pill warn">being taken</span>{% elif o.status == 'failed' %}<span class="pill bad" title="{{ o.error }}">failed</span><div class="how">{{ o.error|truncatechars:60 }}</div>{% else %}<span class="pill mute">retired</span>{% endif %}</td>
+  <td>{{ o.boxes }}</td><td>{{ o.requests }}</td>
+  <td class="text-end">{% if request.user.is_superuser %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="id" value="{{ o.pk }}">
+    {% if o.status != 'retired' %}<button name="action" value="retire" class="btn btn-sm btn-light">Retire</button>{% endif %}
+    {% if o.status == 'failed' %}<button name="action" value="again" class="btn btn-sm btn-light">Again</button>{% endif %}</form>{% endif %}
+    {% if o.oid %}<a class="btn btn-sm btn-light" href="/cdn/get/{{ o.oid }}/{{ o.name }}" title="Customer link"><i class="bi bi-link-45deg"></i></a>{% endif %}</td>
+</tr>{% empty %}<tr><td colspan="7" class="text-secondary p-3">No files yet. Every approved EasyHotSpot release appears here by itself.</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% elif cdn_tab == 'public' %}
+<div class="panel mb-3"><p class="mb-0 how">Windows, Android, Apple and game updates the boxes' update caches hold whole. TapTap downloads each one from the <b>vendor</b> itself: only a file that is byte for byte the vendor's becomes a CDN file — then other boxes in the region get it at their quiet hours, and each region downloads an update from abroad once.</p></div>
+<div class="panel p-0"><table class="cdn-t"><thead><tr><th>File</th><th>From</th><th>Size</th><th>Boxes saw it</th><th>Check</th><th>In the CDN</th></tr></thead><tbody>
+{% for c in candidates %}<tr><td class="text-truncate" style="max-width:340px" title="{{ c.path }}"><b>{{ c.path|cut:"/"|truncatechars:50 }}</b></td><td>{{ c.host }}</td><td>{{ c.size|filesizeformat }}</td><td>{{ c.reporters|length }}</td>
+  <td>{% if c.status == 'verified' %}<span class="pill ok">same as the vendor</span>{% elif c.status == 'mismatch' %}<span class="pill bad">differs</span>{% elif c.status == 'failed' %}<span class="pill warn" title="{{ c.error }}">not checked</span>{% else %}<span class="pill mute">to check</span>{% endif %}</td>
+  <td>{% if c.obj %}{{ c.obj.replicas.count }} box{{ c.obj.replicas.count|pluralize:"es" }}{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6" class="text-secondary p-3">None yet: boxes with the Proxy &amp; cache module and its update cache on report what they hold.</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% elif cdn_tab == 'payouts' %}
+<div class="panel mb-3 d-flex flex-wrap gap-2 align-items-center">
+  <form method="post" class="d-flex gap-2 align-items-center">{% csrf_token %}<input type="hidden" name="action" value="close"><input type="month" name="month" value="{{ prev_month }}" class="form-control form-control-sm" style="width:auto"><button class="btn btn-sm btn-light">Close the month</button></form>
+  {% if to_approve.n %}<form method="post">{% csrf_token %}<button name="action" value="approve_all" class="btn btn-sm btn-primary">Approve all {{ to_approve.n }} ({{ to_approve.s }} {{ st.currency }})</button></form>{% endif %}
+  <span class="how ms-auto">A month closes by itself on the 1st. Approved, it goes the way the owner chose: TapTap credit (pays the box's modules first), or Wave — sent through TapTap's Wave payouts when the box belongs to a TapTap business, else by hand.</span></div>
+<div class="panel p-0"><table class="cdn-t"><thead><tr><th>Month</th><th>Box</th><th>Delivered</th><th>There</th><th>Fee</th><th>How</th><th>Status</th><th></th></tr></thead><tbody>
+{% for p in payouts %}<tr><td class="text-nowrap">{{ p.month|date:"M Y" }}</td><td>{{ p.node.box.name|default:p.node.box.appliance_id }}<div class="how text-nowrap">{{ p.node.box.appliance_id }}</div></td><td>{{ p.gb }} GB{% if p.tier_gb %} <span class="how">tier {{ p.tier_gb }}</span>{% endif %}</td><td>{{ p.availability }} %</td><td class="text-nowrap"><b>{{ p.fee }} {{ p.currency }}</b></td><td>{% if p.method == 'wave' %}Wave{% else %}TapTap credit{% endif %}</td>
+  <td><span class="pill {% if p.status in 'paid credited sent' %}ok{% elif p.status == 'pending' %}warn{% elif p.status == 'skipped' %}mute{% else %}blue{% endif %}">{{ p.get_status_display }}</span>{% if p.note %}<div class="how">{{ p.note|truncatechars:70 }}</div>{% endif %}</td>
+  <td class="text-end"><form method="post" class="d-flex gap-1 justify-content-end">{% csrf_token %}<input type="hidden" name="id" value="{{ p.pk }}">
+    {% if p.status == 'pending' and p.fee > 0 %}<button name="action" value="approve" class="btn btn-sm btn-primary">Approve</button><button name="action" value="skip" class="btn btn-sm btn-light">Don't pay</button>{% endif %}
+    {% if p.status in 'approved sent failed' %}<input name="reference" class="form-control form-control-sm" placeholder="Wave id" style="width:110px"><button name="action" value="paid" class="btn btn-sm btn-light">Paid</button>{% endif %}</form></td></tr>
+{% empty %}<tr><td colspan="8" class="text-secondary p-3">No payouts yet.</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% elif cdn_tab == 'partners' %}
+{% if new_key %}<div class="alert alert-success"><b>{{ new_key.name }}'s partner key</b> — shown once: <code class="user-select-all">{{ new_key.key }}</code><div class="small mt-1">POST /api/cdn/v1/partner/objects with <code>Authorization: Bearer …</code> and <code>{"url": "https://…", "name": "…", "regions": ["GM"], "days": 30}</code>; GET /api/cdn/v1/partner/usage?month=YYYY-MM for what it owes.</div></div>{% endif %}
+<div class="row g-3">{% for r in providers %}{% with p=r.p %}<div class="col-lg-6"><form method="post" class="panel h-100">{% csrf_token %}<input type="hidden" name="action" value="provider"><input type="hidden" name="id" value="{{ p.pk }}">
+  <div class="d-flex align-items-center gap-2 mb-2"><b>{{ p.name }}</b><span class="pill {% if p.role == 'mirror' %}blue{% else %}ok{% endif %}">{{ p.role }}</span>{% if not p.active %}<span class="pill mute">off</span>{% endif %}
+    {% if r.usage %}<span class="how ms-auto">{{ r.usage.month }}: <b>{{ r.usage.gb }} GB</b> → {{ r.usage.amount }} {{ r.usage.currency }} · {{ r.files }} files</span>{% endif %}</div>
+  {% include 'core/platform/_cdn_provider_fields.html' %}
+  <div class="d-flex gap-2 mt-2"><button class="btn btn-sm btn-primary">Save</button>{% if p.role == 'publisher' %}<button name="new_key" value="1" class="btn btn-sm btn-light">New key{% if p.api_key_hint %} (…{{ p.api_key_hint }}){% endif %}</button>{% endif %}</div>
+</form></div>{% endwith %}{% endfor %}
+<div class="col-lg-6"><form method="post" class="panel h-100">{% csrf_token %}<input type="hidden" name="action" value="provider"><b>Add a partner or mirror</b>
+  {% with p=None %}{% include 'core/platform/_cdn_provider_fields.html' %}{% endwith %}<button class="btn btn-sm btn-primary mt-2">Add</button>
+  <p class="how mt-2 mb-0"><b>Mirror</b>: another CDN keeping TapTap's files (e.g. <code>https://ours.b-cdn.net/{oid}/{name}</code>) — a source when no box has a file, ranked by its cost. <b>Publisher</b>: a content owner or CDN that puts its files on the boxes with the partner API and pays per GB the boxes deliver to customers.</p></form></div>
+</div>
+
+{% elif cdn_tab == 'settings' %}
+<form method="post" class="panel" style="max-width:720px">{% csrf_token %}<input type="hidden" name="action" value="settings">
+  <div class="row g-3">
+    <div class="col-md-6"><label class="small fw-bold">Tiers — "GB delivered  fee", one a line</label><textarea name="tiers" rows="5" class="form-control form-control-sm font-monospace">{{ tiers_text }}</textarea>
+      <div class="how">The highest tier a box reaches in a month is paid. Delivered = to its customers (TapTap's tickets) + to other boxes (their signed receipts).</div></div>
+    <div class="col-md-6"><div class="row g-2">
+      <div class="col-6"><label class="small fw-bold">Currency</label><input name="currency" value="{{ st.currency }}" class="form-control form-control-sm text-uppercase" maxlength="3"></div>
+      <div class="col-6"><label class="small fw-bold">There at least (%)</label><input name="availability" type="number" min="0" max="100" value="{{ st.availability }}" class="form-control form-control-sm"></div>
+      <div class="col-6"><label class="small fw-bold">Lends at least (GB)</label><input name="min_space_gb" type="number" min="0" value="{{ st.min_space_gb }}" class="form-control form-control-sm"></div>
+      <div class="col-6"><label class="small fw-bold">A download counts at most (× the file)</label><input name="customer_cap" value="{{ st.customer_cap }}" class="form-control form-control-sm"></div>
+    </div></div>
+  </div><button class="btn btn-sm btn-primary mt-3">Save</button></form>
+{% endif %}
+{% endblock %}

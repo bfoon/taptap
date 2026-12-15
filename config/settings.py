@@ -301,3 +301,5 @@ BACKUP_URL = os.getenv('BACKUP_URL', 'http://backup:9200')
 # EasyHotSpot fleet (core/ehs_fleet.py): every box on Platform › EasyHotSpot boxes. Places from core/ip_geo.py
 # (GEOIP_CITY_DB, IPINFO_TOKEN, IP_GEO_ONLINE); the newest version from EHS_FLEET_REPO / EHS_FLEET_BRANCH (GITHUB_TOKEN).
 CELERY_BEAT_SCHEDULE['taptap-ehs-fleet'] = {'task': 'core.tasks.fleet_housekeeping', 'schedule': 300.0, 'options': {'expires': 280}}
+# TapTap CDN (core/cdn.py): fingerprints, vendor checks, releases, the monthly close of the boxes' payouts
+CELERY_BEAT_SCHEDULE['taptap-cdn'] = {'task': 'core.tasks.cdn_housekeeping', 'schedule': 120.0, 'options': {'expires': 110}}

@@ -1533,3 +1533,5 @@ from .models_wifi_lock import MemberWifiLock, MemberWifiPlace, MemberWifiSightin
 from .models_family_roam import MemberRoamSetting, MemberRoamUsage, PlanRoamRule  # noqa: E402,F401
 from .models_fleet import (EhsBox, EhsBoxHelp, EhsBoxHelpMessage, EhsModule, EhsModuleOrder,  # noqa: E402,F401
                            EhsRelease, EhsReleaseReport)
+from .models_cdn import (CdnSettings, CdnProvider, CdnObject, CdnNode, CdnReplica, CdnPath, CdnTicket,  # noqa: E402,F401
+                         CdnDay, CdnPayout, CdnCandidate)

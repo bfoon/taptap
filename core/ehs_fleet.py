@@ -245,6 +245,9 @@ def checkin(request):
         box.save()
         acked, hl = _take_help(box, data, now)
         new_orders = S.take_orders(box, data.get('orders'), now)
+        if new_orders:                      # an owner paid in TapTap CDN credit: it pays the modules first
+            from .cdn import pay_orders_with_credit
+            pay_orders_with_credit(box, new_orders, now)
         S.take_report(box, data.get('upd'), now)
         S.note_reported(box, data.get('upd'))
         got = [g for g in (data.get('got') or []) if isinstance(g, int)][:500]
