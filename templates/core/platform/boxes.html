@@ -93,7 +93,7 @@
 <div class="panel mt-3"><div class="panel-head"><div><h3>{{ rows|length }} box{{ rows|length|pluralize:"es" }}{% if more %} (and {{ more }} more — search to narrow){% endif %}</h3></div></div>
   <div class="table-responsive"><table class="table table-hover fl-table mb-0"><thead><tr><th>Box</th><th>Where</th><th>Updates</th><th>Version</th><th class="text-end">Online now</th><th>Internet</th><th>Last check-in</th></tr></thead><tbody>
   {% for b in rows %}<tr onclick="location.href='{{ b.url }}'" style="cursor:pointer">
-    <td><div class="nm">{{ b.name }}{% if b.help %} <span class="badge text-bg-danger">help</span>{% endif %}</div><div class="sub">{{ b.business|default:"not connected to an account" }}{% if b.owner and b.owner != b.business %} · {{ b.owner }}{% endif %} · <span class="font-monospace">{{ b.aid }}</span></div></td>
+    <td><div class="nm">{{ b.name }}{% if b.help %} <span class="badge text-bg-danger">help</span>{% endif %}{% if b.pages_down %} <a href="{{ b.url }}#incidents" class="badge text-bg-warning text-decoration-none" title="Its admin pages do not answer — the box is repairing them">pages down</a>{% endif %}</div><div class="sub">{{ b.business|default:"not connected to an account" }}{% if b.owner and b.owner != b.business %} · {{ b.owner }}{% endif %} · <span class="font-monospace">{{ b.aid }}</span></div></td>
     <td class="small">{{ b.place|default:"—" }}{% if b.how == "pinned" %} <i class="bi bi-pin-angle-fill" title="Pinned by hand"></i>{% elif b.how == "mapped" %} <i class="bi bi-geo-alt-fill" title="Mapped in Topology"></i>{% endif %}<div class="sub">{{ b.isp|truncatechars:34 }}</div></td>
     <td>{% if b.private %}<span class="fl-off">private</span>{% else %}<span class="fl-st {{ b.verdict }}">{{ b.verdict_label }}</span>{% endif %}</td>
     <td class="small font-monospace">{{ b.commit|default:"—" }}<div class="sub">v{{ b.version|default:"?" }}</div></td>
@@ -145,6 +145,7 @@
         '<div class="small mt-1">' + esc(p.place || '—') + (p.how === 'pinned' ? ' · pinned' : p.how === 'country' ? ' · country only' : '') + '</div>' +
         '<div class="small">v' + esc(p.version) + ' · <code>' + esc(p.commit) + '</code> · ' + (p.sessions == null ? '—' : p.sessions) + ' online · links ' + p.wans_up + '/' + p.wans + '</div>' +
         (p.help ? '<div class="small text-danger fw-bold mt-1">Asking for help</div>' : '') +
+        (p.pages_down ? '<div class="small text-warning fw-bold mt-1">Admin pages down — being repaired</div>' : '') +
         '<a class="btn btn-sm btn-dark mt-2" href="' + p.url + '">Open the box</a></div>');
     });
     if (first && bounds.length) { map.fitBounds(bounds, { padding: [30, 30], maxZoom: 11 }); first = false; }

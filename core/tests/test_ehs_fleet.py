@@ -55,7 +55,7 @@ class Box:
 
 
 @override_settings(CACHES=CACHE, CELERY_TASK_ALWAYS_EAGER=True, SITE_URL='https://taptap.test')
-class FleetApiTests(TestCase):
+class FleetApiBase(TestCase):
     def setUp(self):
         cache.clear()
         self.box = Box()
@@ -76,6 +76,8 @@ class FleetApiTests(TestCase):
             extra['HTTP_AUTHORIZATION'] = f'Bearer {token}'
         return self.client.post('/api/fleet/v1/checkin', raw, content_type='application/json', **extra)
 
+
+class FleetApiTests(FleetApiBase):
     def test_a_box_checks_in_and_lands_on_the_map(self):
         r = self.checkin()
         self.assertEqual(r.status_code, 200, r.content)
@@ -227,6 +229,48 @@ class FleetApiTests(TestCase):
 
 
 @override_settings(CACHES=CACHE, CELERY_TASK_ALWAYS_EAGER=True, SITE_URL='https://taptap.test')
+class IncidentTests(FleetApiBase):
+    """A box tells what it went through — its admin pages repaired, freezes — and TapTap staff see it."""
+
+    def test_incidents_are_kept_updated_and_shown(self):
+        import time as _t
+        from core.models_fleet import EhsBoxIncident
+        now = int(_t.time())
+        body = self.box.body()
+        body['incidents'] = [
+            {'id': 'web-1', 'kind': 'web', 'state': 'open', 'title': 'The admin pages do not answer',
+             'cause': 'Files the web pages may not write', 'started': now - 120, 'stuck': False,
+             'steps': [{'at': now - 100, 'what': 'Files given back to the web pages (3 changed)', 'ok': True}],
+             'log': 'PermissionError: [Errno 13]'},
+            {'id': 'hw-e1', 'kind': 'hardware', 'state': 'fixed', 'title': 'The processor locked up', 'hw': 'lockup',
+             'cause': 'The kernel itself got stuck.', 'started': now - 300, 'ended': now - 300, 'steps': []},
+            {'id': 'bad id!', 'title': 'x', 'started': now}, {'id': 'web-old', 'title': 'x', 'started': now - 90 * 86400},
+            'junk']
+        self.assertEqual(self.checkin(body).status_code, 200)
+        box = EhsBox.objects.get()
+        self.assertEqual(sorted(box.incidents.values_list('ref', flat=True)), ['hw-e1', 'web-1'])
+        web = box.incidents.get(ref='web-1')
+        self.assertEqual((web.state, web.kind, web.steps[0]['what']), ('open', 'web', 'Files given back to the web pages (3 changed)'))
+        body = self.box.body()
+        body['ts'] += 1
+        body['incidents'] = [{'id': 'web-1', 'kind': 'web', 'state': 'fixed', 'title': 'The admin pages do not answer',
+                              'started': now - 120, 'ended': now - 30,
+                              'steps': [{'at': now - 100, 'what': 'Files given back', 'ok': True},
+                                        {'at': now - 30, 'what': 'The pages answer again', 'ok': True}]}]
+        self.assertEqual(self.checkin(body).status_code, 200)
+        web.refresh_from_db()
+        self.assertEqual((web.state, len(web.steps)), ('fixed', 2))
+        self.assertEqual(EhsBoxIncident.objects.count(), 2, 'one of each')
+        self.client.force_login(self.agent_user)
+        r = self.client.get(f'/platform/boxes/{box.pk}/')
+        self.assertContains(r, 'What it went through')
+        self.assertContains(r, 'The pages answer again')
+        self.assertContains(r, 'froze 1× in 30 days')
+        EhsBoxIncident.objects.filter(ref='web-1').update(state='open', ended_at=None)
+        r = self.client.get('/platform/boxes/?show=all')
+        self.assertContains(r, 'pages down')
+
+
 class FleetPageTests(TestCase):
     def setUp(self):
         cache.clear()

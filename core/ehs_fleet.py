@@ -31,6 +31,7 @@ agent with an address, and (a box connected to an account) a note in that busine
 answers on the request's page; the answer reaches the box within a minute (boxes with an open request check in every
 minute) and is sent again until the box confirms it.
 """
+import datetime
 import hashlib
 import json
 import logging
@@ -250,6 +251,7 @@ def checkin(request):
             pay_orders_with_credit(box, new_orders, now)
         S.take_report(box, data.get('upd'), now)
         S.note_reported(box, data.get('upd'))
+        _take_incidents(box, data.get('incidents'), now)
         got = [g for g in (data.get('got') or []) if isinstance(g, int)][:500]
         if got:
             EhsBoxHelpMessage.objects.filter(help__box=box, from_support=True, pk__in=got, delivered_at__isnull=True) \
@@ -267,6 +269,51 @@ def checkin(request):
             'box': {'name': box.name, 'place': place_text(box), 'status': '' if box.private else VERDICT_LABEL.get(box.verdict, '')},
             'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now),
             'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now)}
+
+
+INCIDENT_REF = re.compile(r'^[\w.-]{1,40}$')
+
+
+def _epoch(v, now):
+    """A box's epoch seconds → a time, or None when it is not a plausible one (60 days back … an hour ahead)."""
+    try:
+        t = datetime.datetime.fromtimestamp(int(v), tz=datetime.timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if t > now + datetime.timedelta(hours=1) or t < now - datetime.timedelta(days=60):
+        return None
+    return t
+
+
+def _take_incidents(box, items, now):
+    """What the box's web guardian and health watch went through (agent/webguard.py, apps/taptap/fleet.py): kept one
+    per (box, ref), updated as the box tells more."""
+    from .models_fleet import EhsBoxIncident
+    if not isinstance(items, list):
+        return 0
+    n = 0
+    for it in items[:30]:
+        if not isinstance(it, dict) or not INCIDENT_REF.match(str(it.get('ref') or it.get('id') or '')):
+            continue
+        started = _epoch(it.get('started'), now)
+        if started is None:
+            continue
+        steps = []
+        for x in (it.get('steps') or [])[:12]:
+            if isinstance(x, dict):
+                at = _epoch(x.get('at'), now)
+                steps.append({'at': at.isoformat() if at else '', 'what': _clean(x.get('what'), 200),
+                              'ok': bool(x.get('ok'))})
+        state = 'open' if it.get('state') == 'open' else 'fixed'
+        EhsBoxIncident.objects.update_or_create(
+            box=box, ref=str(it.get('ref') or it.get('id')),
+            defaults={'kind': 'hardware' if it.get('kind') == 'hardware' else 'web', 'state': state,
+                      'stuck': bool(it.get('stuck')) and state == 'open', 'title': _clean(it.get('title'), 200) or 'Trouble',
+                      'cause': _clean(it.get('cause'), 300), 'hw': _clean(it.get('hw'), 12), 'steps': steps,
+                      'log': _clean(it.get('log'), 2000), 'started_at': started,
+                      'ended_at': _epoch(it.get('ended'), now) if state == 'fixed' else None})
+        n += 1
+    return n
 
 
 def _clean(v, n):
@@ -566,7 +613,8 @@ def box_json(box, now=None):
             'seen': box.last_seen.isoformat(), 'seen_ago': int((now - box.last_seen).total_seconds()),
             'sessions': st.get('sessions'), 'uptime': st.get('uptime'), 'load': st.get('load'),
             'wans_up': sum(1 for w in wans if w.get('up')), 'wans': len(wans),
-            'help': getattr(box, 'open_help', None), 'url': f'/platform/boxes/{box.pk}/'}
+            'help': getattr(box, 'open_help', None), 'pages_down': getattr(box, 'pages_down', None),
+            'url': f'/platform/boxes/{box.pk}/'}
 
 
 def summary(boxes, now=None):

@@ -4,6 +4,7 @@ people send from their boxes to TapTap support.
 """
 from django.contrib.auth.models import User
 from django.db import models
+from django.utils import timezone
 
 
 class EhsBox(models.Model):
@@ -60,6 +61,39 @@ class EhsBox(models.Model):
 
     def __str__(self):
         return f'{self.name or self.hostname or self.appliance_id} ({self.appliance_id})'
+
+
+class EhsBoxIncident(models.Model):
+    """Something a box went through: its admin pages did not answer (its web guardian found why and repaired it, or
+    could not), or it froze (its health watch). Sent with the check-in."""
+    KINDS = [('web', 'Admin pages'), ('hardware', 'Freeze / hardware')]
+    STATES = [('open', 'Being repaired'), ('fixed', 'Put right')]
+    box = models.ForeignKey(EhsBox, on_delete=models.CASCADE, related_name='incidents')
+    ref = models.CharField(max_length=40, help_text="Its id on the box")
+    kind = models.CharField(max_length=10, choices=KINDS, default='web')
+    state = models.CharField(max_length=6, choices=STATES, default='open', db_index=True)
+    stuck = models.BooleanField(default=False, help_text='The box could not repair it by itself')
+    title = models.CharField(max_length=200)
+    cause = models.CharField(max_length=300, blank=True)
+    hw = models.CharField(max_length=12, blank=True, help_text='lockup, stall, io, disk, oom, protect, …')
+    steps = models.JSONField(default=list, blank=True, help_text='What the box did, in order')
+    log = models.TextField(blank=True, help_text='The last lines of the log that told why')
+    started_at = models.DateTimeField(db_index=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    first_seen = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-started_at']
+        constraints = [models.UniqueConstraint(fields=['box', 'ref'], name='ehs_incident_box_ref')]
+
+    def __str__(self):
+        return f'{self.box_id}: {self.title}'
+
+    @property
+    def minutes(self):
+        end = self.ended_at or timezone.now()
+        return max(0, int((end - self.started_at).total_seconds() // 60))
 
 
 class EhsBoxHelp(models.Model):

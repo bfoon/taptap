@@ -37,7 +37,9 @@ def _audit(request, box, action, details=''):
 
 def _boxes():
     return list(EhsBox.objects.select_related('business', 'router')
-                .annotate(open_help=Count('help_requests', filter=~Q(help_requests__status='solved')))
+                .annotate(open_help=Count('help_requests', filter=~Q(help_requests__status='solved'), distinct=True),
+                          pages_down=Count('incidents', filter=Q(incidents__state='open', incidents__kind='web'),
+                                           distinct=True))
                 .order_by('-last_seen')[:3000])
 
 
@@ -168,6 +170,9 @@ def box_detail(request, pk):
         'box': box, 'j': F.box_json(box, now), 'online': F.online(box, now), 'lat': lat, 'lng': lng, 'how': how,
         'head': F.newest(), 'upd': box.update or {}, 'st': box.stats or {},
         'helps': box.help_requests.select_related('assigned_to').order_by('-updated_at')[:20],
+        'incidents': box.incidents.all()[:15],
+        'inc_summary': {'freezes': box.incidents.filter(kind='hardware', hw__in=('lockup', 'stall'),
+                                                        started_at__gte=now - timezone.timedelta(days=30)).count()},
         'flag': ip_geo.flag(box.geo_cc), **_store(request, box)})
 
 
