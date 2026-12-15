@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import Count, F, Sum
 from django.utils import timezone
 
 from .cdn import GB, SYNCS_PER_DAY, tier_for
@@ -27,6 +27,28 @@ def _first(d):
 
 def previous_month(today):
     return _first(_first(today) - timedelta(days=1))
+
+
+def paying(node, month=None, s=None):
+    """(paid?, why not) for `node` in `month`: its own setting first (always / never), else the platform's switch and
+    the month payments start from."""
+    s = s or CdnSettings.get()
+    month = _first(month or timezone.localdate())
+    if node.pay_mode == 'off':
+        return False, node.pay_note or 'This box is not paid for the CDN.'
+    if node.pay_mode == 'on':
+        return True, ''
+    if not s.pay_on:
+        return False, s.unpaid_note or 'TapTap is not paying for the CDN right now.'
+    if s.pay_from and month < _first(s.pay_from):
+        return False, s.unpaid_note or f'Payments start with {s.pay_from:%B %Y}.'
+    return True, ''
+
+
+def with_bonus(fee, node):
+    if not node.bonus_pct:
+        return fee
+    return (Decimal(fee) * (100 + node.bonus_pct) / 100).quantize(Decimal('0.01'))
 
 
 def close_month(month, now=None):
@@ -58,10 +80,33 @@ def close_month(month, now=None):
         elif node.space_gb < s.min_space_gb:
             p.status, p.note = 'skipped', f'Lent {node.space_gb} GB — at least {s.min_space_gb} GB needed.'
         else:
-            p.fee = Decimal(str(tier['fee']))
+            p.fee = with_bonus(Decimal(str(tier['fee'])), node)
+            paid, why = paying(node, month, s)
+            if not paid:                        # counted all the same: it can be paid later (pay_anyway)
+                p.status, p.note = 'unpaid', why
+            elif node.bonus_pct:
+                p.note = f"Tier fee {tier['fee']} {s.currency} + {node.bonus_pct} %."
         p.save()
         made.append(p)
     return made
+
+
+def pay_anyway(p, user, now=None):
+    """A month counted while payments were off: paid now, the way its box's owner chose."""
+    n = CdnPayout.objects.filter(pk=p.pk, status='unpaid', fee__gt=0).update(
+        status='pending', note=f'Counted while payments were off; paid later by {user}.'[:300])
+    if not n:
+        return 'Nothing to pay.'
+    return approve(CdnPayout.objects.get(pk=p.pk), user, now)
+
+
+def unpaid_total():
+    """{currency: (count, amount)} of the months counted, not paid."""
+    out = {}
+    for c, n, a in CdnPayout.objects.filter(status='unpaid', fee__gt=0).values_list('currency') \
+            .annotate(n=Count('id'), a=Sum('fee')).values_list('currency', 'n', 'a'):
+        out[c] = (n, Decimal(a or 0).quantize(Decimal('0.01')))
+    return out
 
 
 def close_due(now=None):

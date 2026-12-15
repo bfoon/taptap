@@ -476,6 +476,93 @@ class PayTests(Base):
         self.assertEqual(m['next'], {'gb': 50, 'fee': 750})
 
 
+class PaySwitchTests(PayTests):
+    """TapTap decides whether boxes are paid — all of them, or box by box — and nothing delivered is lost."""
+
+    def test_payments_off_counts_every_month_and_any_of_it_can_be_paid_later(self):
+        st = CdnSettings.get()
+        st.pay_on, st.unpaid_note = False, 'The CDN is in its free first month — your deliveries are counted.'
+        st.save()
+        month = date(2026, 11, 1)
+        a = self.box('EHS-AAAA-AAAA-AAAA-AAAA', node=dict(payout='credit'))
+        self.days(a.node, month, 63)
+        p = P.close_month(month)[0]
+        self.assertEqual((p.status, p.fee, p.tier_gb), ('unpaid', Decimal('750'), 50), 'what it would earn, kept')
+        self.assertIn('free first month', p.note)
+        CdnDay.objects.create(node=a.node, day=timezone.localdate(), syncs=999, customer_bytes=12 * N.GB)
+        m = self.sync(a).json()['node']['month']
+        self.assertEqual((m['paid'], m['why']), (False, st.unpaid_note), 'the box tells its owner')
+        admin = User.objects.create_superuser('boss', 'b@t.t', 'pw')
+        self.assertIn('750', P.pay_anyway(p, admin))
+        a.node.refresh_from_db()
+        self.assertEqual(a.node.credit, Decimal('750'))
+        self.assertEqual(P.pay_anyway(p, admin), 'Nothing to pay.', 'paid once')
+
+    def test_box_by_box_always_never_and_a_bonus(self):
+        month = date(2026, 11, 1)
+        own = self.box('EHS-OOOO-OOOO-OOOO-OOOO', node=dict(pay_mode='off', pay_note="TapTap's own box"))
+        far = self.box('EHS-FFFF-FFFF-FFFF-FFFF', node=dict(pay_mode='on', bonus_pct=20))
+        usual = self.box('EHS-UUUU-UUUU-UUUU-UUUU', node=dict())
+        for b in (own, far, usual):
+            self.days(b.node, month, 63)
+        st = CdnSettings.get()
+        st.pay_on = False
+        st.save()
+        made = {p.node_id: p for p in P.close_month(month)}
+        self.assertEqual((made[own.node.pk].status, made[own.node.pk].note), ('unpaid', "TapTap's own box"))
+        self.assertEqual((made[far.node.pk].status, made[far.node.pk].fee), ('pending', Decimal('900.00')),
+                         'always paid, with its 20 % — even while payments are off')
+        self.assertIn('+ 20 %', made[far.node.pk].note)
+        self.assertEqual(made[usual.node.pk].status, 'unpaid')
+        CdnPayout.objects.all().delete()
+        st.pay_on, st.pay_from = True, date(2026, 12, 1)
+        st.save()
+        made = {p.node_id: p for p in P.close_month(month)}
+        self.assertEqual(made[usual.node.pk].status, 'unpaid', 'before the first paid month')
+        self.assertIn('December 2026', made[usual.node.pk].note)
+        self.assertEqual(made[own.node.pk].status, 'unpaid', 'never paid stays never paid')
+
+    def test_the_staff_page_switches_payments_and_pays_a_month_later(self):
+        admin = User.objects.create_superuser('boss', 'b@t.t', 'pw')
+        self.client.force_login(admin)
+        a = self.box('EHS-AAAA-AAAA-AAAA-AAAA', node=dict(payout='credit'))
+        r = self.client.post('/platform/boxes/cdn/?t=settings', {'action': 'payments', 'unpaid_note': 'Free trial'},
+                             follow=True)
+        self.assertContains(r, 'Payments are off')
+        self.assertContains(r, 'Payments for the CDN are off.')
+        st = CdnSettings.get()
+        self.assertEqual((st.pay_on, st.unpaid_note), (False, 'Free trial'))
+        self.days(a.node, date(2026, 11, 1), 63)
+        P.close_month(date(2026, 11, 1))
+        r = self.client.post('/platform/boxes/cdn/?t=settings', {'action': 'payments', 'pay_on': 'on'}, follow=True)
+        self.assertContains(r, '1 month counted while payments were off (750.00 GMD) can be paid from Payouts')
+        r = self.client.get('/platform/boxes/cdn/?t=payouts')
+        self.assertContains(r, 'Pay November 2026')
+        self.assertContains(r, 'Counted, not paid')
+        self.client.post('/platform/boxes/cdn/?t=payouts', {'action': 'pay_unpaid', 'month': '2026-11'})
+        a.node.refresh_from_db()
+        self.assertEqual(a.node.credit, Decimal('750'))
+        self.client.post('/platform/boxes/cdn/?t=boxes', {'action': 'node_pay', 'id': a.node.pk, 'pay_mode': 'off',
+                                                           'bonus_pct': '15', 'pay_note': 'Test box'})
+        a.node.refresh_from_db()
+        self.assertEqual((a.node.pay_mode, a.node.bonus_pct, a.node.pay_note), ('off', 15, 'Test box'))
+        r = self.client.get('/platform/boxes/cdn/?t=boxes')
+        self.assertContains(r, 'not paid')
+        self.assertContains(r, '+15 %')
+        staff = User.objects.create_user('staff', 's@t.t', 'pw', is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.post('/platform/boxes/cdn/?t=boxes', {'action': 'node_pay', 'id': a.node.pk,
+                                                                           'pay_mode': 'on'}).status_code, 403)
+
+    def test_a_box_says_which_disks_it_lends(self):
+        a = self.box('EHS-AAAA-AAAA-AAAA-AAAA')
+        self.sync(a, node={'disks': [{'gb': 100, 'ssd': True, 'mbps': 480, 'status': 'ok', 'role': 'hot'},
+                                     {'gb': 900, 'ssd': 'yes', 'mbps': 'x', 'status': 'ok' * 20}, 'junk']})
+        self.assertEqual(CdnNode.objects.get(box=a.ehs).disks,
+                         [{'gb': 100, 'ssd': True, 'mbps': 480, 'status': 'ok', 'role': 'hot'},
+                          {'gb': 900, 'ssd': None, 'mbps': 0, 'status': 'okokokokok', 'role': ''}])
+
+
 class PartnerTests(Base):
     def test_a_partner_publishes_and_sees_what_it_owes(self):
         from core.cdn_api import new_partner_key

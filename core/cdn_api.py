@@ -103,6 +103,11 @@ def _note_node(box, d, ip, now):
     node.port = _int(d.get('port'), 1, 65535) or 7480
     node.reachable = bool(d.get('reachable'))
     node.reach_how = str(d.get('reach') or '')[:20]
+    ds = d.get('disks')
+    node.disks = [{'gb': _int(x.get('gb'), 0, 10 ** 7), 'ssd': x.get('ssd') if x.get('ssd') in (True, False) else None,
+                   'mbps': _int(x.get('mbps'), 0, 10 ** 6), 'status': str(x.get('status') or '')[:10],
+                   'role': str(x.get('role') or '')[:4]}
+                  for x in (ds if isinstance(ds, list) else [])[:16] if isinstance(x, dict)]
     # only an address on the internet: other boxes connect to it, and TapTap probes it
     node.public_ip = (N.on_internet(d.get('public_ip')) or N.on_internet(ip))[:64]
     url = str(d.get('serve_url') or '')

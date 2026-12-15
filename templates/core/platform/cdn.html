@@ -25,6 +25,11 @@
 <nav class="cdn-sub">{% for k, icon, label in tabs %}{% if k not in 'payouts partners settings' or request.user.is_superuser %}
   <a href="?t={{ k }}" class="{% if cdn_tab == k %}on{% endif %}"><i class="bi {{ icon }}"></i> {{ label }}</a>{% endif %}{% endfor %}</nav>
 
+{% if not st.pay_on or st.pay_from and st.pay_from > today %}<div class="panel mb-3 d-flex flex-wrap gap-2 align-items-center" style="border-left:4px solid #e0a100">
+  <i class="bi bi-pause-circle-fill" style="color:#e0a100;font-size:1.3rem"></i>
+  <div><b>{% if not st.pay_on %}Payments for the CDN are off.{% else %}Payments start with {{ st.pay_from|date:"F Y" }}.{% endif %}</b>
+    <span class="how">Boxes keep delivering and every month is still counted — any of it can be paid later. Boxes marked "always paid" are paid as usual.</span></div>
+  {% if request.user.is_superuser %}<a href="?t=settings#payments" class="btn btn-sm btn-light ms-auto">Change</a>{% endif %}</div>{% endif %}
 <div class="cdn-tiles">
   <div class="cdn-tile hero"><div class="k">Boxes online</div><div class="v">{{ ov.online }} <small style="font-size:.85rem;color:#b9d3f5">of {{ ov.nodes }}</small></div></div>
   <div class="cdn-tile"><div class="k">Reachable by other boxes</div><div class="v">{{ ov.reachable }}</div></div>
@@ -62,17 +67,25 @@
 </div></div></div>
 
 {% elif cdn_tab == 'boxes' %}
-<div class="panel p-0"><table class="cdn-t"><thead><tr><th>Box</th><th>Where</th><th>Lends</th><th>Files</th><th>Reach</th><th>Now</th><th>This month</th><th>Paid as</th></tr></thead><tbody>
+<div class="panel p-0"><table class="cdn-t"><thead><tr><th>Box</th><th>Where</th><th>Lends</th><th>Files</th><th>Reach</th><th>Now</th><th>This month</th><th>Paid</th></tr></thead><tbody>
 {% for r in rows %}{% with n=r.n m=r.m %}<tr>
   <td><a href="{% url 'platform_box' n.box.pk %}"><b>{{ n.box.name|default:n.box.appliance_id }}</b></a><div class="how font-monospace">{{ n.box.appliance_id }}</div></td>
   <td>{{ n.box.geo_city|default:"—" }}<div class="how">{{ n.box.geo_isp|truncatechars:28 }}</div></td>
-  <td>{{ n.space_gb }} GB<div class="bar mt-1" style="width:90px"><span style="width:{{ r.pct }}%"></span></div><div class="how">{{ r.used_gb }} GB used</div></td>
+  <td>{{ n.space_gb }} GB<div class="bar mt-1" style="width:90px"><span style="width:{{ r.pct }}%"></span></div><div class="how">{{ r.used_gb }} GB used{% if n.disks %} · {{ n.disks|length }} disk{{ n.disks|length|pluralize }}{% if r.ssd %} ({{ r.ssd }} SSD){% endif %}{% endif %}</div></td>
   <td>{{ n.files }}</td>
   <td>{% if n.reachable %}{% if n.probe_ok is False %}<span class="pill bad" title="TapTap tried its port {{ n.port }} and could not reach it: other boxes are not sent there">not reached</span>{% else %}<span class="pill ok" title="{% if n.probe_ok %}TapTap reached its port {{ n.port }} {{ n.probed_at|timesince }} ago{% else %}Not checked by TapTap yet{% endif %}">{{ n.reach_how|default:"open" }}{% if n.probe_ok %} ✓{% endif %}</span>{% endif %}{% else %}<span class="pill mute">own customers only</span>{% endif %}</td>
   <td>{% if not n.on %}<span class="pill mute">left</span>{% elif not r.online %}<span class="pill bad">offline</span>{% elif n.quiet %}<span class="pill blue">quiet{% if r.filling %} · filling {{ r.filling }}{% endif %}</span>{% else %}<span class="pill warn">busy {{ n.busy }} %</span>{% endif %}</td>
   <td><b>{{ m.gb }} GB</b> <span class="how">({{ m.customers_gb }} customers · {{ m.boxes_gb }} boxes)</span>
     <div class="how">{% if m.tier %}tier {{ m.tier.gb }} GB → {{ m.tier.fee }} {{ m.currency }}{% else %}below the first tier{% endif %} · there {{ m.availability }} %{% if m.availability < m.needs %} <span class="text-danger">(needs {{ m.needs }})</span>{% endif %}</div></td>
-  <td>{% if n.payout == 'wave' %}Wave{% else %}TapTap credit{% endif %}{% if n.payout == 'wave' %}<div class="how">{{ n.wave_number|default:"no number" }}</div>{% else %}<div class="how">credit {{ n.credit }}</div>{% endif %}</td>
+  <td>{% if not m.paid %}<span class="pill mute" title="{{ m.why }}">not paid</span>{% elif n.pay_mode == 'on' %}<span class="pill ok" title="Paid even while payments are off">always paid</span>{% endif %}{% if n.bonus_pct %} <span class="pill {% if n.bonus_pct > 0 %}ok{% else %}warn{% endif %}">{{ n.bonus_pct|stringformat:"+d" }} %</span>{% endif %}
+    <div>{% if n.payout == 'wave' %}Wave{% else %}TapTap credit{% endif %}</div>{% if n.payout == 'wave' %}<div class="how">{{ n.wave_number|default:"no number" }}</div>{% else %}<div class="how">credit {{ n.credit }}</div>{% endif %}
+    {% if n.pay_note %}<div class="how">{{ n.pay_note|truncatechars:40 }}</div>{% endif %}
+    {% if request.user.is_superuser %}<details><summary class="how" style="cursor:pointer">pay…</summary>
+      <form method="post" class="mt-1" style="min-width:210px">{% csrf_token %}<input type="hidden" name="action" value="node_pay"><input type="hidden" name="id" value="{{ n.pk }}">
+        <select name="pay_mode" class="form-select form-select-sm mb-1">{% for k, v in n.PAY_MODE %}<option value="{{ k }}" {% if n.pay_mode == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+        <div class="input-group input-group-sm mb-1"><span class="input-group-text">bonus</span><input type="number" name="bonus_pct" value="{{ n.bonus_pct }}" min="-90" max="500" class="form-control"><span class="input-group-text">%</span></div>
+        <input name="pay_note" value="{{ n.pay_note }}" maxlength="200" placeholder="Why (its owner reads it)" class="form-control form-control-sm mb-1">
+        <button class="btn btn-sm btn-primary">Save</button></form></details>{% endif %}</td>
 </tr>{% endwith %}{% empty %}<tr><td colspan="8" class="text-secondary p-3">No box has joined yet — owners join on their box: System › TapTap CDN.</td></tr>{% endfor %}
 </tbody></table></div>
 
@@ -118,11 +131,18 @@
   <form method="post" class="d-flex gap-2 align-items-center">{% csrf_token %}<input type="hidden" name="action" value="close"><input type="month" name="month" value="{{ prev_month }}" class="form-control form-control-sm" style="width:auto"><button class="btn btn-sm btn-light">Close the month</button></form>
   {% if to_approve.n %}<form method="post">{% csrf_token %}<button name="action" value="approve_all" class="btn btn-sm btn-primary">Approve all {{ to_approve.n }} ({{ to_approve.s }} {{ st.currency }})</button></form>{% endif %}
   <span class="how ms-auto">A month closes by itself on the 1st. Approved, it goes the way the owner chose: TapTap credit (pays the box's modules first), or Wave — sent through TapTap's Wave payouts when the box belongs to a TapTap business, else by hand.</span></div>
+{% if unpaid %}<div class="panel mb-3"><div class="d-flex flex-wrap gap-2 align-items-center">
+  <i class="bi bi-hourglass-split" style="color:#9a6200"></i>
+  <b>Counted while payments were off:</b>{% for c, v in unpaid.items %} <span class="pill warn">{{ v.0 }} box-month{{ v.0|pluralize }} · {{ v.1 }} {{ c }}</span>{% endfor %}
+  <span class="how">Nothing is lost: pay a month whenever you choose, the way each owner chose.</span>
+  <span class="ms-auto d-flex gap-1 flex-wrap">{% for m in unpaid_months %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="pay_unpaid"><input type="hidden" name="month" value="{{ m.value }}"><button class="btn btn-sm btn-outline-primary" onclick="return confirm('Pay every box for {{ m.label }}?')">Pay {{ m.label }}</button></form>{% endfor %}</span>
+</div></div>{% endif %}
 <div class="panel p-0"><table class="cdn-t"><thead><tr><th>Month</th><th>Box</th><th>Delivered</th><th>There</th><th>Fee</th><th>How</th><th>Status</th><th></th></tr></thead><tbody>
 {% for p in payouts %}<tr><td class="text-nowrap">{{ p.month|date:"M Y" }}</td><td>{{ p.node.box.name|default:p.node.box.appliance_id }}<div class="how text-nowrap">{{ p.node.box.appliance_id }}</div></td><td>{{ p.gb }} GB{% if p.tier_gb %} <span class="how">tier {{ p.tier_gb }}</span>{% endif %}</td><td>{{ p.availability }} %</td><td class="text-nowrap"><b>{{ p.fee }} {{ p.currency }}</b></td><td>{% if p.method == 'wave' %}Wave{% else %}TapTap credit{% endif %}</td>
-  <td><span class="pill {% if p.status in 'paid credited sent' %}ok{% elif p.status == 'pending' %}warn{% elif p.status == 'skipped' %}mute{% else %}blue{% endif %}">{{ p.get_status_display }}</span>{% if p.note %}<div class="how">{{ p.note|truncatechars:70 }}</div>{% endif %}</td>
+  <td><span class="pill {% if p.status in 'paid credited sent' %}ok{% elif p.status == 'pending' %}warn{% elif p.status == 'skipped' %}mute{% elif p.status == 'unpaid' %}warn{% else %}blue{% endif %}">{{ p.get_status_display }}</span>{% if p.note %}<div class="how">{{ p.note|truncatechars:70 }}</div>{% endif %}</td>
   <td class="text-end"><form method="post" class="d-flex gap-1 justify-content-end">{% csrf_token %}<input type="hidden" name="id" value="{{ p.pk }}">
     {% if p.status == 'pending' and p.fee > 0 %}<button name="action" value="approve" class="btn btn-sm btn-primary">Approve</button><button name="action" value="skip" class="btn btn-sm btn-light">Don't pay</button>{% endif %}
+    {% if p.status == 'unpaid' and p.fee > 0 %}<button name="action" value="pay_anyway" class="btn btn-sm btn-outline-primary">Pay it now</button>{% endif %}
     {% if p.status in 'approved sent failed' %}<input name="reference" class="form-control form-control-sm" placeholder="Wave id" style="width:110px"><button name="action" value="paid" class="btn btn-sm btn-light">Paid</button>{% endif %}</form></td></tr>
 {% empty %}<tr><td colspan="8" class="text-secondary p-3">No payouts yet.</td></tr>{% endfor %}
 </tbody></table></div>
@@ -141,6 +161,18 @@
 </div>
 
 {% elif cdn_tab == 'settings' %}
+<form method="post" class="panel mb-3" style="max-width:720px" id="payments">{% csrf_token %}<input type="hidden" name="action" value="payments">
+  <h6 class="fw-bold"><i class="bi bi-cash-coin"></i> Payments</h6>
+  <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="pay_on" id="payon" {% if st.pay_on %}checked{% endif %}>
+    <label class="form-check-label fw-semibold" for="payon">Pay boxes for what they deliver</label></div>
+  <p class="how">Off: boxes keep delivering, and every month is still closed with what each box would earn — marked "counted, not paid". Pay any of it later from Payouts, or never. A box set to "always paid" or "never paid" (Boxes tab) follows its own setting.</p>
+  <div class="row g-2">
+    <div class="col-sm-4"><label class="small fw-bold">Pay from the month</label><input type="month" name="pay_from" value="{{ st.pay_from|date:'Y-m' }}" class="form-control form-control-sm"><div class="how">Empty: now. A month before it is counted, not paid — a free start.</div></div>
+    <div class="col-sm-8"><label class="small fw-bold">What boxes read while not paid</label><input name="unpaid_note" value="{{ st.unpaid_note }}" maxlength="200" placeholder="e.g. The CDN is in its free first month — your deliveries are counted." class="form-control form-control-sm"></div>
+  </div>
+  {% if estimate %}<p class="how mt-2 mb-0">This month so far, the boxes would earn <b>{{ estimate.fee }} {{ st.currency }}</b> ({{ estimate.boxes }} box{{ estimate.boxes|pluralize:"es" }} above a tier).</p>{% endif %}
+  <button class="btn btn-sm btn-primary mt-2">Save</button>
+</form>
 <form method="post" class="panel" style="max-width:720px">{% csrf_token %}<input type="hidden" name="action" value="settings">
   <div class="row g-3">
     <div class="col-md-6"><label class="small fw-bold">Tiers — "GB delivered  fee", one a line</label><textarea name="tiers" rows="5" class="form-control form-control-sm font-monospace">{{ tiers_text }}</textarea>

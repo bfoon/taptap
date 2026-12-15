@@ -31,6 +31,11 @@ class CdnSettings(models.Model):
     min_space_gb = models.PositiveIntegerField(default=20, help_text='Space a box must lend to be paid')
     customer_cap = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('1.10'),
                                        help_text='A customer download counts at most this many times the file')
+    pay_on = models.BooleanField(default=True, help_text='Boxes are paid for what they deliver. Off: every month is '
+                                                         'still counted (and can be paid later), nothing is paid')
+    pay_from = models.DateField(null=True, blank=True, help_text='Months before this one are counted, not paid '
+                                                                 '(a free start)')
+    unpaid_note = models.CharField(max_length=200, blank=True, help_text='What boxes read while they are not paid')
     sign_key = models.TextField(blank=True, help_text='Ed25519 private key, encrypted')
     pub = models.CharField(max_length=64, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -110,7 +115,14 @@ class CdnObject(models.Model):
 class CdnNode(models.Model):
     """A box in the CDN: what it lends and how it can be reached, as it said at its last sync."""
     PAYOUT = [('wave', 'Wave'), ('credit', 'TapTap credit (pays its modules first)')]
+    PAY_MODE = [('auto', 'As the platform'), ('on', 'Always paid'), ('off', 'Never paid')]
     box = models.OneToOneField(EhsBox, on_delete=models.CASCADE, related_name='cdn')
+    pay_mode = models.CharField(max_length=4, choices=PAY_MODE, default='auto',
+                                help_text="Paid as the platform says, always (even while payments are off), or never "
+                                          "(TapTap's own and test boxes)")
+    bonus_pct = models.SmallIntegerField(default=0, help_text='Added to its tier fee, %: a box where TapTap needs one')
+    pay_note = models.CharField(max_length=200, blank=True, help_text='Why — its owner reads it')
+    disks = models.JSONField(default=list, blank=True, help_text='The disks it lends, as it said')
     on = models.BooleanField(default=False)
     space_gb = models.PositiveIntegerField(default=0)
     used_bytes = models.BigIntegerField(default=0)
@@ -202,7 +214,8 @@ class CdnDay(models.Model):
 
 class CdnPayout(models.Model):
     STATUS = [('pending', 'To approve'), ('approved', 'Approved — to pay by hand'), ('sent', 'Sent by Wave'),
-              ('paid', 'Paid'), ('credited', 'Added to TapTap credit'), ('skipped', 'Not paid'), ('failed', 'Failed')]
+              ('paid', 'Paid'), ('credited', 'Added to TapTap credit'), ('skipped', 'Not paid'), ('failed', 'Failed'),
+              ('unpaid', 'Counted, not paid — payments off')]
     node = models.ForeignKey(CdnNode, on_delete=models.CASCADE, related_name='payouts')
     month = models.DateField(help_text='First day of the month')
     gb = models.DecimalField(max_digits=12, decimal_places=2, default=0)

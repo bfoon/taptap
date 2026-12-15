@@ -689,11 +689,15 @@ def month_info(node, now=None):
     elapsed = (today - since).days + (timezone.localtime(now).hour * 3600 + timezone.localtime(now).minute * 60) / 86400
     expected = max(1.0, elapsed * SYNCS_PER_DAY)
     avail = min(100, round(100 * (agg['s'] or 0) / expected))
+    from .cdn_pay import paying, with_bonus
+    paid, why = paying(node, start, s)
+    fee = (tier or {}).get('fee', 0) if avail >= s.availability and node.space_gb >= s.min_space_gb else 0
     return {'month': start.isoformat(), 'gb': gb, 'customers_gb': round((agg['c'] or 0) / GB, 2),
             'boxes_gb': round((agg['p'] or 0) / GB, 2), 'tier': tier, 'next': nxt, 'availability': avail,
             'needs': s.availability, 'min_space_gb': s.min_space_gb, 'currency': s.currency,
-            'fee': (tier or {}).get('fee', 0) if avail >= s.availability and node.space_gb >= s.min_space_gb else 0,
-            'credit': str(node.credit)}
+            'fee': str(with_bonus(fee, node)) if fee else 0, 'credit': str(node.credit),
+            'paid': paid, 'why': why, 'bonus_pct': node.bonus_pct,
+            'pay_from': s.pay_from.isoformat() if paid is False and s.pay_from and s.pay_on else ''}
 
 
 # ─────────────────────────── TapTap CDN credit pays the box's modules ───────────────────────────

@@ -42,7 +42,7 @@ def cdn(request):
         return _post(request, tab)
     now = timezone.now()
     ctx = {'tab': 'cdn', 'cdn_tab': tab, 'tabs': TABS, 'ov': N.overview(now), 'st': CdnSettings.get(),
-           'pub': N.public_key()}
+           'pub': N.public_key(), 'today': timezone.localdate(now).replace(day=1)}
     if tab == 'overview':
         nodes = list(N.online(now).order_by('box__geo_country', 'box__geo_city'))
         ctx.update(nodes=nodes, objects=CdnObject.objects.filter(status='ready').order_by('-priority', 'name')[:200])
@@ -57,6 +57,7 @@ def cdn(request):
                 files=Count('replicas', filter=Q(replicas__state='ready')),
                 filling=Count('replicas', filter=Q(replicas__state='filling'))).order_by('-on', '-last_sync'):
             rows.append({'n': n, 'm': N.month_info(n, now), 'online': n.last_sync and n.last_sync >= now - N.ONLINE,
+                         'ssd': sum(1 for d in n.disks or [] if d.get('ssd')),
                          'filling': n.filling,
                          'pct': min(100, round(100 * n.used_bytes / (n.space_gb * N.GB))) if n.space_gb else 0,
                          'used_gb': round(n.used_bytes / N.GB, 1)})
@@ -73,12 +74,19 @@ def cdn(request):
         ctx['payouts'] = CdnPayout.objects.select_related('node__box', 'decided_by')[:400]
         ctx['prev_month'] = P.previous_month(timezone.localdate(now)).strftime('%Y-%m')
         ctx['to_approve'] = CdnPayout.objects.filter(status='pending', fee__gt=0).aggregate(n=Count('pk'), s=Sum('fee'))
+        ctx['unpaid'] = P.unpaid_total()
+        ctx['unpaid_months'] = [{'value': m.strftime('%Y-%m'), 'label': m.strftime('%B %Y')} for m in
+                                CdnPayout.objects.filter(status='unpaid', fee__gt=0).order_by('-month')
+                                .values_list('month', flat=True).distinct()]
     elif tab == 'partners':
         ctx['providers'] = [{'p': p, 'usage': partner_usage(p) if p.role == 'publisher' else None,
                              'files': p.files.exclude(status='retired').count()}
                             for p in CdnProvider.objects.all()]
         ctx['new_key'] = request.session.pop('cdn_new_key', None)
     elif tab == 'settings':
+        fees = [Decimal(str(m['fee'])) for m in (N.month_info(n, now) for n in CdnNode.objects.filter(on=True))
+                if m['fee']]
+        ctx['estimate'] = {'boxes': len(fees), 'fee': sum(fees, Decimal(0))}
         ctx['tiers_text'] = '\n'.join(f'{t["gb"]} {t["fee"]}' for t in sorted(ctx['st'].tiers or [], key=lambda t: t['gb']))
     return render(request, 'core/platform/cdn.html', ctx)
 
@@ -125,10 +133,12 @@ def _post(request, tab):
             messages.error(request, 'Pick a month.')
             return back
         messages.success(request, f'{len(made)} payout{"s" if len(made) != 1 else ""} made.')
-    elif a in ('approve', 'paid', 'skip'):
+    elif a in ('approve', 'paid', 'skip', 'pay_anyway'):
         p = get_object_or_404(CdnPayout, pk=request.POST.get('id'))
         if a == 'approve':
             messages.success(request, P.approve(p, request.user))
+        elif a == 'pay_anyway':
+            messages.success(request, P.pay_anyway(p, request.user))
         elif a == 'paid':
             P.mark_paid(p, request.user, request.POST.get('reference'))
             messages.success(request, 'Marked paid.')
@@ -176,4 +186,50 @@ def _post(request, tab):
         st.save()
         _audit(request, None, 'CDN settings', str(st.tiers))
         messages.success(request, 'Saved — boxes see the new tiers at their next sync.')
+    elif a == 'payments':
+        st = CdnSettings.get()
+        was = st.pay_on
+        st.pay_on = request.POST.get('pay_on') == 'on'
+        try:
+            y, m = (int(x) for x in (request.POST.get('pay_from') or '').split('-'))
+            st.pay_from = timezone.datetime(y, m, 1).date()
+        except ValueError:
+            st.pay_from = None
+        st.unpaid_note = (request.POST.get('unpaid_note') or '').strip()[:200]
+        st.save(update_fields=['pay_on', 'pay_from', 'unpaid_note', 'updated_at'])
+        _audit(request, None, 'CDN payments', f'on={st.pay_on} from={st.pay_from}')
+        if st.pay_on and not was:
+            owed = P.unpaid_total()
+            more = ''.join(f' {n} month{"s" if n != 1 else ""} counted while payments were off ({amt} {c}) can be '
+                           f'paid from Payouts.' for c, (n, amt) in owed.items())
+            messages.success(request, 'Boxes are paid for the CDN again from this month.' + more)
+        elif was and not st.pay_on:
+            messages.success(request, 'Payments are off. Boxes keep delivering and every month is still counted — '
+                                      'you can pay any of it later.')
+        else:
+            messages.success(request, 'Saved — boxes see it at their next sync.')
+    elif a == 'node_pay':
+        node = get_object_or_404(CdnNode.objects.select_related('box'), pk=request.POST.get('id'))
+        node.pay_mode = request.POST.get('pay_mode') if request.POST.get('pay_mode') in dict(CdnNode.PAY_MODE) else 'auto'
+        try:
+            node.bonus_pct = max(-90, min(500, int(request.POST.get('bonus_pct') or 0)))
+        except ValueError:
+            node.bonus_pct = 0
+        node.pay_note = (request.POST.get('pay_note') or '').strip()[:200]
+        node.save(update_fields=['pay_mode', 'bonus_pct', 'pay_note'])
+        _audit(request, node.box, 'CDN box pay', f'{node.pay_mode} {node.bonus_pct:+d}% {node.pay_note}')
+        messages.success(request, f'{node.box.name or node.box.appliance_id}: {node.get_pay_mode_display().lower()}'
+                                  + (f', {node.bonus_pct:+d} %' if node.bonus_pct else '') + '.')
+    elif a == 'pay_unpaid':
+        try:
+            y, m = (int(x) for x in request.POST.get('month', '').split('-'))
+            month = timezone.datetime(y, m, 1).date()
+        except ValueError:
+            messages.error(request, 'Pick a month.')
+            return back
+        done = [P.pay_anyway(p, request.user) for p in
+                CdnPayout.objects.filter(month=month, status='unpaid', fee__gt=0).select_related('node__box')]
+        _audit(request, None, 'CDN pay unpaid month', f'{month:%Y-%m} {len(done)}')
+        messages.success(request, f'{len(done)} box{"es" if len(done) != 1 else ""} paid for {month:%B %Y}.'
+                         if done else 'Nothing counted and unpaid that month.')
     return back
