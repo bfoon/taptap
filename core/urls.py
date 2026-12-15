@@ -2,7 +2,7 @@ from django.urls import path
 from . import views, views_business as vb, views_studio as vs, views_wan as vw, views_agents as va, views_auth
 from . import ehs_designs
 from . import ehs_fleet, views_fleet as vfleet, views_ehs_store as vstore
-from . import cdn_api, views_cdn as vcdn
+from . import cdn_api, views_cdn as vcdn, views_easysign as vsign
 from . import print_gps
 from . import views_agent_benefits as vagb
 from . import views_wan_doctor as vdoc
@@ -215,6 +215,10 @@ urlpatterns = [
     path('api/cdn/v1/partner/usage',cdn_api.api_partner_usage,name='cdn_partner_usage'),
     path('cdn/get/<str:oid>/<path:name>',cdn_api.cdn_get,name='cdn_get'), path('cdn/get/<str:oid>',cdn_api.cdn_get,name='cdn_get_bare'),
     path('cdn/origin/<int:pk>/<path:name>',cdn_api.cdn_origin,name='cdn_origin'),
+    # EasySign (core/easysign.py): boxes witness each other's signing ledgers; anybody checks a signed PDF
+    path('platform/boxes/easysign/',vsign.platform,name='platform_easysign'),
+    path('api/easysign/v1/sync',vsign.api_sync,name='easysign_sync'),
+    path('easysign/verify/',vsign.verify,name='easysign_verify'), path('easysign/verify/<str:ref>/',vsign.verify_ref,name='easysign_verify_ref'),
     path('platform/link-relay/',vlr.link_relay,name='platform_link_relay'), path('platform/link-relay/api/',vlr.link_relay_api,name='platform_link_relay_api'),
     path('platform/link-relay/<int:pk>/release/',vlr.link_relay_release,name='platform_link_relay_release'),
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),

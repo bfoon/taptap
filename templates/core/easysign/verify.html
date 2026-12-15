@@ -1,0 +1,50 @@
+{% load static %}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Check a signed document — EasySign · TapTap</title>
+<link href="{% static 'vendor/bootstrap/css/bootstrap.min.css' %}" rel="stylesheet"><link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
+<style>
+body{background:#eef1f4}.es-top{background:#0f172a;color:#fff;padding:.8rem 1rem}.es-top b{color:#2dd4bf}
+.es-wrap{max-width:860px;margin:0 auto;padding:0 12px}.es-card{background:#fff;border-radius:14px;padding:1.1rem 1.2rem;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.es-drop{border:2px dashed #94a3b8;text-align:center;cursor:pointer;display:block}.es-drop:hover,.es-drop.over{border-color:#0f766e;background:#f0fdfa}.es-drop input{display:none}
+.es-verdict{border-radius:16px;padding:1.4rem 1.5rem;display:flex;gap:1.1rem;align-items:flex-start}.es-verdict .ic{font-size:2.6rem;line-height:1}
+.es-verdict h3{font-weight:800;margin:0 0 .25rem}.authentic{background:#dcfce7;color:#14532d}.original,.added{background:#fef3c7;color:#78350f}
+.altered{background:#fee2e2;color:#7f1d1d}.unknown{background:#f1f5f9;color:#334155}
+.es-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;word-break:break-all}
+.es-seal{width:112px;height:112px;border-radius:50%;border:3px solid #0f766e;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#0f766e;position:relative;flex:none}
+.es-seal::before{content:"";position:absolute;inset:6px;border-radius:50%;border:1px dashed #0f766e}.es-seal small{font-size:.55rem;font-weight:800;letter-spacing:.08em}.es-seal b{font-size:1.45rem;line-height:1.1}
+.es-witness{display:flex;flex-wrap:wrap;gap:.35rem}.es-witness span{background:#ccfbf1;color:#115e59;border-radius:999px;padding:.15rem .6rem;font-size:.76rem;font-weight:600}
+</style></head><body>
+<div class="es-top"><span class="fw-bold">Easy<b>Sign</b></span> <span class="opacity-75 small ms-2">checked by TapTap — even when the box that signed it is off</span></div>
+<div class="es-wrap mt-4">
+{% if not by_ref %}
+  <form method="post" enctype="multipart/form-data" class="mb-3">
+    <label class="es-drop es-card" id="drop"><input type="file" name="pdf" accept="application/pdf,.pdf" onchange="this.form.submit()">
+      <i class="bi bi-file-earmark-check fs-1" style="color:#0f766e"></i><div class="fw-bold mt-1">Drop the signed PDF here, or click to choose it</div>
+      <div class="small text-muted">Only its fingerprint is compared; the file is not kept.</div></label>
+  </form>
+  {% if err %}<div class="alert alert-warning">{{ err }}</div>{% endif %}
+  {% if missing %}<div class="es-verdict unknown"><div class="ic"><i class="bi bi-question-circle"></i></div><div><h3>Not known to TapTap</h3><div>No EasySign server gave TapTap a document {{ missing }}.</div></div></div>{% endif %}
+{% endif %}
+{% if verdict or by_ref %}
+  {% if verdict == "authentic" or by_ref %}<div class="es-verdict authentic"><div class="ic"><i class="bi bi-patch-check-fill"></i></div><div>
+    <h3>{% if by_ref %}Signed and sealed{% else %}Authentic — not one byte changed{% endif %}</h3>
+    <div>{% if by_ref %}Document {{ doc.ref }}, signed on {{ doc.box.name|default:doc.box.appliance_id }}. Drop your copy on <a href="{% url 'easysign_verify' %}">the check page</a> to compare it byte for byte.{% else %}This is exactly the PDF {{ doc.ref }} that {{ doc.signers }} {{ doc.signers|pluralize:"person,people" }} signed on {{ doc.completed_at|date:"d M Y" }}.{% endif %}</div></div></div>
+  {% elif verdict == "original" %}<div class="es-verdict original"><div class="ic"><i class="bi bi-file-earmark"></i></div><div><h3>This is the unsigned original</h3><div>It was signed as {{ doc.ref }}; the signed copy is a different file.</div></div></div>
+  {% elif verdict == "added" %}<div class="es-verdict added"><div class="ic"><i class="bi bi-exclamation-triangle"></i></div><div><h3>Signed — but something was added afterwards</h3><div>The signed document {{ doc.ref }} is intact inside this file, but it was added to after signing. What was added is not covered.</div></div></div>
+  {% elif verdict == "altered" %}<div class="es-verdict altered"><div class="ic"><i class="bi bi-x-octagon-fill"></i></div><div><h3>Changed after signing</h3><div>This file says it is {{ doc.ref }}, but it is not the PDF that was signed. Do not rely on it.</div></div></div>
+  {% else %}<div class="es-verdict unknown"><div class="ic"><i class="bi bi-question-circle"></i></div><div><h3>Not signed with EasySign</h3><div>No EasySign server gave TapTap a document with this fingerprint.</div></div></div>{% endif %}
+  {% if sha %}<div class="small text-muted mt-2">Fingerprint of {{ fname }}: <span class="es-mono">{{ sha }}</span></div>{% endif %}
+  {% if doc %}<div class="es-card mt-3 d-flex gap-3 align-items-center flex-wrap">
+    <div class="es-seal"><small>LEDGER BLOCK</small><b>#{{ doc.block.height }}</b><small class="es-mono">{{ doc.block.hash|slice:":8" }}</small></div>
+    <div class="small flex-fill" style="min-width:240px">
+      <div><b>{{ doc.ref }}</b> · signed on <b>{{ doc.box.name|default:doc.box.hostname|default:doc.box.appliance_id }}</b> · {{ doc.completed_at|date:"d M Y H:i" }}</div>
+      <div class="mt-1">{% if proof %}<span class="text-success"><i class="bi bi-diagram-2"></i> Its record is inside block {{ doc.block.height }} (Merkle proof checks)</span>{% endif %}{% if later %} · {{ later }} later block{{ later|pluralize }} build on it{% endif %}</div>
+      <div class="mt-1">{% if taptap %}<i class="bi bi-cloud-check"></i> TapTap holds it since {{ doc.block.received|date:"d M Y H:i" }}{% endif %}</div>
+      <div class="mt-2">{% if witnesses %}Witnessed by {{ witnesses|length }} other EasySign server{{ witnesses|length|pluralize }}:<div class="es-witness mt-1">{% for a, n in witnesses.items %}<span>{{ n }}</span>{% endfor %}</div>{% else %}<span class="text-muted">Waiting for other EasySign servers to witness it.</span>{% endif %}</div>
+      {% for a in alarms %}<div class="text-danger mt-2"><i class="bi bi-exclamation-octagon"></i> {{ a.get_kind_display }} ({{ a.at|date:"d M Y" }}): {{ a.detail }}</div>{% endfor %}
+      <div class="mt-2 text-muted">Signed PDF <span class="es-mono">{{ doc.final_sha }}</span></div>
+    </div></div>{% endif %}
+{% endif %}
+<div class="text-center small text-muted my-4">EasySign runs on EasyHotSpot boxes · TapTap keeps fingerprints, never documents</div>
+</div>
+<script>(function(){var z=document.getElementById("drop");if(!z)return;var i=z.querySelector("input");["dragenter","dragover"].forEach(function(t){z.addEventListener(t,function(e){e.preventDefault();z.classList.add("over")})});["dragleave","drop"].forEach(function(t){z.addEventListener(t,function(e){e.preventDefault();z.classList.remove("over")})});z.addEventListener("drop",function(e){if(e.dataTransfer.files.length){i.files=e.dataTransfer.files;z.closest("form").submit()}})})();</script>
+</body></html>

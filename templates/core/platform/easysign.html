@@ -1,0 +1,62 @@
+{% extends 'core/platform/base.html' %}{% load taptap_extras %}
+{% block title %}EasySign — Platform{% endblock %}{% block heading %}EasySign network{% endblock %}
+{% block extra_head %}<style>
+.es-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.7rem;margin-bottom:1rem}
+.es-tile{background:#fff;border:1px solid #e3e9f0;border-radius:14px;padding:.75rem .95rem}
+.es-tile .k{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:#6b7c8f;font-weight:700}
+.es-tile .v{font-size:1.45rem;font-weight:800;color:#102033;font-variant-numeric:tabular-nums}
+.es-tile.hero{background:linear-gradient(135deg,#0f172a,#0f766e);border:0}.es-tile.hero .k{color:#99f6e4}.es-tile.hero .v{color:#fff}
+.es-tile.bad{background:#fee2e2;border-color:#fecaca}.es-tile.bad .v{color:#b91c1c}
+.es-bar{height:6px;border-radius:3px;background:#e2e8f0;overflow:hidden;min-width:80px}.es-bar span{display:block;height:100%;background:#0f766e}
+.es-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem}
+</style>{% endblock %}
+{% block content %}
+{% include 'core/platform/_ehs_tabs.html' %}
+<p class="text-muted small">Boxes that sign documents with EasySign keep a ledger of every step. TapTap holds their block hashes and the
+  fingerprints of completed documents (never the documents, never names), hands each block to {{ st.witnesses }} other boxes to witness,
+  and raises an alarm when a box shows a history different from the one it gave. Anybody can check a signed PDF at
+  <a href="{% url 'easysign_verify' %}" target="_blank">/easysign/verify/</a>.</p>
+<div class="es-tiles">
+  <div class="es-tile hero"><div class="k">Signing servers</div><div class="v">{{ ov.active }}<small class="fs-6 opacity-75"> / {{ ov.servers }}</small></div></div>
+  <div class="es-tile"><div class="k">Blocks held</div><div class="v">{{ ov.blocks }}</div></div>
+  <div class="es-tile"><div class="k">Witness signatures</div><div class="v">{{ ov.witnesses }}</div></div>
+  <div class="es-tile"><div class="k">Documents</div><div class="v">{{ ov.docs }}</div></div>
+  <div class="es-tile"><div class="k">Not yet witnessed</div><div class="v">{{ ov.unwitnessed }}</div></div>
+  <div class="es-tile {% if ov.alarms %}bad{% endif %}"><div class="k">Alarms</div><div class="v">{{ ov.alarms }}</div></div>
+</div>
+{% if alarms %}<div class="card border-danger mb-3"><div class="card-body">
+  <h6 class="fw-bold text-danger"><i class="bi bi-exclamation-octagon"></i> Alarms</h6>
+  {% for a in alarms %}<div class="small border-top py-1"><b>{{ a.get_kind_display }}</b> · {{ a.at|date:"d M Y H:i" }}{% if a.about %} · <a href="{% url 'platform_box' a.about.pk %}">{{ a.about }}</a>{% elif a.about_aid %} · <span class="es-mono">{{ a.about_aid }}</span>{% endif %}
+    <div>{{ a.detail }}</div></div>{% endfor %}
+</div></div>{% endif %}
+<div class="card mb-3"><div class="card-body">
+  <h6 class="fw-bold"><i class="bi bi-hdd-network"></i> Signing servers</h6>
+  <div class="table-responsive"><table class="table table-sm align-middle small mb-0">
+    <thead><tr><th>Box</th><th>Ledger</th><th>Witnessed by others</th><th>It witnessed</th><th>Documents</th><th>Last sync</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}{% with s=r.s %}<tr>
+      <td><a href="{% url 'platform_box' s.box.pk %}">{{ s.box.name|default:s.box.hostname|default:s.box.appliance_id }}</a><div class="text-muted es-mono">{{ s.box.appliance_id }}</div></td>
+      <td>{{ s.height }} block{{ s.height|pluralize }}{% if s.epoch > 1 %} <span class="badge text-bg-secondary" title="Reinstalled: earlier ledgers are kept">epoch {{ s.epoch }}</span>{% endif %}<div class="es-mono text-muted">{{ s.head|slice:":12" }}</div></td>
+      <td><div class="d-flex align-items-center gap-2"><div class="es-bar"><span style="width:{% if s.height %}{% widthratio r.covered s.height 100 %}{% else %}0{% endif %}%"></span></div>{{ r.covered }}/{{ s.height }}</div></td>
+      <td>{{ s.witnessed }}{% if not s.sentinel %} <span class="text-muted">(off)</span>{% endif %}</td>
+      <td>{{ s.docs }}</td>
+      <td>{% if s.last_sync %}{{ s.last_sync|timesince }} ago{% endif %}{% if not r.online %} <span class="badge text-bg-light">quiet</span>{% endif %}</td>
+      <td>{% if r.alarms %}<span class="badge text-bg-danger">{{ r.alarms }} alarm{{ r.alarms|pluralize }}</span>{% endif %}</td>
+    </tr>{% endwith %}{% empty %}<tr><td colspan="7" class="text-muted">No box signs documents yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div></div>
+<div class="row g-3">
+  <div class="col-lg-7"><div class="card"><div class="card-body">
+    <h6 class="fw-bold"><i class="bi bi-file-earmark-check"></i> Latest documents</h6>
+    {% for d in docs %}<div class="small border-top py-1 d-flex gap-2"><span class="es-mono">{{ d.ref }}</span><span class="flex-fill">{{ d.box.name|default:d.box.appliance_id }} · block {{ d.block.height }} · {{ d.signers }} signer{{ d.signers|pluralize }}</span><span class="text-muted">{{ d.completed_at|date:"d M Y" }}</span></div>
+    {% empty %}<div class="small text-muted">None yet.</div>{% endfor %}
+  </div></div></div>
+  {% if request.user.is_superuser %}<div class="col-lg-5"><div class="card"><div class="card-body">
+    <h6 class="fw-bold"><i class="bi bi-sliders"></i> Settings</h6>
+    <form method="post">{% csrf_token %}
+      <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="on" id="esOn" {% if st.on %}checked{% endif %}><label class="form-check-label" for="esOn">Take blocks and hand them out to be witnessed</label></div>
+      <div class="d-flex align-items-center gap-2 mt-2 small">Each block witnessed by <input class="form-control form-control-sm" style="width:70px" type="number" min="1" max="9" name="witnesses" value="{{ st.witnesses }}"> other boxes</div>
+      <div class="small text-muted mt-2">TapTap's own key (its receipts): <span class="es-mono">{{ st.pub|default:"made at the first block" }}</span></div>
+      <button class="btn btn-sm btn-primary mt-2">Save</button></form>
+  </div></div></div>{% endif %}
+</div>
+{% endblock %}

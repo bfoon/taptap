@@ -1535,3 +1535,5 @@ from .models_fleet import (EhsBox, EhsBoxHelp, EhsBoxHelpMessage, EhsBoxIncident
                            EhsRelease, EhsReleaseReport)
 from .models_cdn import (CdnSettings, CdnProvider, CdnObject, CdnNode, CdnReplica, CdnPath, CdnTicket,  # noqa: E402,F401
                          CdnDay, CdnPayout, CdnCandidate)
+from .models_easysign import (EasySignSettings, EasySignServer, EasySignBlock, EasySignWitness, EasySignDoc,  # noqa: E402,F401
+                              EasySignAlarm)

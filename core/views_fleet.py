@@ -159,6 +159,10 @@ def box_detail(request, pk):
                 _audit(request, box, 'ehs-box.gift', f'{box.appliance_id} {m.key} {days} days ({o.ref})')
                 messages.success(request, f'Gave {days} days of {m.label or m.key} — until {o.ends_at:%d %b %Y}.')
         elif act == 'forget' and request.user.is_superuser:
+            if box.easysign_blocks.exists():
+                messages.error(request, 'This box signed documents with EasySign: its ledger is kept here for good, so '
+                                        'the box cannot be forgotten.')
+                return redirect(box_url(box))
             _audit(request, box, 'ehs-box.forget', box.appliance_id)
             box.delete()
             messages.info(request, 'Forgotten. If the box is still running it appears again at its next check-in.')
