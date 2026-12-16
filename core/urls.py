@@ -1,7 +1,7 @@
 from django.urls import path
 from . import views, views_business as vb, views_studio as vs, views_wan as vw, views_agents as va, views_auth
 from . import ehs_designs
-from . import ehs_fleet, views_fleet as vfleet, views_ehs_store as vstore
+from . import ehs_fleet, ehs_hotfix, views_fleet as vfleet, views_ehs_store as vstore
 from . import cdn_api, views_cdn as vcdn, views_easysign as vsign
 from . import print_gps
 from . import views_agent_benefits as vagb
@@ -207,6 +207,9 @@ urlpatterns = [
     path('platform/boxes/<int:pk>/',vfleet.box_detail,name='platform_box'),
     path('platform/boxes/help/',vfleet.box_help_list,name='platform_box_help_list'), path('platform/boxes/help/<str:ref>/',vfleet.box_help,name='platform_box_help'),
     path('api/fleet/v1/checkin',ehs_fleet.api_checkin,name='fleet_checkin'),
+    path('api/fleet/v1/lifeline',ehs_hotfix.api_lifeline,name='fleet_lifeline'),
+    path('platform/boxes/installs/',vfleet.installs,name='platform_box_installs'),
+    path('platform/boxes/installs/<int:pk>/',vfleet.install_detail,name='platform_box_install'),
     # TapTap CDN (core/cdn.py): boxes lend space, TapTap routes; partners publish
     path('platform/boxes/cdn/',vcdn.cdn,name='platform_cdn'),
     path('api/cdn/v1/sync',cdn_api.api_sync,name='cdn_sync'), path('api/cdn/v1/sources',cdn_api.api_sources,name='cdn_sources'),

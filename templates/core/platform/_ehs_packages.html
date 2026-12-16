@@ -1,0 +1,80 @@
+{# Packages & hotfixes for a box or a stuck install (core/ehs_hotfix.py). Context: pkg, pkg_rows, pkg_suggest, hotfixes, op_labels, recipes, hotfix_key, autopilot #}
+<style>
+.pk-row{display:grid;grid-template-columns:22px 1fr auto;gap:.6rem;align-items:start;padding:.45rem 0;border-bottom:1px solid #f0f3f7}.pk-row:last-child{border-bottom:0}
+.pk-st{font-size:.68rem;font-weight:800;border-radius:999px;padding:.08rem .5rem;white-space:nowrap}
+.pk-st.failed,.pk-st.refused{background:#fdeaea;color:#b42323}.pk-st.building,.pk-st.applying,.pk-st.pending{background:#fff4dc;color:#9a6200}
+.pk-st.skipped,.pk-st.cancelled,.pk-st.expired{background:#eef1f5;color:#5b6b7d}.pk-st.installed,.pk-st.applied{background:#e4f7ee;color:#138453}
+.pk-sug{border:1px dashed #cbd6e2;border-radius:12px;padding:.55rem .7rem;margin-bottom:.45rem;display:flex;gap:.6rem;align-items:center}
+.pk-op .row>div{margin-bottom:.35rem}
+</style>
+<div class="panel mb-3" id="packages"><div class="panel-head"><div><h3>Packages &amp; hotfixes</h3>
+  <p>What would not install on it, and the fixes TapTap sends — signed, applied by the box, reported back</p></div>
+  {% if pkg.core_failed %}<span class="badge text-bg-danger">install stopped: {{ pkg.core_failed|join:", " }}</span>
+  {% elif pkg.failed %}<span class="badge text-bg-warning">{{ pkg.failed|length }} skipped</span>
+  {% elif pkg.building %}<span class="badge text-bg-info">building</span>{% else %}<span class="badge text-bg-success">all installed</span>{% endif %}</div>
+
+  {% if pkg.os %}<p class="small text-secondary mb-2">{{ pkg.os.name|default:pkg.os.id }} · {{ pkg.os.arch }} · last package run {{ pkg.at|default:"—" }} ({{ pkg.run|default:"?" }})</p>{% endif %}
+  {% for r in pkg_rows %}<div class="pk-row">
+    <i class="bi {% if r.state == 'failed' %}bi-x-octagon text-danger{% elif r.state == 'building' %}bi-hammer text-warning{% elif r.state == 'skipped' %}bi-slash-circle text-secondary{% else %}bi-check2-circle text-success{% endif %}"></i>
+    <div><b class="small font-monospace">{{ r.name }}</b> <span class="pk-st {{ r.state }}">{{ r.state }}</span>
+      {% if r.tier == 'core' %}<span class="badge text-bg-danger" style="font-size:.62rem">core</span>{% endif %}
+      {% if r.module %}<span class="small text-secondary">· {{ r.module }}</span>{% endif %}
+      <div class="small">{% if r.reason %}{{ r.reason }}{% endif %}{% if r.via %} · came via {{ r.via }}{% endif %}{% if r.tries %} · {{ r.tries }} tr{{ r.tries|pluralize:"y,ies" }}{% endif %}</div>
+      {% if r.detail %}<details><summary class="small text-secondary">why</summary><pre class="small mb-0" style="white-space:pre-wrap">{{ r.detail }}</pre></details>{% endif %}</div>
+    <span></span></div>
+  {% empty %}<p class="small text-secondary mb-2">{% if pkg %}Nothing failed.{% else %}Every package installed — or the box runs a version from before it could tell.{% endif %}</p>{% endfor %}
+
+  {% if pkg.repos.changes or pkg.repos.disabled %}<details class="mt-2"><summary class="small fw-bold">What the box changed in its repositories</summary><ul class="small mb-0 ps-3">
+    {% for c in pkg.repos.changes %}<li>{{ c.what }} <span class="text-secondary">{{ c.at }}</span></li>{% endfor %}
+    {% for c in pkg.repos.disabled %}<li class="text-warning">switched off {{ c.file }}: {{ c.why }}</li>{% endfor %}</ul></details>{% endif %}
+
+  {% if pkg_suggest %}<h6 class="small fw-bold mt-3 mb-2"><i class="bi bi-magic"></i> TapTap suggests{% if autopilot %} <span class="badge text-bg-primary" title="EHS_HOTFIX_AUTOPILOT=1">autopilot on: safe ones go by themselves</span>{% endif %}</h6>
+    {% for s in pkg_suggest %}<form method="post" class="pk-sug">{% csrf_token %}<input type="hidden" name="action" value="hotfix_suggest"><input type="hidden" name="i" value="{{ forloop.counter0 }}">
+      <div class="flex-grow-1"><b class="small">{{ s.title }}</b><div class="small text-secondary">{{ s.why }}</div></div>
+      <button class="btn btn-sm btn-primary text-nowrap"><i class="bi bi-send"></i> Send</button></form>{% endfor %}{% endif %}
+
+  <details class="mt-3"><summary class="small fw-bold"><i class="bi bi-wrench-adjustable"></i> Build a hotfix</summary>
+    <form method="post" class="pk-op mt-2" id="pkOp">{% csrf_token %}<input type="hidden" name="action" value="hotfix_build">
+      <div class="row g-2">
+        <div class="col-md-6"><select name="op" class="form-select form-select-sm">{% for k, v in op_labels %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><input name="title" class="form-control form-control-sm" placeholder="Title the box shows (optional)"></div>
+        <div class="col-md-4" data-for="alias deb recipe skip unskip pin"><input name="package" class="form-control form-control-sm font-monospace" placeholder="package (e.g. asterisk)"></div>
+        <div class="col-md-4" data-for="apt_source"><input name="name" class="form-control form-control-sm" placeholder="short name (e.g. sangoma)"></div>
+        <div class="col-md-8" data-for="apt_source mirror"><input name="uri" class="form-control form-control-sm font-monospace" placeholder="https://repository/address"></div>
+        <div class="col-md-4" data-for="apt_source"><input name="suites" class="form-control form-control-sm" placeholder="suites (bookworm)"></div>
+        <div class="col-md-4" data-for="apt_source components"><input name="components" class="form-control form-control-sm" placeholder="components (main contrib)"></div>
+        <div class="col-md-4" data-for="apt_source"><input name="arch" class="form-control form-control-sm" placeholder="arch (optional)"></div>
+        <div class="col-md-8" data-for="apt_source"><input name="key_url" class="form-control form-control-sm font-monospace" placeholder="https://… signing key"></div>
+        <div class="col-md-12" data-for="apt_source"><input name="key_fpr" class="form-control form-control-sm font-monospace" placeholder="key fingerprint (40 hex) — the box refuses any other key"></div>
+        <div class="col-md-4" data-for="pin"><input name="release" class="form-control form-control-sm" placeholder="o=Debian Backports"></div>
+        <div class="col-md-4" data-for="pin"><input name="priority" type="number" class="form-control form-control-sm" placeholder="priority ≤ 990"></div>
+        <div class="col-md-8" data-for="alias"><input name="use" class="form-control form-control-sm font-monospace" placeholder="other names, space separated"></div>
+        <div class="col-md-8" data-for="deb"><input name="url" class="form-control form-control-sm font-monospace" placeholder="https://…/package.deb"></div>
+        <div class="col-md-12" data-for="deb"><input name="sha256" class="form-control form-control-sm font-monospace" placeholder="sha256 of the .deb (the box refuses anything else)"></div>
+        <div class="col-md-8" data-for="recipe"><select name="recipe" class="form-select form-select-sm">{% for r in recipes %}<option>{{ r }}</option>{% endfor %}</select></div>
+        <div class="col-md-12" data-for="debconf"><textarea name="lines" rows="3" class="form-control form-control-sm font-monospace" placeholder="package question type value — one per line"></textarea></div>
+        <div class="col-md-8" data-for="disable_source"><input name="file" class="form-control form-control-sm font-monospace" placeholder="file in /etc/apt/sources.list.d/ (e.g. vendor.list)"></div>
+        <div class="col-md-8" data-for="backports retry"><input name="packages" class="form-control form-control-sm font-monospace" placeholder="packages (empty: everything that failed)"></div>
+        <div class="col-12" data-for="apt_source components backports pin alias deb debconf disable_source mirror unskip"><div class="form-check small"><input class="form-check-input" type="checkbox" name="and_retry" id="pkRetry" checked><label class="form-check-label" for="pkRetry">then try the package(s) again</label></div></div>
+      </div>
+      <button class="btn btn-sm btn-dark mt-1"><i class="bi bi-pen"></i> Sign and send</button>
+      <span class="small text-secondary ms-2">Declared operations only — never a script. The box checks TapTap's signature (key <code>{{ hotfix_key|slice:":16" }}…</code>) and every field again.</span>
+    </form>
+    {% if user.is_superuser %}<form method="post" class="mt-2">{% csrf_token %}<input type="hidden" name="action" value="hotfix_json">
+      <textarea name="ops" rows="3" class="form-control form-control-sm font-monospace" placeholder='[{"op":"backports","packages":["mosquitto"]},{"op":"retry","packages":["mosquitto"]}]'></textarea>
+      <div class="d-flex gap-2 mt-1"><input name="title" class="form-control form-control-sm" placeholder="Title"><button class="btn btn-sm btn-outline-dark text-nowrap">Sign &amp; send JSON</button></div></form>{% endif %}
+  </details>
+
+  {% if hotfixes %}<h6 class="small fw-bold mt-3 mb-1">Hotfixes sent</h6>
+    {% for h in hotfixes %}<div class="pk-row"><i class="bi {% if h.auto %}bi-robot{% else %}bi-person{% endif %} text-secondary" title="{% if h.auto %}playbook{% else %}{{ h.created_by.email|default:'staff' }}{% endif %}"></i>
+      <div><span class="font-monospace small">{{ h.ref }}</span> <span class="pk-st {{ h.state }}">{{ h.get_state_display }}</span> <b class="small">{{ h.title }}</b>
+        <div class="small text-secondary">{{ h.created_at|date:"d M H:i" }}{% if h.delivered_at %} · taken {{ h.delivered_at|date:"d M H:i" }}{% endif %}{% if h.done_at %} · done {{ h.done_at|date:"d M H:i" }}{% endif %}{% if h.detail %} · {{ h.detail }}{% endif %}</div>
+        {% if h.steps %}<ul class="small mb-0 ps-3">{% for x in h.steps %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}</div>
+      {% if h.state == 'pending' %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="hotfix_cancel"><input type="hidden" name="ref" value="{{ h.ref }}"><button class="btn btn-sm btn-link text-danger p-0">cancel</button></form>{% else %}<span></span>{% endif %}
+    </div>{% endfor %}{% endif %}
+</div>
+<script>
+(function(){var f=document.getElementById('pkOp');if(!f)return;
+  function show(){var k=f.op.value;f.querySelectorAll('[data-for]').forEach(function(el){el.style.display=el.dataset.for.split(' ').indexOf(k)>=0?'':'none'})}
+  f.op.addEventListener('change',show);show()})();
+</script>

@@ -123,6 +123,9 @@ def box_detail(request, pk):
             _audit(request, box, 'ehs-box.check-updates', box.appliance_id)
             messages.success(request, 'Asked. The box looks for updates at its next check-in (within 10 minutes) — '
                                       'from its own update source, as always.')
+        elif act and act.startswith('hotfix_'):
+            _hotfix_post(request, box, act)
+            return redirect(box_url(box) + '#packages')
         elif act == 'note':
             box.note = request.POST.get('note', '')[:300]
             box.save(update_fields=['note'])
@@ -177,7 +180,7 @@ def box_detail(request, pk):
         'incidents': box.incidents.all()[:15],
         'inc_summary': {'freezes': box.incidents.filter(kind='hardware', hw__in=('lockup', 'stall'),
                                                         started_at__gte=now - timezone.timedelta(days=30)).count()},
-        'flag': ip_geo.flag(box.geo_cc), **_store(request, box)})
+        'flag': ip_geo.flag(box.geo_cc), **_packages_ctx(box, box.packages or {}), **_store(request, box)})
 
 
 def _store(request, box):
@@ -242,3 +245,100 @@ def box_help(request, ref):
         'health': health, 'hbox': health.get('box') or {}, 'hupd': health.get('updates') or {},
         'alerts': health.get('alerts') or [], 'htap': health.get('taptap') or {}, 'help_open': F.open_count(),
         'others': hr.box.help_requests.exclude(pk=hr.pk).order_by('-updated_at')[:5]})
+
+
+# ─────────────────────────── packages & hotfixes (core/ehs_hotfix.py)
+def _packages_ctx(target, report):
+    from . import ehs_hotfix as HF
+    return {'pkg': report, 'pkg_rows': HF.view_rows(report), 'pkg_suggest': HF.suggest(report),
+            'hotfixes': target.hotfixes.select_related('created_by')[:15] if target.pk else [],
+            'op_labels': sorted(HF.OP_LABEL.items(), key=lambda x: x[1]), 'recipes': sorted(HF.RECIPES),
+            'hotfix_key': HF.public_key(), 'autopilot': HF.AUTOPILOT}
+
+
+def _hotfix_post(request, target, act):
+    """One POST from the Packages panel of a box or an install."""
+    from . import ehs_hotfix as HF
+    from .models_fleet import EhsBox
+    who = target.appliance_id if isinstance(target, EhsBox) else f'install {target.install_id[:12]}'
+    p = request.POST
+    try:
+        if act == 'hotfix_suggest':
+            report = target.packages if isinstance(target, EhsBox) else target.report
+            sug = HF.suggest(report or {})
+            i = int(p.get('i', -1))
+            if not 0 <= i < len(sug):
+                raise HF.HotfixError('That suggestion is gone — the box reported again. Look at the list once more.')
+            hf = HF.create(target, sug[i]['ops'], title=sug[i]['title'], user=request.user, packages=sug[i]['packages'])
+        elif act == 'hotfix_build':
+            kind = p.get('op', '')
+            op = {'op': kind}
+            for f in ('package', 'name', 'uri', 'suites', 'components', 'key_url', 'key_fpr', 'arch', 'release',
+                      'priority', 'use', 'url', 'sha256', 'recipe', 'lines', 'file', 'packages'):
+                if p.get(f, '').strip():
+                    op[f] = p[f].strip()
+            if kind == 'components' and 'components' in op:
+                op['components'] = op['components'].split()
+            ops = [op]
+            if p.get('and_retry') and kind not in ('retry', 'rerun_install', 'skip', 'recipe'):
+                ops.append({'op': 'retry', 'packages': p.get('package', '').split() or 'failed'})
+            hf = HF.create(target, ops, title=p.get('title', ''), user=request.user)
+        elif act == 'hotfix_json':
+            if not request.user.is_superuser:
+                return HttpResponseForbidden('Superusers only.')
+            import json
+            try:
+                ops = json.loads(p.get('ops', '[]'))
+            except ValueError:
+                raise HF.HotfixError('That is not JSON.') from None
+            hf = HF.create(target, ops, title=p.get('title', ''), user=request.user)
+        elif act == 'hotfix_cancel':
+            hf = get_object_or_404(target.hotfixes, ref=p.get('ref', ''))
+            HF.cancel(hf, request.user)
+            messages.info(request, f'{hf.ref} cancelled (if the box has not taken it already).')
+            _audit(request, target if isinstance(target, EhsBox) else None, 'ehs-hotfix.cancel', f'{who} {hf.ref}')
+            return None
+        else:
+            return None
+    except HF.HotfixError as e:
+        messages.error(request, str(e))
+        return None
+    _audit(request, target if isinstance(target, EhsBox) else None, 'ehs-hotfix.send',
+           f'{who} {hf.ref}: {hf.title}')
+    messages.success(request, f'{hf.ref} signed and waiting: the box takes it at its next check-in '
+                              f'({"within 5 minutes — its lifeline" if not isinstance(target, EhsBox) else "within 10 minutes"}) '
+                              'and reports back how it went.')
+    return None
+
+
+@agent_required
+def installs(request):
+    from .models_fleet import EhsInstall
+    now = timezone.now()
+    show = request.GET.get('show', 'stuck')
+    qs = EhsInstall.objects.annotate(open_fix=Count('hotfixes', filter=Q(hotfixes__state__in=('pending', 'applying'))))
+    if show == 'stuck':
+        qs = qs.filter(last_seen__gte=now - timezone.timedelta(days=2))
+    return render(request, 'core/platform/box_installs.html', {
+        'items': qs.order_by('-last_seen')[:300], 'show': show, 'now': now,
+        'quiet_after': now - timezone.timedelta(minutes=20)})
+
+
+@agent_required
+def install_detail(request, pk):
+    from .models_fleet import EhsInstall
+    inst = get_object_or_404(EhsInstall, pk=pk)
+    if request.method == 'POST':
+        act = request.POST.get('action', '')
+        if act.startswith('hotfix_'):
+            r = _hotfix_post(request, inst, act)
+            if r is not None:
+                return r
+        elif act == 'note':
+            inst.note = request.POST.get('note', '')[:300]
+            inst.save(update_fields=['note'])
+        return redirect('platform_box_install', pk=inst.pk)
+    now = timezone.now()
+    return render(request, 'core/platform/box_install.html', {
+        'inst': inst, 'online': inst.last_seen >= now - timezone.timedelta(minutes=20),
+        **_packages_ctx(inst, inst.report or {})})

@@ -55,6 +55,9 @@ class EhsBox(models.Model):
     last_seen = models.DateTimeField(db_index=True)
     went_offline_at = models.DateTimeField(null=True, blank=True)
     checkins = models.PositiveIntegerField(default=0)
+    packages = models.JSONField(default=dict, blank=True,
+                                help_text="The box's package report: what would not install and why (core/ehs_hotfix.py)")
+    packages_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['-last_seen']
@@ -277,3 +280,73 @@ class EhsReleaseReport(models.Model):
     class Meta:
         ordering = ['-at']
         constraints = [models.UniqueConstraint(fields=['release', 'box'], name='ehs_release_report_once')]
+
+
+class EhsInstall(models.Model):
+    """An EasyHotSpot install that could not finish (a package the box cannot run without would not install): its
+    "lifeline" (packaging/ehs-pkg.py lifeline on the box) checks in every 5 minutes with the package report, so
+    support — or the playbook — can send a hotfix and the box finishes by itself (core/ehs_hotfix.py)."""
+    install_id = models.CharField(max_length=32, unique=True, help_text="sha256 of the box's lifeline token (32 hex)")
+    machine = models.CharField(max_length=32, blank=True, help_text='sha256 of its /etc/machine-id (32 hex)')
+    hostname = models.CharField(max_length=63, blank=True)
+    os = models.JSONField(default=dict, blank=True)
+    stage = models.CharField(max_length=20, blank=True, help_text='packages · app · configured')
+    report = models.JSONField(default=dict, blank=True)
+    ip = models.CharField(max_length=64, blank=True)
+    note = models.CharField(max_length=300, blank=True)
+    checkins = models.PositiveIntegerField(default=0)
+    first_seen = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(db_index=True)
+
+    class Meta:
+        ordering = ['-last_seen']
+
+    def __str__(self):
+        return f'{self.hostname or self.install_id[:12]} (install)'
+
+    @property
+    def os_name(self):
+        return (self.os or {}).get('name') or f"{(self.os or {}).get('id', '')} {(self.os or {}).get('version', '')}"
+
+
+class EhsHotfix(models.Model):
+    """A package fix TapTap sends a box (or an install on its lifeline): declared operations — never a script —
+    signed with TapTap's hotfix key, applied by packaging/ehs-pkg.py, which reports back how it went."""
+    STATES = [('pending', 'Waiting for the box'), ('applying', 'The box is applying it'), ('applied', 'Applied'),
+              ('failed', 'Failed on the box'), ('refused', 'Refused by the box'), ('cancelled', 'Cancelled'),
+              ('expired', 'Expired before the box took it')]
+    ref = models.CharField(max_length=16, unique=True)
+    box = models.ForeignKey(EhsBox, null=True, blank=True, on_delete=models.CASCADE, related_name='hotfixes')
+    install = models.ForeignKey(EhsInstall, null=True, blank=True, on_delete=models.CASCADE, related_name='hotfixes')
+    title = models.CharField(max_length=160)
+    ops = models.JSONField(default=list)
+    payload = models.JSONField(default=dict, help_text='Exactly what the box gets, signed')
+    packages = models.JSONField(default=list, blank=True, help_text='The packages it is for')
+    state = models.CharField(max_length=10, choices=STATES, default='pending', db_index=True)
+    detail = models.CharField(max_length=500, blank=True)
+    steps = models.JSONField(default=list, blank=True)
+    still_failed = models.JSONField(default=list, blank=True)
+    auto = models.BooleanField(default=False, help_text="Sent by TapTap's playbook, not by a person")
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    delivered_at = models.DateTimeField(null=True, blank=True, help_text='First sent with an answer to the box')
+    done_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.ref}: {self.title}'
+
+    @property
+    def open(self):
+        return self.state in ('pending', 'applying')
+
+
+class EhsHotfixKey(models.Model):
+    """TapTap's Ed25519 hotfix signing key, made on first use when EHS_HOTFIX_SIGNING_KEY is not set. Boxes pin its
+    public half; changing it means every box must be told the new one (ship packaging/taptap-hotfix.pub)."""
+    private = models.CharField(max_length=64)
+    public = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)

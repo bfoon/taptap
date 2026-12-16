@@ -1,0 +1,27 @@
+{% extends 'core/platform/base.html' %}
+{% block title %}{{ inst.hostname|default:"Install" }} — stuck install{% endblock %}{% block heading %}{{ inst.hostname|default:"An EasyHotSpot install" }}{% endblock %}
+{% block content %}
+{% with tab='installs' %}{% include 'core/platform/_ehs_tabs.html' %}{% endwith %}
+<p class="mb-3"><a href="{% url 'platform_box_installs' %}"><i class="bi bi-arrow-left"></i> Stuck installs</a></p>
+<div class="row g-3">
+  <div class="col-xl-7">{% include 'core/platform/_ehs_packages.html' %}</div>
+  <div class="col-xl-5">
+    <div class="panel mb-3"><div class="panel-head"><div><h3>The install</h3><p>As its lifeline last told</p></div>
+      {% if online %}<span class="badge text-bg-success">on its lifeline</span>{% else %}<span class="badge text-bg-secondary">quiet</span>{% endif %}</div>
+      <dl class="row small mb-0">
+        <dt class="col-4">System</dt><dd class="col-8">{{ inst.os_name }} · {{ inst.os.arch }}</dd>
+        <dt class="col-4">Host name</dt><dd class="col-8">{{ inst.hostname|default:"—" }}</dd>
+        <dt class="col-4">Stopped at</dt><dd class="col-8">{{ inst.stage|default:"?" }} <span class="text-secondary">(packages → app → configured)</span></dd>
+        <dt class="col-4">Address</dt><dd class="col-8">{{ inst.ip }}</dd>
+        <dt class="col-4">Lifeline</dt><dd class="col-8 font-monospace">{{ inst.install_id }}</dd>
+        <dt class="col-4">Seen</dt><dd class="col-8">{{ inst.checkins }}× since {{ inst.first_seen|date:"d M H:i" }}, last {{ inst.last_seen|timesince }} ago</dd>
+      </dl>
+      <p class="small text-secondary mt-2 mb-0">When a hotfix gets its core packages in, the box finishes the install by itself (<code>install.sh --repair</code>), its lifeline goes quiet and it appears on the map.</p>
+    </div>
+    <form method="post" class="panel">{% csrf_token %}<input type="hidden" name="action" value="note">
+      <div class="panel-head"><div><h3>Staff note</h3></div></div>
+      <textarea name="note" class="form-control form-control-sm" rows="2" maxlength="300">{{ inst.note }}</textarea>
+      <button class="btn btn-sm btn-primary mt-2">Save</button></form>
+  </div>
+</div>
+{% endblock %}

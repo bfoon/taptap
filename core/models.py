@@ -1532,7 +1532,7 @@ from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceRele
 from .models_wifi_lock import MemberWifiLock, MemberWifiPlace, MemberWifiSighting, PlanWifiLock  # noqa: E402,F401
 from .models_family_roam import MemberRoamSetting, MemberRoamUsage, PlanRoamRule  # noqa: E402,F401
 from .models_fleet import (EhsBox, EhsBoxHelp, EhsBoxHelpMessage, EhsBoxIncident, EhsModule, EhsModuleOrder,  # noqa: E402,F401
-                           EhsRelease, EhsReleaseReport)
+                           EhsRelease, EhsReleaseReport, EhsInstall, EhsHotfix, EhsHotfixKey)
 from .models_cdn import (CdnSettings, CdnProvider, CdnObject, CdnNode, CdnReplica, CdnPath, CdnTicket,  # noqa: E402,F401
                          CdnDay, CdnPayout, CdnCandidate)
 from .models_easysign import (EasySignSettings, EasySignServer, EasySignBlock, EasySignWitness, EasySignDoc,  # noqa: E402,F401

@@ -6,6 +6,7 @@
 <nav class="ehs-tabs">
   <a href="{% url 'platform_boxes' %}" class="{% if tab == 'map' %}on{% endif %}"><i class="bi bi-globe2"></i> Map</a>
   <a href="{% url 'platform_box_help_list' %}" class="{% if tab == 'help' %}on{% endif %}"><i class="bi bi-life-preserver"></i> Help</a>
+  <a href="{% url 'platform_box_installs' %}" class="{% if tab == 'installs' %}on{% endif %}"><i class="bi bi-tools"></i> Installs</a>
   <a href="{% url 'platform_cdn' %}" class="{% if tab == 'cdn' %}on{% endif %}"><i class="bi bi-diagram-3"></i> CDN</a>
   <a href="{% url 'platform_easysign' %}" class="{% if tab == 'easysign' %}on{% endif %}"><i class="bi bi-pen"></i> EasySign</a>
   {% if request.user.is_superuser %}

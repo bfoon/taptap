@@ -1,0 +1,25 @@
+{% extends 'core/platform/base.html' %}
+{% block title %}Stuck installs — Platform{% endblock %}{% block heading %}EasyHotSpot installs that could not finish{% endblock %}
+{% block extra_head %}<style>
+.bh-row{display:grid;grid-template-columns:auto 1fr auto;gap:.9rem;align-items:center;padding:.8rem .4rem;border-bottom:1px solid #eef1f5;text-decoration:none;color:inherit}
+.bh-row:hover{background:#f7f9fb}.bh-row:last-child{border-bottom:0}.bh-row b{display:block}.bh-row small{color:#6b7c8f}
+.bh-ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:1.1rem;background:#fdeaea;color:#b42323}.bh-ic.quiet{background:#eef1f5;color:#5b6b7d}
+</style>{% endblock %}
+{% block content %}
+{% with tab='installs' %}{% include 'core/platform/_ehs_tabs.html' %}{% endwith %}
+<div class="panel">
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+    <a href="?show=stuck" class="btn btn-sm {% if show == 'stuck' %}btn-dark{% else %}btn-light{% endif %}">Last 2 days</a>
+    <a href="?show=all" class="btn btn-sm {% if show == 'all' %}btn-dark{% else %}btn-light{% endif %}">All</a>
+    <span class="ms-auto small text-secondary">A box whose install stopped on a package it cannot run without keeps a lifeline to TapTap (every 5 minutes) until a hotfix lets it finish. Once it finishes, it shows on the map like any box.</span>
+  </div>
+  {% for i in items %}
+  <a class="bh-row" href="{% url 'platform_box_install' i.pk %}">
+    <span class="bh-ic {% if i.last_seen < quiet_after %}quiet{% endif %}"><i class="bi bi-tools"></i></span>
+    <span><b>{{ i.hostname|default:i.install_id|truncatechars:40 }} <span class="small text-secondary fw-normal">{{ i.os_name }}</span></b>
+      <small>needs: {{ i.report.core_failed|join:", "|default:"—" }}{% if i.report.failed %} · skipped: {{ i.report.failed|join:", "|truncatechars:80 }}{% endif %} · stage {{ i.stage|default:"?" }} · {{ i.ip }}{% if i.open_fix %} · <b class="d-inline text-warning">a fix is on its way</b>{% endif %}</small></span>
+    <span class="text-end small text-secondary">{% if i.last_seen < quiet_after %}quiet since {{ i.last_seen|date:"d M H:i" }}<br>(finished, or off){% else %}on its lifeline<br>{{ i.last_seen|timesince }} ago{% endif %}</span>
+  </a>
+  {% empty %}<p class="text-secondary small p-3 mb-0">No install is stuck. 🎉</p>{% endfor %}
+</div>
+{% endblock %}

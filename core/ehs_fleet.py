@@ -12,8 +12,10 @@ box):
      private: true            (the owner switched the check-in off: only help travels, the box stays off the map)
      help: [{id, category, urgent, message, contact: {name, phone, email}, page, health, by, at, status}],
      msgs: [{id, req, body, by, at}],   got: [support message ids the box has]}
+     pkg: {packages: {name: {state, tier, reason, detail, …}}, failed, core_failed, building, repos, hotfixes: {…}}
     → {ok, now, next, box: {name, place, status}, check_updates,
-       acked: {help: [ids], msgs: [ids]}, help: [{id, ref, status, messages: [{id, body, by, at}]}]}
+       acked: {help: [ids], msgs: [ids], hotfix: ["<ref>:<state>"]}, help: [{id, ref, status, messages: [{id, body, by, at}]}],
+       hotfixes: [signed package hotfixes — core/ehs_hotfix.py], hotfix_pub: TapTap's hotfix key}
 
 Trust: the first check-in of an appliance id pins its key; later ones must be signed with it. A box that comes back
 with a new key (reinstalled) is accepted when it shows the Link token of the router it belongs to, or once the old
@@ -244,6 +246,9 @@ def checkin(request):
         _note_box(box, data, ip, now, token_router, head)
         S.absorb_box(box, data, now)
         box.save()
+        from . import ehs_hotfix as HF               # packages that would not install, and TapTap's fixes for them
+        hf_acked, hotfixes = HF.take_box(box, data, now)
+        EhsBox.objects.filter(pk=box.pk).update(packages=box.packages, packages_at=box.packages_at)
         acked, hl = _take_help(box, data, now)
         new_orders = S.take_orders(box, data.get('orders'), now)
         if new_orders:                      # an owner paid in TapTap CDN credit: it pays the modules first
@@ -264,11 +269,14 @@ def checkin(request):
     S.after_orders(new_orders)
     if not box.private and (box.geo_ip != box.ip or box.geo_at is None or box.geo_at < now - GEO_MAX_AGE):
         _geolocate_soon(box)
-    open_help = box.help_requests.exclude(status='solved').exists() or S.has_pending(box)
+    open_help = box.help_requests.exclude(status='solved').exists() or S.has_pending(box) or bool(hotfixes) or \
+        box.hotfixes.filter(state='applying').exists()          # a hotfix under way: hear how it went within a minute
+    acked['hotfix'] = hf_acked
     return {'ok': True, 'now': int(time.time()), 'next': EVERY_HELP if open_help else EVERY,
             'box': {'name': box.name, 'place': place_text(box), 'status': '' if box.private else VERDICT_LABEL.get(box.verdict, '')},
             'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now),
-            'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now)}
+            'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now),
+            'hotfixes': hotfixes, 'hotfix_pub': HF.public_key()}
 
 
 INCIDENT_REF = re.compile(r'^[\w.-]{1,40}$')

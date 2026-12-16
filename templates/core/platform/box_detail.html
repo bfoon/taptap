@@ -100,6 +100,7 @@
       <div class="mt-2">{% for w in st.wans %}<span class="bx-wan"><i class="{% if w.up %}up{% endif %}"></i>{{ w.name }}</span>{% empty %}<span class="small text-secondary">No internet links reported.</span>{% endfor %}</div>
       {% if st.tz or st.os %}<p class="small text-secondary mt-2 mb-0">{{ st.tz }} · {{ st.os }}</p>{% endif %}
     </div>
+    {% include 'core/platform/_ehs_packages.html' %}
     {% with es=box.easysign %}{% if es %}<div class="panel mb-3" id="easysign"><div class="panel-head"><div><h3>EasySign</h3><p>Its signing ledger, as TapTap holds it</p></div>
       <a class="small" href="{% url 'platform_easysign' %}">Network</a></div>
       <div class="small">{{ es.height }} block{{ es.height|pluralize }}{% if es.epoch > 1 %} (ledger {{ es.epoch }}: it was reinstalled){% endif %} · {{ es.docs }} document{{ es.docs|pluralize }} · it witnessed {{ es.witnessed }} block{{ es.witnessed|pluralize }} of other boxes{% if not es.sentinel %} (sentinel off){% endif %}</div>
