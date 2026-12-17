@@ -190,12 +190,27 @@ def forward_snippet(business, base, router_id=None):
 
 
 # ───────────────────────────── routers ─────────────────────────────
-def routeros_script(business):
+def _box_targets(business):
+    """{name: TapTap forward URL} for an EasyHotSpot box: the box records where each name leads (ehs-go=…) and
+    sends phones there itself, so a name that leads to a web page works without TapTap's page on the router."""
+    base = (getattr(settings, 'SITE_URL', '') or '').rstrip('/')
+    return alias_map(business, base) if base.startswith(('http://', 'https://')) else {}
+
+
+def routeros_script(business, router=None):
     """Replace this business's login addresses on a router: one static DNS entry per active address,
-    pointing at the router's hotspot address; walled garden for "another web page" sites."""
+    pointing at the router's hotspot address; walled garden for "another web page" sites.
+    On an EasyHotSpot box each entry also carries where it leads (ehs-go=…; a real RouterOS never gets it)."""
     from .agent import rs
     c = rs(COMMENT)
     names = [a.name for a in business.login_addresses.filter(active=True) if check_name(a.name)['ok']]
+    go = {}
+    if router is not None:
+        try:
+            from .ehs_designs import is_box
+            go = _box_targets(business) if is_box(router) else {}
+        except Exception:  # noqa: BLE001
+            go = {}
     hosts = sorted({urlsplit(a.custom_url).hostname for a in business.login_addresses.filter(active=True, destination='custom')
                     if a.custom_url.startswith('https://') and urlsplit(a.custom_url).hostname})
     lines = [':local hip ""',
@@ -208,7 +223,8 @@ def routeros_script(business):
     if names:
         lines.append(':if ([:len $hip] = 0) do={ :error "TapTap: no hotspot address found on this router" }')
         for n in names:
-            lines.append(f':do {{ /ip dns static add name={rs(n)} address=$hip ttl=5m comment={c} }} '
+            extra = f' ehs-go={rs(go[n])}' if go.get(n) else ''
+            lines.append(f':do {{ /ip dns static add name={rs(n)} address=$hip ttl=5m comment={c}{extra} }} '
                          f'on-error={{ :log warning ("TapTap: could not add login address " . {rs(n)}) }}')
     for h in hosts:
         lines.append(f':do {{ /ip hotspot walled-garden add dst-host={rs(h)} comment={c} }} on-error={{}}')
@@ -219,7 +235,7 @@ def routeros_script(business):
 
 def link_body(cmd, url, check, nonce_value):
     """TapTap Link command 'login_addresses' — built from the current list when the router picks it up."""
-    return '{ ' + routeros_script(cmd.router.business) + ' }'
+    return '{ ' + routeros_script(cmd.router.business, cmd.router) + ' }'
 
 
 def push(business, user=None, routers=None):
