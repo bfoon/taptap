@@ -223,14 +223,40 @@ def normalize_wireguard_key(value: str) -> str:
     return value if len(decoded) == 32 else ""
 
 
+def public_from_private(private_key: str) -> str:
+    """The WireGuard public key of a private key, in Python (the same as `wg pubkey`)."""
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        raw = base64.b64decode(str(private_key or "").strip(), validate=True)
+        if len(raw) != 32:
+            return ""
+        pub = X25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        return base64.b64encode(pub).decode()
+    except Exception:
+        return ""
+
+
 def server_public_key() -> str:
+    """The tunnel server's public key: TAPTAP_WG_PUBLIC_KEY, the tunnel manager's server.pub — or worked out from
+    TAPTAP_WG_PRIVATE_KEY / server.key, so the web side never waits on the manager for something it can compute."""
     env_key = normalize_wireguard_key(os.getenv("TAPTAP_WG_PUBLIC_KEY", ""))
     if env_key:
         return env_key
     try:
-        return normalize_wireguard_key(WG_PUBLIC_FILE.read_text().strip())
+        key = normalize_wireguard_key(WG_PUBLIC_FILE.read_text().strip())
+        if key:
+            return key
     except Exception:
-        return ""
+        pass
+    private = os.getenv("TAPTAP_WG_PRIVATE_KEY", "").strip()
+    if not private:
+        try:
+            private = WG_PRIVATE_FILE.read_text().strip()
+        except Exception:
+            private = ""
+    return normalize_wireguard_key(public_from_private(private)) if private else ""
 
 
 def _allocate_ip(router_id: int) -> str:
@@ -753,11 +779,20 @@ def ensure_server_identity():
     elif WG_PRIVATE_FILE.exists():
         private_key = WG_PRIVATE_FILE.read_text().strip()
     else:
-        private_key = _run(["wg", "genkey"]).stdout.strip()
+        try:
+            private_key = _run(["wg", "genkey"]).stdout.strip()
+        except Exception:                 # no wireguard-tools: the same key, made in Python
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+            private_key = base64.b64encode(X25519PrivateKey.generate().private_bytes(
+                serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                serialization.NoEncryption())).decode()
         WG_PRIVATE_FILE.write_text(private_key + "\n")
         os.chmod(WG_PRIVATE_FILE, 0o600)
 
-    public_key = _run(["wg", "pubkey"], input_text=private_key + "\n").stdout.strip()
+    public_key = public_from_private(private_key)
+    if not public_key:
+        public_key = _run(["wg", "pubkey"], input_text=private_key + "\n").stdout.strip()
     if not normalize_wireguard_key(public_key):
         raise RuntimeError("Could not generate a valid WireGuard server public key")
 

@@ -66,8 +66,10 @@ services:
       - sh
       - -c
       - >
-        until python manage.py migrate --check >/dev/null 2>&1;
-        do echo 'tunnel: waiting for database migrations...'; sleep 5; done;
+        python manage.py tunnel_key || echo 'tunnel: could not write the server key yet';
+        n=0;
+        until python manage.py migrate --check >/dev/null 2>&1 || [ $$n -ge 24 ];
+        do echo 'tunnel: waiting for database migrations...'; n=$$((n+1)); sleep 5; done;
         exec python manage.py run_tunnel_manager
 
 volumes:
