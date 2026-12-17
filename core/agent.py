@@ -774,6 +774,15 @@ def command_body(cmd):
     """
     body = _catalogue_body(cmd)
     p, k = cmd.params or {}, cmd.kind
+    if k in ('hotspot_users', 'hotspot_users_heal'):
+        try:   # an EasyHotSpot box: members stay members, plans their price, vouchers their batch (core/ehs_sync.py)
+            from .ehs_sync import align_lines
+            more = align_lines(cmd)
+        except Exception:
+            logger.info('box alignment lines for %s', getattr(cmd, 'router', None), exc_info=True)
+            more = []
+        if more:
+            body = (body if body and body != ':nothing' else ':nothing') + '; ' + '; '.join(more)
     if k in PROFILE_KINDS:
         try:
             from .sticky import member_profile_lines

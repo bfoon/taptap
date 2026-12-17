@@ -191,3 +191,63 @@ def batch_for(router, bid, row, voucher=None, memo=None):
     if memo is not None:
         memo[key] = batch
     return batch
+
+
+# ───────────────────────────────────────── TapTap → the box: members, plans, batches ─────────────────────────────────────────
+
+def _q(v):
+    from .agent import rs
+    return rs(str(v if v is not None else ''))
+
+
+def _amount(v):
+    try:
+        return f'{Decimal(str(v or 0)):.2f}'
+    except (InvalidOperation, ValueError):
+        return '0.00'
+
+
+def align_lines(cmd):
+    """Extra lines, for an EasyHotSpot box only, after TapTap writes hotspot users and profiles: what the box needs to
+    keep them the way TapTap does — a member is a member (ehs-kind=member, their name and phone), a plan keeps
+    its price and name, a voucher its batch and price (ehs-batch …). A MikroTik never gets them (no RouterOS has
+    these fields); the box files them (apps/taptap/align.py there). Each line on its own: one that fails costs
+    nothing else."""
+    from .ehs_designs import is_box
+    from .member_plan_prices import member_plan_for
+    from .models import Voucher, VoucherPlan
+    router = cmd.router
+    if not is_box(router):
+        return []
+    p = cmd.params or {}
+    lines = []
+    for prof in p.get('profiles', []):
+        name = str(prof.get('name') or '')
+        if not name:
+            continue
+        mp = member_plan_for(router.business, name)
+        if mp is not None:
+            kv = {'ehs-kind': 'member', 'ehs-label': mp.name, 'ehs-price': _amount(mp.price)}
+        else:
+            vp = (VoucherPlan.objects.filter(business=router.business, mikrotik_profile_name=name).first()
+                  or VoucherPlan.objects.filter(business=router.business, name=name).first())
+            if vp is None:
+                continue
+            kv = {'ehs-kind': 'voucher', 'ehs-label': vp.name, 'ehs-price': _amount(vp.price)}
+        lines.append(f':do {{ /ip hotspot user profile set [find name={_q(name)}] '
+                     + ' '.join(f'{k}={_q(v)}' for k, v in kv.items()) + ' } on-error={}')
+    codes = [str(u.get('n')) for u in p.get('users', []) if u.get('n')]
+    if codes:
+        vs = Voucher.objects.filter(business=router.business, code__in=codes).select_related('batch')
+        for v in vs:
+            kv = {'ehs-kind': 'member' if v.is_member else 'voucher', 'ehs-price': _amount(v.price)}
+            if v.customer_name:
+                kv['ehs-customer'] = v.customer_name[:120]
+            if v.customer_phone:
+                kv['ehs-phone'] = v.customer_phone[:30]
+            if v.batch_id and not v.is_member:
+                kv.update({'ehs-batch': v.batch_id, 'ehs-batch-name': (v.batch.name or '')[:80],
+                           'ehs-batch-size': v.batch.quantity})
+            lines.append(f':do {{ /ip hotspot user set [find name={_q(v.code)}] '
+                         + ' '.join(f'{k}={_q(x)}' for k, x in kv.items()) + ' } on-error={}')
+    return lines
