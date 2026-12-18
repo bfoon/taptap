@@ -40,6 +40,35 @@ class LinkRelayTests(TestCase):
         self.assertTrue(self.post('release', {'device': 'phone-1'}).json()['released'])
         self.assertEqual(LinkRelayPair.objects.count(), 1)
 
+    def test_a_box_without_a_working_token_proves_itself_with_its_fleet_key(self):
+        """TapTap K, 18 Dec 2026: the MikroTik's own TapTap script claimed the router, the box's Link token was
+        cancelled, and its phone app could not get relay ports — the box's signed fleet identity is enough."""
+        import time
+        from core.models_appliance import ApplianceClaim
+        from core.models_fleet import EhsBox
+        from core.tests.test_ehs_fleet import AID, Box
+        box = Box()
+
+        def signed(path, device='phone-7', key=box, **over):
+            body = {'device': device, 'aid': AID, 'pub': box.pub, 'ts': int(time.time()), **over}
+            raw = key.raw(body)
+            return self.client.post('/api/appliance/v1/link-relay/' + path, raw, content_type='application/json',
+                                    HTTP_X_EHS_SIGNATURE=key.sign(raw), HTTP_AUTHORIZATION='Bearer ttl_cancelled')
+        self.assertEqual(signed('alloc').json()['code'], 'unknown_box')            # never checked in
+        ehs = EhsBox.objects.create(appliance_id=AID, pub=box.pub, last_seen=timezone.now())
+        self.assertEqual(signed('alloc').json()['code'], 'unclaimed')              # nobody's box: no ports
+        ApplianceClaim.objects.create(appliance_id=AID, business=self.router.business, router=self.router)
+        a = signed('alloc').json()
+        self.assertEqual((a['host'], a['phone_port'], a['box_port']), ('relay.taptap.test', 41000, 41001))
+        self.assertEqual(LinkRelayPair.objects.get().router, self.router)
+        self.assertEqual(signed('alloc', key=Box()).status_code, 403)              # another key: refused
+        self.assertEqual(signed('alloc', ts=1).json()['code'], 'clock')            # an old request replayed
+        self.assertEqual(signed('health').json()['pairs'], 1)
+        self.assertTrue(signed('release').json()['released'])
+        ApplianceClaim.objects.all().delete()
+        EhsBox.objects.filter(pk=ehs.pk).update(router=self.router)                # linked through its old token
+        self.assertEqual(signed('alloc').status_code, 200)
+
     def test_off_unless_enabled(self):
         with mock.patch.dict(os.environ, {'TAPTAP_RELAY_ENABLED': '0'}):
             self.assertEqual(self.post('alloc', {'device': 'phone-1'}).status_code, 503)

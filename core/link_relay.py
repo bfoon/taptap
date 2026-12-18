@@ -8,7 +8,16 @@ TapTap never sees what the phone and the box say to each other.
     POST /api/appliance/v1/link-relay/alloc     {"device": "phone-…"}   Authorization: Bearer ttl_…
     POST /api/appliance/v1/link-relay/release   {"device": "phone-…"}
     POST /api/appliance/v1/link-relay/health
+
+A box without a working Link token (no Link, or the token cancelled because the MikroTik's own TapTap script claimed
+that router) proves itself instead with its fleet key — the Ed25519 key its check-in is signed with, pinned at its
+first check-in (core/ehs_fleet.py):
+
+    body {"device", "aid": "EHS-…", "pub": "<hex>", "ts": <epoch>}   X-EHS-Signature: <Ed25519 of sha256(body)>
+
+It must be claimed by a business (the router of its claim, or the router TapTap linked it to) to get ports.
 """
+import json
 import os
 import re
 
@@ -34,15 +43,51 @@ def port_range():
     return int(lo), int(hi)
 
 
-def _agent(request):
+def _router(request):
+    """The TapTap router this box speaks for: by its Link token, or by its fleet signature."""
     auth = request.META.get('HTTP_AUTHORIZATION', '')
     token = auth[7:].strip() if auth.lower().startswith('bearer ') else ''
-    agent = link.agent_for_token(token)
-    if not agent:
+    agent = link.agent_for_token(token) if token else None
+    if agent:
+        router = agent.router
+    elif request.META.get('HTTP_X_EHS_SIGNATURE'):
+        router = _fleet_router(request)
+    else:
         raise Refused(401, 'This appliance is not connected to TapTap (token unknown or revoked).', 'bad_token')
     if not enabled() or not public_host():
         raise Refused(503, 'The TapTap relay is not switched on on this server.', 'relay_off')
-    return agent
+    return router
+
+
+def _fleet_router(request):
+    import time
+    from .ehs_fleet import APPLIANCE_RE, CLOCK_SKEW, HEX128, _claimed_router, _verify
+    from .models_fleet import EhsBox
+    raw = request.body or b''
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise Refused(400, 'Not JSON.', 'bad_json')
+    aid = str(data.get('aid') or '').strip().upper() if isinstance(data, dict) else ''
+    sig = str(request.META.get('HTTP_X_EHS_SIGNATURE') or '').lower()
+    if not APPLIANCE_RE.match(aid) or not HEX128.match(sig):
+        raise Refused(400, 'This does not look like an EasyHotSpot appliance.', 'bad_appliance')
+    box = EhsBox.objects.filter(appliance_id=aid).first()
+    if box is None or not box.pub:
+        raise Refused(401, 'TapTap does not know this box yet: switch its TapTap check-in on and wait a minute.',
+                      'unknown_box')
+    if str(data.get('pub') or '').lower() != box.pub or not _verify(box.pub, raw, sig):
+        raise Refused(403, 'Not signed with the key TapTap knows for this box.', 'bad_sig')
+    try:
+        ts = int(data.get('ts'))
+    except (TypeError, ValueError):
+        ts = 0
+    if abs(time.time() - ts) > CLOCK_SKEW:
+        raise Refused(400, "The box's clock is wrong.", 'clock')
+    router = _claimed_router(aid) or box.router
+    if router is None:
+        raise Refused(409, 'This box is not claimed by a TapTap business yet: claim it in TapTap first.', 'unclaimed')
+    return router
 
 
 def _device(data):
@@ -78,13 +123,13 @@ def allocate(router, device):
 def api_alloc(request):
     if request.method != 'POST':
         raise Refused(405, 'POST only', 'method')
-    agent = _agent(request)
+    router = _router(request)
     device = _device(_body(request))
     from .ehs_store import relay_allowed
-    ok, why = relay_allowed(agent.router, device)       # a paid module's relay waits for its subscription
+    ok, why = relay_allowed(router, device)             # a paid module's relay waits for its subscription
     if not ok:
         raise Refused(402, why, 'subscription')
-    p = allocate(agent.router, device)
+    p = allocate(router, device)
     return {'host': public_host(), 'phone_port': p.phone_port, 'box_port': p.box_port}
 
 
@@ -92,12 +137,12 @@ def api_alloc(request):
 def api_release(request):
     if request.method != 'POST':
         raise Refused(405, 'POST only', 'method')
-    agent = _agent(request)
-    n, _ = LinkRelayPair.objects.filter(router=agent.router, device=_device(_body(request))).delete()
+    router = _router(request)
+    n, _ = LinkRelayPair.objects.filter(router=router, device=_device(_body(request))).delete()
     return {'released': bool(n)}
 
 
 @_api
 def api_health(request):
-    agent = _agent(request)
-    return {'ok': True, 'host': public_host(), 'pairs': LinkRelayPair.objects.filter(router=agent.router).count()}
+    router = _router(request)
+    return {'ok': True, 'host': public_host(), 'pairs': LinkRelayPair.objects.filter(router=router).count()}
