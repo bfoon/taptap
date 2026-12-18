@@ -1542,6 +1542,12 @@ def handle_poll(agent, data, ip, url):
     except Exception:
         logger.debug('link rhythm %s', router, exc_info=True)
     agent.last_seen_at, agent.last_ip = now, ip
+    try:                   # an EasyHotSpot box: its Link heartbeat keeps it on the platform (core/ehs_fleet.py)
+        if 'easyhotspot' in str(data.get('board', '') or agent.board or '').lower():
+            from .ehs_fleet import seen_by_link
+            seen_by_link(router, now)
+    except Exception:
+        logger.debug('fleet seen %s', router, exc_info=True)
     agent.identity = str(data.get('id', ''))[:120]
     agent.ros_version = str(data.get('ver', ''))[:60]
     agent.board = str(data.get('board', ''))[:80]

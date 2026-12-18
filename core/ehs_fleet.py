@@ -134,7 +134,20 @@ def verdict(upd, head=None):
 
 
 def online(box, now=None):
-    return not box.private and box.last_seen >= (now or timezone.now()) - OFFLINE_AFTER
+    """Working now: it checked in lately (by its own check-in or its TapTap Link heartbeat). A private box is online
+    too — it is only kept off the map and its details are not shown."""
+    return box.last_seen >= (now or timezone.now()) - OFFLINE_AFTER
+
+
+def seen_by_link(router, now=None):
+    """The box's TapTap Link heartbeat (every ~20 s) keeps it listed as working even when its fleet check-in cannot
+    get through — as long as the box is online, it is on the platform."""
+    now = now or timezone.now()
+    try:
+        EhsBox.objects.filter(router=router, last_seen__lt=now - timedelta(minutes=2)) \
+            .update(last_seen=now, went_offline_at=None)
+    except Exception:                                   # noqa: BLE001 — never stops a Link heartbeat
+        logger.debug('fleet: link seen %s', router, exc_info=True)
 
 
 def place(box):
@@ -228,6 +241,26 @@ def checkin(request):
     token_router = _router_for_token(request)
     head = None if data.get('private') else newest(cached_only=True)    # never waits for GitHub
 
+    try:
+        return _checkin_locked(data, aid, pub, ip, now, token_router, head)
+    except _KeyConflict as kc:
+        box = EhsBox.objects.filter(pk=kc.pk).first()
+        if box is not None:
+            stats = dict(box.stats or {})
+            stats['key_conflict'] = kc.info
+            EhsBox.objects.filter(pk=box.pk).update(last_seen=now, went_offline_at=None, stats=stats)
+        raise Refused(409, 'TapTap knows this box with another key. If it was reinstalled, connect it to its TapTap '
+                           'account once (or wait 3 days) and it is accepted again — TapTap support can also accept '
+                           "the new key on the box's page.", 'key_mismatch')
+
+
+class _KeyConflict(Exception):
+    def __init__(self, pk, info):
+        super().__init__("key conflict")
+        self.pk, self.info = pk, info
+
+
+def _checkin_locked(data, aid, pub, ip, now, token_router, head):
     with transaction.atomic():
         box = EhsBox.objects.select_for_update().filter(appliance_id=aid).first()
         if box is None:
@@ -238,9 +271,13 @@ def checkin(request):
             claimed = _claimed_router(aid)
             vouched = token_router is not None and (token_router == claimed or token_router.pk == box.router_id)
             if not vouched and box.last_seen > now - KEY_SILENCE:
-                raise Refused(409, 'TapTap knows this box with another key. If it was reinstalled, connect it to its '
-                                   'TapTap account once (or wait 3 days) and it is accepted again.', 'key_mismatch')
+                # still listed as working, marked "came back with a new key": staff accept it on its page
+                # (Platform › EasyHotSpot boxes › the box) — nothing it says is taken until then. Recorded after
+                # this transaction (a refusal rolls it back).
+                raise _KeyConflict(box.pk, {'at': now.isoformat(), 'ip': ip, 'pub': pub,
+                                            'version': str((data.get('box') or {}).get('version') or '')[:40]})
             box.pub, box.key_changed_at = pub, now
+            (box.stats or {}).pop('key_conflict', None)
         if not data.get('private'):
             head = S.head_for(box) or (None if S.approving() else head)   # judged against what it may install
         _note_box(box, data, ip, now, token_router, head)

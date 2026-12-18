@@ -100,6 +100,8 @@ class FleetApiTests(FleetApiBase):
         r = self.checkin(box=thief)
         self.assertEqual((r.status_code, r.json()['code']), (409, 'key_mismatch'))
         self.assertEqual(EhsBox.objects.get().pub, self.box.pub)
+        self.assertEqual(EhsBox.objects.get().stats['key_conflict']['pub'], thief.pub)      # seen, marked, not taken
+        self.assertTrue(F.online(EhsBox.objects.get()))
         # the box was reinstalled: its new key is accepted once the old one has been quiet for 3 days…
         EhsBox.objects.update(last_seen=timezone.now() - timedelta(days=4))
         self.assertEqual(self.checkin(box=thief).status_code, 200)
@@ -143,8 +145,10 @@ class FleetApiTests(FleetApiBase):
         b = EhsBox.objects.get()
         self.assertTrue(b.private)
         self.assertEqual((b.stats, b.geo_lat), ({}, None))
-        self.assertFalse(F.online(b))
+        self.assertTrue(F.online(b))                                   # working: listed, never on the map
         self.client.force_login(self.agent_user)
+        self.assertIn(AID, [x['aid'] for x in
+                            self.client.get('/platform/boxes/').context['rows']])
         r = self.client.get('/platform/boxes/?show=all')
         self.assertNotIn(AID, json.dumps(json.loads(r.context['points'] and '[]' or '[]')))
         self.assertEqual(r.context['points'], [])
@@ -341,3 +345,33 @@ class IpGeoTests(TestCase):
                 mock.patch.object(ip_geo, '_get', return_value=(200, answer)):
             p = ip_geo.locate(GAMBIA)
         self.assertEqual((p['city'], p['isp'], p['source'], p['lat']), ('Serrekunda', 'Africell', 'ipwho', 13.4549))
+
+
+
+class FleetAlwaysSeenTests(FleetApiBase):
+    """As long as a box is online it is on the platform: a new key, the details switched off, or only its Link."""
+
+    def test_staff_accept_a_new_key(self):
+        self.assertEqual(self.checkin().status_code, 200)
+        new = Box()
+        self.assertEqual(self.checkin(box=new).status_code, 409)
+        b = EhsBox.objects.get()
+        self.client.force_login(self.agent_user)
+        self.assertContains(self.client.get(f'/platform/boxes/{b.pk}/'), 'Accept the new key')
+        self.client.post(f'/platform/boxes/{b.pk}/', {'action': 'accept_key'})
+        b.refresh_from_db()
+        self.assertEqual(b.pub, new.pub)
+        self.assertNotIn('key_conflict', b.stats)
+        self.assertEqual(self.checkin(box=new).status_code, 200)
+
+    def test_the_link_heartbeat_keeps_it_online(self):
+        owner = User.objects.create_user('awa@x.gm', 'awa@x.gm', 'pw')
+        biz = Business.objects.create(user=owner, business_name='Kunda Net', owner_name='Awa', phone='1',
+                                      trial_ends_at=timezone.now() + timedelta(days=30))
+        router = Router.objects.create(business=biz, name='box', ip_address='', connection_mode='agent')
+        b = EhsBox.objects.create(appliance_id=AID, pub=self.box.pub, router=router,
+                                  last_seen=timezone.now() - timedelta(hours=3))
+        self.assertFalse(F.online(b))
+        F.seen_by_link(router)
+        b.refresh_from_db()
+        self.assertTrue(F.online(b))

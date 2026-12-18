@@ -27,6 +27,13 @@
     <div class="text-secondary">{{ box.checkins }} check-ins since {{ box.first_seen|date:"d M Y" }}{% if box.key_changed_at %} · <span class="text-warning" title="The box came back with a new key — reinstalled?">new key {{ box.key_changed_at|date:"d M" }}</span>{% endif %}</div></div>
 </div></div>
 
+{% if box.stats.key_conflict %}<div class="alert alert-warning d-flex gap-3 align-items-center">
+  <i class="bi bi-key fs-4"></i><div class="flex-grow-1"><b>This box came back with a new key</b> (reinstalled, or its key file was lost) —
+  last from {{ box.stats.key_conflict.ip }}{% if box.stats.key_conflict.version %}, version {{ box.stats.key_conflict.version }}{% endif %}.
+  It is listed as working; nothing it reports is taken until the new key is accepted.</div>
+  <form method="post">{% csrf_token %}<button class="btn btn-sm btn-dark" name="action" value="accept_key"
+    onclick="return confirm('Accept the new key of {{ box.appliance_id }}? Only do this when you know the box was reinstalled.')">Accept the new key</button></form>
+</div>{% endif %}
 <div class="row g-3">
   <div class="col-xl-7">
     <div class="panel mb-3"><div class="panel-head"><div><h3>Where it is</h3>

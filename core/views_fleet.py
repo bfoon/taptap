@@ -50,15 +50,13 @@ def _filter(boxes, show, q, now):
         on = F.online(b, now)
         if show == 'working' and not on:
             continue
-        if show == 'offline' and (on or b.private):
+        if show == 'offline' and on:
             continue
         if show == 'behind' and not (on and b.verdict in ('behind', 'ready', 'installing')):
             continue
         if show == 'failed' and b.verdict != 'failed':
             continue
         if show == 'help' and not b.open_help:
-            continue
-        if show != 'all' and show != 'help' and b.private:
             continue
         if q and q not in ' '.join([b.name, b.hostname, b.appliance_id, b.owner_name, b.ip, b.geo_city, b.geo_country,
                                     b.business.business_name if b.business_id else '', b.commit]).lower():
@@ -126,6 +124,16 @@ def box_detail(request, pk):
         elif act and act.startswith('hotfix_'):
             _hotfix_post(request, box, act)
             return redirect(box_url(box) + '#packages')
+        elif act == 'accept_key':
+            kc = (box.stats or {}).get('key_conflict') or {}
+            if kc.get('pub'):
+                stats = dict(box.stats or {})
+                stats.pop('key_conflict', None)
+                box.pub, box.key_changed_at, box.stats = kc['pub'], timezone.now(), stats
+                box.save(update_fields=['pub', 'key_changed_at', 'stats'])
+                _audit(request, box, 'ehs-box.accept-key', box.appliance_id)
+                messages.success(request, 'New key accepted. The box is taken in full at its next check-in '
+                                          '(within 10 minutes).')
         elif act == 'note':
             box.note = request.POST.get('note', '')[:300]
             box.save(update_fields=['note'])
