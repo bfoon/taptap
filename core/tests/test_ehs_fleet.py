@@ -125,6 +125,76 @@ class FleetApiTests(FleetApiBase):
         self.assertEqual(self.checkin(box=new, token=token).status_code, 200)          # reinstalled, but vouched for
         self.assertEqual(EhsBox.objects.get().pub, new.pub)
 
+    def test_the_box_says_its_business_in_numbers_and_gets_the_prices(self):
+        from core.models import VoucherPlan
+        owner = User.objects.create_user('awa2@x.gm', 'awa2@x.gm', 'pw')
+        biz = Business.objects.create(user=owner, business_name='Kunda Net', owner_name='Awa', phone='1',
+                                      trial_ends_at=timezone.now() + timedelta(days=30))
+        router = Router.objects.create(business=biz, name='TapTap K', ip_address='', connection_mode='agent')
+        ApplianceClaim.objects.create(appliance_id=AID, business=biz, router=router)
+        VoucherPlan.objects.create(business=biz, name='1 Hour', mikrotik_profile_name='1Hour', price='10.00',
+                                   duration_minutes=60)
+        VoucherPlan.objects.create(business=biz, name='Gone', price='5', deleted_at=timezone.now())
+        data = {'at': int(time.time()), 'sessions': 12, 'vouchers': {'unused': 40, 'active': 9, 'bogus': 7},
+                'sales': {'today': {'amount': '250.00', 'count': 10}, 'd7': {'amount': 'x', 'count': -3}},
+                'plans': 4, 'plans_no_price': 1, 'members': 3, 'currency': 'GMD',
+                'routers': {'total': 1, 'online': 1, 'brain': 1}}
+        brains = [{'id': 'a' * 32, 'name': 'TapTap K', 'identity': 'TapTap K', 'serial': 'HFA09XYZ',
+                   'macs': ['F4:1E:57:A5:DE:40', 'bad'], 'host': '10.10.10.1', 'version': '7.24.5',
+                   'board': 'hAP ax3', 'online': True}, 'junk']
+        r = self.checkin(self.box.body(data=data, brains=brains))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['plans'], [{'name': '1 Hour', 'profile': '1Hour', 'price': '10.00', 'minutes': 60,
+                                              'free': False}])                       # the bin's plan stays home
+        st = EhsBox.objects.get().stats
+        self.assertEqual(st['hotspot']['vouchers'], {'unused': 40, 'active': 9})
+        self.assertEqual(st['hotspot']['sales']['d7'], {'amount': '0.00', 'count': 0})
+        self.assertEqual(st['brains'][0]['macs'], ['F4:1E:57:A5:DE:40'])
+        self.assertEqual(len(st['brains']), 1)
+        staff = User.objects.create_superuser('sup', 'sup@taptap.test', 'S3cure-pass!')
+        self.client.force_login(staff)
+        page = self.client.get(f'/platform/boxes/{EhsBox.objects.get().pk}/')
+        self.assertContains(page, 'On the box now')
+        self.assertContains(page, '250.00 GMD')
+        self.assertContains(page, 'Routers the box is the brain for')
+        r = self.checkin(self.box.body(private=True, data=data))
+        self.assertEqual(r.json()['plans'], [])                                         # a private box: nothing
+
+    def test_taptaps_changes_go_through_the_box_that_is_the_brain(self):
+        from core.models import AgentCommand
+        owner = User.objects.create_user('awa3@x.gm', 'awa3@x.gm', 'pw')
+        biz = Business.objects.create(user=owner, business_name='Kunda Net', owner_name='Awa', phone='1',
+                                      trial_ends_at=timezone.now() + timedelta(days=30))
+        router = Router.objects.create(business=biz, name='TapTap K', ip_address='', connection_mode='agent')
+        ApplianceClaim.objects.create(appliance_id=AID, business=biz, router=router)
+        before = link.queue(router, 'hotspot_profile_set', {'profile': 'Gold', 'rate': '2M/4M', 'shared': 1}, 'Gold: 4M')
+        self.assertEqual(before.status, 'queued')                                     # no box yet: straight to the router
+        brains = [{'id': 'b' * 32, 'name': 'TapTap K', 'identity': 'TapTap K', 'online': True}]
+        r = self.checkin(self.box.body(brains=brains))
+        self.assertEqual(r.json()['next'], F.EVERY_BRAIN)
+        cmd = link.queue(router, 'hotspot_profile_set', {'profile': 'Gold', 'rate': '3M/6M', 'shared': 2}, 'Gold: 6M')
+        self.assertEqual(AgentCommand.objects.get(pk=cmd.pk).status, 'handed')
+        voucher = link.queue(router, 'hotspot_user_remove', {'name': 'ABC123'}, 'remove ABC123')
+        self.assertEqual(AgentCommand.objects.get(pk=voucher.pk).status, 'queued')    # vouchers: straight on
+        r = self.checkin(self.box.body(brains=brains)).json()
+        self.assertEqual(r['next'], F.EVERY_HELP)
+        h = r['handoffs'][0]
+        self.assertEqual((h['id'], h['brain'], h['kind']), (cmd.pk, 'b' * 32, 'hotspot_profile_set'))
+        self.assertIn('Gold', h['body'])
+        r = self.checkin(self.box.body(brains=brains, handoffs=[{'id': cmd.pk, 'status': 'held', 'result': ''}])).json()
+        self.assertIn(cmd.pk, r['acked']['handoff'])
+        self.assertIn("Waiting for the box's owner", AgentCommand.objects.get(pk=cmd.pk).result)
+        self.checkin(self.box.body(brains=brains, handoffs=[{'id': cmd.pk, 'status': 'done', 'result': 'applied, version a1b2'}]))
+        done = AgentCommand.objects.get(pk=cmd.pk)
+        self.assertEqual(done.status, 'done')
+        self.assertIn('Done by the EasyHotSpot box', done.result)
+        third = link.queue(router, 'reboot', {}, 'Restart')
+        self.assertEqual(AgentCommand.objects.get(pk=third.pk).status, 'handed')
+        cache.delete(f'tt:ehs:brain:{router.pk}')                                    # the box went silent
+        from core import ehs_brain
+        self.assertEqual(ehs_brain.housekeeping()['back_to_router'], 1)
+        self.assertEqual(AgentCommand.objects.get(pk=third.pk).status, 'queued')    # the router gets it itself
+
     def test_update_verdicts(self):
         self.assertEqual(F.verdict({'state': 'current', 'commit': 'b' * 40}, HEAD), 'current')
         self.assertEqual(F.verdict({'state': 'current', 'commit': 'a' * 40, 'checked': '2026-12-13T00:00:00Z'}, HEAD), 'behind')

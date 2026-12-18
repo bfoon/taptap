@@ -1345,8 +1345,15 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
         created_by=user,
         expires_at=timezone.now() + timedelta(minutes=mins),
     )
+    handed = False
+    try:            # a router an EasyHotSpot box is the brain of: everything but voucher work goes through the box
+        from .ehs_brain import maybe_hand
+        handed = maybe_hand(cmd)
+    except Exception:
+        logger.warning('handing %s to the box', cmd.pk, exc_info=True)
     if user:
-        log(router.business, 'TapTap Link', f'{router.name}: queued {cmd.label}', router=router)
+        log(router.business, 'TapTap Link', f'{router.name}: ' + (f'handed to its EasyHotSpot box: {cmd.label}' if handed
+                                                                    else f'queued {cmd.label}'), router=router)
     return cmd
 
 

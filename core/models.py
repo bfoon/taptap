@@ -1267,7 +1267,7 @@ class RouterAgent(models.Model):
 
 
 class AgentCommand(models.Model):
-    STATUS=[('queued','Waiting for the router'),('sent','Sent to the router'),('done','Done'),('failed','Failed'),('expired','Expired'),('cancelled','Cancelled')]
+    STATUS=[('queued','Waiting for the router'),('sent','Sent to the router'),('handed','Handed to the EasyHotSpot box'),('done','Done'),('failed','Failed'),('expired','Expired'),('cancelled','Cancelled')]
     router=models.ForeignKey(Router,on_delete=models.CASCADE,related_name='agent_commands')
     kind=models.CharField(max_length=40)
     params=models.JSONField(default=dict,blank=True)

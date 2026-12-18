@@ -50,6 +50,24 @@
       <p class="small text-secondary mt-1 mb-0">Drag the pin to where the box really is, then press <b>Pin it here</b>.</p>
     </div>
 
+    {% with hs=box.stats.hotspot %}{% if hs %}
+    <div class="panel mb-3"><div class="panel-head"><div><h3>On the box now</h3><p>The hotspot in numbers, as the box said at its last check-in — totals only, never a customer</p></div></div>
+      <style>.bxn{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:.6rem}.bxn div{background:#f6f8fb;border-radius:10px;padding:.55rem .7rem}.bxn b{display:block;font-size:1.15rem}.bxn small{color:#6b7c8f}</style>
+      <div class="bxn">
+        <div><small>Online now</small><b>{{ hs.sessions }}</b></div>
+        <div><small>Sales today</small><b>{{ hs.sales.today.amount }} {{ hs.currency }}</b><small>{{ hs.sales.today.count }} sale(s)</small></div>
+        <div><small>Last 7 days</small><b>{{ hs.sales.d7.amount }}</b><small>{{ hs.sales.d7.count }} sale(s)</small></div>
+        <div><small>Last 30 days</small><b>{{ hs.sales.d30.amount }}</b><small>{{ hs.sales.d30.count }} sale(s)</small></div>
+        <div><small>Vouchers unused</small><b>{{ hs.vouchers.unused|default:0 }}</b><small>{{ hs.vouchers.active|default:0 }} in use</small></div>
+        <div><small>Plans</small><b>{{ hs.plans }}</b><small>{% if hs.plans_no_price %}{{ hs.plans_no_price }} without a price{% else %}all priced{% endif %}{% if hs.plans_in_bin %} · {{ hs.plans_in_bin }} in the bin{% endif %}</small></div>
+        <div><small>Members</small><b>{{ hs.members }}</b></div>
+        {% if hs.routers %}<div><small>MikroTiks</small><b>{{ hs.routers.online }}/{{ hs.routers.total }}</b><small>{{ hs.routers.brain }} with the box as brain</small></div>{% endif %}
+      </div>
+      {% if box.stats.brains %}<h6 class="mt-3 mb-1 small fw-bold">Routers the box is the brain for</h6>
+        {% for r in box.stats.brains %}<div class="small d-flex gap-2 py-1 border-bottom"><span class="{% if r.online %}text-success{% else %}text-danger{% endif %}">●</span>
+          <b>{{ r.name }}</b><span class="text-secondary">{{ r.identity }} · {{ r.board }} · RouterOS {{ r.version }}{% if r.serial %} · {{ r.serial }}{% endif %}</span></div>{% endfor %}{% endif %}
+    </div>{% endif %}{% endwith %}
+
     <div class="panel mb-3"><div class="panel-head"><div><h3>Modules</h3><p>What this box may use — from the catalogue, its subscriptions and your switches</p></div>
       {% if can_sell %}<a class="small" href="{% url 'platform_ehs_modules' %}">Catalogue &amp; prices</a>{% endif %}</div>
       <style>.bm{display:grid;grid-template-columns:28px 1fr auto;gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #f0f3f7}.bm:last-child{border-bottom:0}

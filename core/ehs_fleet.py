@@ -45,6 +45,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -65,6 +66,7 @@ OFFLINE_AFTER = timedelta(minutes=25)          # boxes check in every 10 minutes
 KEY_SILENCE = timedelta(days=3)
 GEO_MAX_AGE = timedelta(days=30)
 EVERY, EVERY_HELP = 600, 60
+EVERY_BRAIN = 120                   # a box that is the brain of TapTap routers: TapTap's changes reach it within 2 min
 PER_MINUTE = 8                                 # check-ins per box per minute
 NEW_PER_IP_DAY = 50                            # new appliance ids from one address per day
 SOLVED_SHOWN = timedelta(days=7)
@@ -281,12 +283,18 @@ def _checkin_locked(data, aid, pub, ip, now, token_router, head):
         if not data.get('private'):
             head = S.head_for(box) or (None if S.approving() else head)   # judged against what it may install
         _note_box(box, data, ip, now, token_router, head)
+        from . import ehs_brain as BR                  # the MikroTiks it is the brain of: TapTap's changes go through it
+        if not box.private:
+            box.stats['brain_map'] = {str(k): v for k, v in
+                                      BR.note_brains(box, (box.stats or {}).get('brains') or [], now).items()}
         S.absorb_box(box, data, now)
         box.save()
         from . import ehs_hotfix as HF               # packages that would not install, and TapTap's fixes for them
         hf_acked, hotfixes = HF.take_box(box, data, now)
         EhsBox.objects.filter(pk=box.pk).update(packages=box.packages, packages_at=box.packages_at)
         acked, hl = _take_help(box, data, now)
+        acked['handoff'] = BR.take_results(box, data.get('handoffs'), now)
+        handoffs = BR.out_for(box, now) if not box.private else []
         new_orders = S.take_orders(box, data.get('orders'), now)
         if new_orders:                      # an owner paid in TapTap CDN credit: it pays the modules first
             from .cdn import pay_orders_with_credit
@@ -309,11 +317,14 @@ def _checkin_locked(data, aid, pub, ip, now, token_router, head):
     open_help = box.help_requests.exclude(status='solved').exists() or S.has_pending(box) or bool(hotfixes) or \
         box.hotfixes.filter(state='applying').exists()          # a hotfix under way: hear how it went within a minute
     acked['hotfix'] = hf_acked
-    return {'ok': True, 'now': int(time.time()), 'next': EVERY_HELP if open_help else EVERY,
+    if handoffs or BR.waiting(box):
+        open_help = True                    # TapTap changes wait for the box: hear back within a minute
+    every = EVERY_HELP if open_help else (EVERY_BRAIN if (box.stats or {}).get('brain_map') else EVERY)
+    return {'ok': True, 'now': int(time.time()), 'next': every, 'handoffs': handoffs,
             'box': {'name': box.name, 'place': place_text(box), 'status': '' if box.private else VERDICT_LABEL.get(box.verdict, '')},
             'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now),
             'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now),
-            'hotfixes': hotfixes, 'hotfix_pub': HF.public_key()}
+            'hotfixes': hotfixes, 'hotfix_pub': HF.public_key(), 'plans': plans_for(box)}
 
 
 INCIDENT_REF = re.compile(r'^[\w.-]{1,40}$')
@@ -400,7 +411,71 @@ def _note_box(box, data, ip, now, token_router, head=None):
             stats[k] = None
     stats.update({'linked': bool(b.get('linked')), 'link_ok': bool(b.get('link_ok')), 'tz': _clean(b.get('tz'), 40),
                   'os': _clean(b.get('os'), 60), 'back_at': now.isoformat() if went_back else ''})
+    if isinstance(data.get('data'), dict):          # the hotspot in numbers (apps/taptap/boxdata.py on the box)
+        stats['hotspot'] = hotspot_numbers(data['data'])
+    if isinstance(data.get('brains'), list):        # the MikroTiks the box is the brain for
+        stats['brains'] = brain_routers(data['brains'])
     box.stats = stats
+
+
+def _int(v, hi=10 ** 9):
+    try:
+        return max(0, min(int(v), hi))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _amount(v):
+    try:
+        d = Decimal(str(v))
+        return str(d.quantize(Decimal('0.01'))) if Decimal(0) <= d < Decimal(10 ** 12) else '0.00'
+    except (InvalidOperation, ValueError, TypeError):
+        return '0.00'
+
+
+VOUCHER_STATES = ('unused', 'active', 'exhausted', 'expired', 'disabled')
+
+
+def hotspot_numbers(d):
+    """What the box says about its business — totals only, cleaned and bounded."""
+    v = d.get('vouchers') if isinstance(d.get('vouchers'), dict) else {}
+    sales = d.get('sales') if isinstance(d.get('sales'), dict) else {}
+    out = {'at': _int(d.get('at'), 2 ** 33), 'sessions': _int(d.get('sessions')),
+           'vouchers': {k: _int(v.get(k)) for k in VOUCHER_STATES if k in v},
+           'plans': _int(d.get('plans')), 'plans_no_price': _int(d.get('plans_no_price')),
+           'plans_in_bin': _int(d.get('plans_in_bin')), 'members': _int(d.get('members')),
+           'currency': _clean(d.get('currency'), 8),
+           'sales': {k: {'amount': _amount((sales.get(k) or {}).get('amount')), 'count': _int((sales.get(k) or {}).get('count'))}
+                     for k in ('today', 'd7', 'd30') if isinstance(sales.get(k), dict)}}
+    r = d.get('routers') if isinstance(d.get('routers'), dict) else {}
+    if r:
+        out['routers'] = {k: _int(r.get(k), 10000) for k in ('total', 'online', 'brain')}
+    return out
+
+
+def brain_routers(items):
+    out = []
+    for r in items[:50]:
+        if not isinstance(r, dict):
+            continue
+        macs = [m.upper() for m in (r.get('macs') or [])[:12] if isinstance(m, str) and re.match(r'^[0-9A-Fa-f:]{17}$', m)]
+        out.append({'id': _clean(r.get('id'), 32), 'name': _clean(r.get('name'), 60), 'identity': _clean(r.get('identity'), 80),
+                    'serial': _clean(r.get('serial'), 40), 'macs': macs, 'host': _clean(r.get('host'), 45),
+                    'version': _clean(r.get('version'), 40), 'board': _clean(r.get('board'), 60),
+                    'online': bool(r.get('online'))})
+    return out
+
+
+def plans_for(box):
+    """This business's plans with their price, for the box to fill in or compare its own (apps/taptap/boxdata.py)."""
+    if box.private or box.business_id is None:
+        return []
+    from .models import VoucherPlan
+    out = []
+    for p in VoucherPlan.objects.filter(business_id=box.business_id).order_by('name')[:300]:
+        out.append({'name': p.name, 'profile': p.mikrotik_profile_name or p.name, 'price': str(p.price),
+                    'minutes': int(p.duration_minutes or 0), 'free': bool(p.is_free)})
+    return out
 
 
 # ─────────────────────────── help requests ───────────────────────────
@@ -641,7 +716,13 @@ def housekeeping(now=None):
             EhsBox.objects.filter(pk=box.pk).update(verdict=v)
     gone = EhsBox.objects.filter(last_seen__lt=now - OFFLINE_AFTER, went_offline_at__isnull=True)
     n = gone.update(went_offline_at=now)
-    return {'placed': placed, 'offline': n}
+    try:
+        from .ehs_brain import housekeeping as brain_housekeeping
+        handed = brain_housekeeping(now)
+    except Exception:
+        logger.exception('fleet: handed commands')
+        handed = {}
+    return {'placed': placed, 'offline': n, 'handed': handed}
 
 
 # ─────────────────────────── for the pages ───────────────────────────
