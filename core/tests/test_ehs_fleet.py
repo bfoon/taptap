@@ -132,9 +132,10 @@ class FleetApiTests(FleetApiBase):
                                       trial_ends_at=timezone.now() + timedelta(days=30))
         router = Router.objects.create(business=biz, name='TapTap K', ip_address='', connection_mode='agent')
         ApplianceClaim.objects.create(appliance_id=AID, business=biz, router=router)
-        VoucherPlan.objects.create(business=biz, name='1 Hour', mikrotik_profile_name='1Hour', price='10.00',
-                                   duration_minutes=60)
-        VoucherPlan.objects.create(business=biz, name='Gone', price='5', deleted_at=timezone.now())
+        hour = VoucherPlan.objects.create(business=biz, name='1 Hour', mikrotik_profile_name='1Hour', price='10.00',
+                                          duration_minutes=60)
+        gone = VoucherPlan.objects.create(business=biz, name='Gone', price='5', duration_minutes=30, active=False)
+        VoucherPlan.all_objects.filter(pk=gone.pk).update(deleted_at=timezone.now())
         data = {'at': int(time.time()), 'sessions': 12, 'vouchers': {'unused': 40, 'active': 9, 'bogus': 7},
                 'sales': {'today': {'amount': '250.00', 'count': 10}, 'd7': {'amount': 'x', 'count': -3}},
                 'plans': 4, 'plans_no_price': 1, 'members': 3, 'currency': 'GMD',
@@ -144,8 +145,13 @@ class FleetApiTests(FleetApiBase):
                    'board': 'hAP ax3', 'online': True}, 'junk']
         r = self.checkin(self.box.body(data=data, brains=brains))
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()['plans'], [{'name': '1 Hour', 'profile': '1Hour', 'price': '10.00', 'minutes': 60,
-                                              'free': False}])                       # the bin's plan stays home
+        self.assertEqual(r.json()['plans'], [
+            {'id': str(hour.pk), 'name': '1 Hour', 'profile': '1Hour', 'price': '10.00', 'minutes': 60, 'free': False,
+             'active': True, 'deleted': False},
+            {'id': str(gone.pk), 'name': 'Gone', 'profile': 'Gone', 'price': '5.00', 'minutes': 30, 'free': False,
+             'active': False, 'deleted': True}])           # the bin's plan too: the box deletes its copy
+        self.assertTrue(r.json()['plans_complete'])
+        self.assertEqual(r.json()['plans_business'], str(biz.pk))
         st = EhsBox.objects.get().stats
         self.assertEqual(st['hotspot']['vouchers'], {'unused': 40, 'active': 9})
         self.assertEqual(st['hotspot']['sales']['d7'], {'amount': '0.00', 'count': 0})
@@ -159,6 +165,7 @@ class FleetApiTests(FleetApiBase):
         self.assertContains(page, 'Routers the box is the brain for')
         r = self.checkin(self.box.body(private=True, data=data))
         self.assertEqual(r.json()['plans'], [])                                         # a private box: nothing
+        self.assertFalse(r.json()['plans_complete'])
 
     def test_taptaps_changes_go_through_the_box_that_is_the_brain(self):
         from core.models import AgentCommand

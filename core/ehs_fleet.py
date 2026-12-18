@@ -320,11 +320,13 @@ def _checkin_locked(data, aid, pub, ip, now, token_router, head):
     if handoffs or BR.waiting(box):
         open_help = True                    # TapTap changes wait for the box: hear back within a minute
     every = EVERY_HELP if open_help else (EVERY_BRAIN if (box.stats or {}).get('brain_map') else EVERY)
-    return {'ok': True, 'now': int(time.time()), 'next': every, 'handoffs': handoffs,
+    plans = plans_for(box)
+    return {'ok': True, 'plans_complete': bool(plans) and plans_complete(plans),
+            'plans_business': str(box.business_id or '') if plans else '', 'now': int(time.time()), 'next': every, 'handoffs': handoffs,
             'box': {'name': box.name, 'place': place_text(box), 'status': '' if box.private else VERDICT_LABEL.get(box.verdict, '')},
             'check_updates': bool(ask_check), 'acked': acked, 'help': _help_out(box, now),
             'license': S.license_for(box, now), 'updates': S.updates_for(box), 'orders': S.orders_out(box, now),
-            'hotfixes': hotfixes, 'hotfix_pub': HF.public_key(), 'plans': plans_for(box)}
+            'hotfixes': hotfixes, 'hotfix_pub': HF.public_key(), 'plans': plans}
 
 
 INCIDENT_REF = re.compile(r'^[\w.-]{1,40}$')
@@ -472,10 +474,22 @@ def plans_for(box):
         return []
     from .models import VoucherPlan
     out = []
-    for p in VoucherPlan.objects.filter(business_id=box.business_id).order_by('name')[:300]:
-        out.append({'name': p.name, 'profile': p.mikrotik_profile_name or p.name, 'price': str(p.price),
-                    'minutes': int(p.duration_minutes or 0), 'free': bool(p.is_free)})
+    # alive and in the bin: the box follows them like a MikroTik does — off here is off there, deleted here is
+    # deleted (or binned with its vouchers) there, restored here comes back there (apps/taptap/boxdata.py on the box)
+    for p in VoucherPlan.all_objects.filter(business_id=box.business_id).order_by('name')[:PLANS_MAX]:
+        out.append({'id': str(p.pk), 'name': p.name, 'profile': p.mikrotik_profile_name or p.name,
+                    'price': str(p.price), 'minutes': int(p.duration_minutes or 0), 'free': bool(p.is_free),
+                    'active': bool(p.active), 'deleted': p.deleted_at is not None})
     return out
+
+
+PLANS_MAX = 1000
+
+
+def plans_complete(plans):
+    """True when the list holds every plan of the business: a plan the box follows that is missing from it was
+    deleted here for good (purged from the bin)."""
+    return len(plans) < PLANS_MAX
 
 
 # ─────────────────────────── help requests ───────────────────────────
