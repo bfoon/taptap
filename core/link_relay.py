@@ -144,5 +144,23 @@ def api_release(request):
 
 @_api
 def api_health(request):
+    """The relay as the box needs it to tell its owner what is wrong: is the relay program running here, and for
+    each of its phones what the relay has seen — the box keeping its side open (box_seen), the phone arriving
+    (phone_seen), packets moving. Addresses are the box's own and its phones' as the relay saw them."""
+    from django.utils import timezone
+
+    from .models import LinkRelayStatus
     router = _router(request)
-    return {'ok': True, 'host': public_host(), 'pairs': LinkRelayPair.objects.filter(router=router).count()}
+    st = LinkRelayStatus.objects.filter(pk=1).first()
+    beat = st.heartbeat_at if st else None
+    age = int((timezone.now() - beat).total_seconds()) if beat else None
+    rows = []
+    for p in LinkRelayPair.objects.filter(router=router).order_by('device'):
+        rows.append({'device': p.device, 'phone_port': p.phone_port, 'box_port': p.box_port,
+                     'phone_seen': p.phone_seen, 'box_seen': p.box_seen, 'to_box': p.bytes_to_box,
+                     'to_phone': p.bytes_to_phone, 'dropped': p.dropped,
+                     'last_traffic': p.last_traffic_at.isoformat() if p.last_traffic_at else ''})
+    return {'ok': True, 'host': public_host(), 'pairs': len(rows), 'detail': rows,
+            'program': {'running': age is not None and age < 60, 'heartbeat_age': age,
+                        'ports': st.ports if st else '', 'pairs_open': st.pairs_open if st else 0,
+                        'bind_errors': (st.bind_errors or [])[:5] if st else []}}

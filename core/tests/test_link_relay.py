@@ -40,6 +40,21 @@ class LinkRelayTests(TestCase):
         self.assertTrue(self.post('release', {'device': 'phone-1'}).json()['released'])
         self.assertEqual(LinkRelayPair.objects.count(), 1)
 
+    def test_health_says_what_the_relay_has_seen(self):
+        """So the box can tell its owner why a phone does not connect: the program down, the box not keeping its
+        side open, or the phone never arriving."""
+        from core.models import LinkRelayStatus
+        self.post('alloc', {'device': 'phone-7'})
+        h = self.post('health', {}).json()
+        self.assertFalse(h['program']['running'])                                  # never reported
+        self.assertEqual(h['detail'][0]['device'], 'phone-7')
+        self.assertEqual((h['detail'][0]['box_seen'], h['detail'][0]['phone_seen']), ('', ''))
+        LinkRelayStatus.objects.update_or_create(pk=1, defaults={'heartbeat_at': timezone.now(), 'ports': '41000-41999'})
+        LinkRelayPair.objects.update(box_seen='179.64.95.180:51821', bytes_to_phone=148)
+        h = self.post('health', {}).json()
+        self.assertTrue(h['program']['running'])
+        self.assertEqual(h['detail'][0]['box_seen'], '179.64.95.180:51821')
+
     def test_a_box_without_a_working_token_proves_itself_with_its_fleet_key(self):
         """TapTap K, 18 Dec 2026: the MikroTik's own TapTap script claimed the router, the box's Link token was
         cancelled, and its phone app could not get relay ports — the box's signed fleet identity is enough."""

@@ -294,6 +294,9 @@ def _checkin_locked(data, aid, pub, ip, now, token_router, head):
         EhsBox.objects.filter(pk=box.pk).update(packages=box.packages, packages_at=box.packages_at)
         acked, hl = _take_help(box, data, now)
         acked['handoff'] = BR.take_results(box, data.get('handoffs'), now)
+        if data.get('deletes'):                        # deleted on the box: deleted here too, TapTap's way
+            from . import ehs_deletes as ED
+            acked['deletes'] = ED.apply(box, data.get('deletes'))
         handoffs = BR.out_for(box, now) if not box.private else []
         new_orders = S.take_orders(box, data.get('orders'), now)
         if new_orders:                      # an owner paid in TapTap CDN credit: it pays the modules first

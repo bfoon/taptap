@@ -125,6 +125,35 @@ class FleetApiTests(FleetApiBase):
         self.assertEqual(self.checkin(box=new, token=token).status_code, 200)          # reinstalled, but vouched for
         self.assertEqual(EhsBox.objects.get().pub, new.pub)
 
+    def test_what_the_owner_deletes_on_the_box_is_deleted_here_too(self):
+        """Box → TapTap: plans, vouchers, members deleted on the box go to TapTap's bin by TapTap's rules."""
+        from core.models import Voucher, VoucherPlan
+        owner = User.objects.create_user('awa3@x.gm', 'awa3@x.gm', 'pw')
+        biz = Business.objects.create(user=owner, business_name='Kunda Net', owner_name='Awa', phone='1',
+                                      trial_ends_at=timezone.now() + timedelta(days=30))
+        router = Router.objects.create(business=biz, name='TapTap K', ip_address='', connection_mode='agent')
+        ApplianceClaim.objects.create(appliance_id=AID, business=biz, router=router)
+        self.checkin(self.box.body())                                           # the box is known, claimed
+        empty = VoucherPlan.objects.create(business=biz, name='Empty', price='5', duration_minutes=30)
+        busy = VoucherPlan.objects.create(business=biz, name='Busy', price='10', duration_minutes=60)
+        Voucher.objects.create(business=biz, code='UNUSED1', plan_name='Busy', router=router)
+        Voucher.objects.create(business=biz, code='USED1', plan_name='Busy', router=router, used_at=timezone.now())
+        dels = [{'id': '1', 'kind': 'voucher', 'key': 'UNUSED1', 'name': 'UNUSED1', 'by': 'boss'},
+                {'id': '2', 'kind': 'voucher', 'key': 'USED1', 'name': 'USED1'},
+                {'id': '3', 'kind': 'member', 'key': 'nobody', 'name': 'nobody'},
+                {'id': '4', 'kind': 'plan', 'key': str(empty.pk), 'name': 'Empty'},
+                {'id': '5', 'kind': 'plan', 'key': 'Busy', 'name': 'Busy'}]
+        r = self.checkin(self.box.body(deletes=dels))
+        a = r.json()['acked']['deletes']
+        self.assertEqual({k: v['status'] for k, v in a.items()},
+                         {'1': 'done', '2': 'kept', '3': 'absent', '4': 'done', '5': 'kept'})
+        self.assertIsNotNone(Voucher.all_objects.get(code='UNUSED1').deleted_at)
+        self.assertIn('boss', Voucher.all_objects.get(code='UNUSED1').delete_reason)
+        self.assertEqual(Voucher.objects.get(code='USED1').status, 'disabled')         # used: kept, switched off
+        self.assertIsNotNone(VoucherPlan.all_objects.get(pk=empty.pk).deleted_at)
+        self.assertFalse(VoucherPlan.objects.get(pk=busy.pk).active)                    # codes in use: off only
+        self.assertIn('Switched off', a['5']['text'])
+
     def test_the_box_says_its_business_in_numbers_and_gets_the_prices(self):
         from core.models import VoucherPlan
         owner = User.objects.create_user('awa2@x.gm', 'awa2@x.gm', 'pw')
