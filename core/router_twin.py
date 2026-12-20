@@ -36,6 +36,16 @@ When the main router stops
 
 The standby never changes TapTap's state by itself: a code that belongs to the main router is never imported
 or switched off because of what the standby says. Only a FIRST login there counts, as a start.
+
+Copy all the time, or only when I switch (``copy_when``)
+--------------------------------------------------------
+* ``always`` (the default): everything above.
+* ``switch``: TapTap copies nothing to the standby. It keeps only its own vouchers — the owner can make vouchers,
+  batches and plans for it like for any router (router lists say "standby of …"). When the main router goes down the
+  owner is told the standby waits for them; nothing moves by itself. **Switch** (promote) moves the main router's
+  vouchers and members to the standby, sends them there with the time they have left, and the roles swap. The moved
+  codes are taken off the old main router — at once, or when it answers again (``to_clean``) — so a code never works
+  on both. Choosing ``switch`` on a twin that copied all the time takes the twin's copies off the standby.
 """
 from __future__ import annotations
 
@@ -135,6 +145,32 @@ def online(router):
     return str(getattr(router, 'status', '') or '').lower() == 'online'
 
 
+def cold(twin):
+    """The standby is copied to only when the owner switches (copy_when = 'switch')."""
+    return getattr(twin, 'copy_when', 'always') == 'switch'
+
+
+def notes_for(business):
+    """{router id: note} for every twinned router of a business (one query), for router lists in the app."""
+    out = {}
+    for t in RouterTwin.objects.filter(business=business).select_related('primary', 'standby'):
+        out[t.standby_id] = (f'standby of {t.primary.name} — only its own vouchers until you switch' if cold(t)
+                             else f'standby of {t.primary.name} — also holds its vouchers')
+        out[t.primary_id] = f'main router · standby {t.standby.name}'
+    return out
+
+
+def note_for(router):
+    """A short note for router lists (making vouchers, batches): '' or e.g. 'standby of Main — its own vouchers'."""
+    t = twin_of(router)
+    if t is None:
+        return ''
+    if t.standby_id == router.pk:
+        return (f'standby of {t.primary.name} — only its own vouchers until you switch' if cold(t)
+                else f'standby of {t.primary.name} — also holds its vouchers')
+    return f'main router · standby {t.standby.name}'
+
+
 # ─────────────────────────────── pairing ───────────────────────────────
 
 class TwinError(ValueError):
@@ -166,16 +202,30 @@ def _options(opts):
             out[f] = bool(opts[f])
     if opts.get('switch_over') in dict(RouterTwin.SWITCH):
         out['switch_over'] = opts['switch_over']
+    if opts.get('copy_when') in dict(RouterTwin.COPY):
+        out['copy_when'] = opts['copy_when']
     return out
 
 
 def update(twin, user=None, **opts):
-    changed = _options(opts)
+    """Save the owner's choices. Returns a note ('' or what else happened)."""
+    changed = {k: v for k, v in _options(opts).items() if getattr(twin, k) != v}
+    was_cold = cold(twin)
     for k, v in changed.items():
         setattr(twin, k, v)
     if changed:
         twin.save(update_fields=list(changed))
-    return twin
+    note = ''
+    if 'copy_when' in changed:
+        if cold(twin) and not was_cold:
+            # the copies on the standby would go stale (time used on the main router is not sent any more): off they go
+            note = clean_standby(twin, user=user, label='Router twin: copied only when you switch')
+            twin.items.all().delete()
+            detail = f'{twin.standby.name} is copied to only when you switch. {note}'
+        else:
+            detail = f'{twin.standby.name} holds the main router\'s vouchers all the time again; TapTap is bringing it up to date.'
+        RouterTwinEvent.objects.create(twin=twin, kind='copying', detail=detail[:300])
+    return note
 
 
 def set_paused(twin, paused, user=None):
@@ -630,6 +680,9 @@ def mirror(twin, svc=None, user=None, now_button=False):
     if twin.paused:
         summary['paused'] = True
         return summary
+    if cold(twin):
+        summary['cold'] = True
+        return summary
     if not now_button and not cache.add(f'tt:twin:tick:{twin.pk}', 1, MIRROR_EVERY):
         summary['later'] = True
         return summary
@@ -744,6 +797,8 @@ def mirror_now(twin, user=None):
 
 
 def _summary_text(s):
+    if s.get('cold'):
+        return 'This standby is copied to only when you switch — nothing is sent to it now.'
     if s.get('paused'):
         return 'Mirroring is paused.'
     if s.get('error'):
@@ -766,8 +821,8 @@ def split_owned(twin, names):
     return own, [n for n in names if n not in set(own)]
 
 
-def clean_standby(twin, user=None):
-    """Take what the twin put on the standby off it again (on unpairing)."""
+def clean_standby(twin, user=None, label='Router twin ended'):
+    """Take what the twin put on the standby off it again (on unpairing, or when it is copied to only at a switch)."""
     users = split_owned(twin, list(twin.items.filter(kind='user').exclude(status='conflict').values_list('key', flat=True)))[1]
     binds = list(twin.items.filter(kind='binding').exclude(status='conflict').values_list('key', flat=True))
     if not users and not binds:
@@ -775,14 +830,23 @@ def clean_standby(twin, user=None):
     try:
         with Carrier(twin.standby, user=user) as c:
             for i in range(0, len(users), 100):
-                c.remove_users(users[i:i + 100], label='Router twin ended')
-            c.remove_bindings(binds, label='Router twin ended')
+                c.remove_users(users[i:i + 100], label=label)
+            c.remove_bindings(binds, label=label)
         return f'{len(users)} user(s) and {len(binds)} binding(s) are being taken off {twin.standby.name}.'
     except Exception as exc:
         return f'{twin.standby.name} could not be reached ({exc}); remove the "(twin)" users there by hand.'
 
 
 # ─────────────────────────────── readiness ───────────────────────────────
+
+def moves(twin):
+    """What a switch moves from the main router to the standby (copied-only-when-you-switch twins)."""
+    from .models import Voucher
+    qs = Voucher.objects.filter(router=twin.primary, source='taptap')
+    live = qs.filter(status__in=('active', 'disabled'))
+    return {'vouchers': live.exclude(login_type='member').count(), 'members': live.filter(login_type='member').count(),
+            'all': qs.count()}
+
 
 def readiness(twin, want=None):
     """How ready the standby is: counts per kind and one percentage for the ring."""
@@ -820,7 +884,11 @@ def readiness(twin, want=None):
     out['in_use'] = len(in_use)
     out['in_use_ready'] = sum(1 for k in in_use if (items.get(('user', k)) and items[('user', k)].status == 'sent'
                                                      and items[('user', k)].state_hash == want['user'][k][0]))
-    if twin.paused:
+    out['cold'] = cold(twin)
+    if out['cold']:
+        out['moves'] = moves(twin)
+        out['verdict'], out['tone'] = ('Copied to only when you switch', 'info')
+    elif twin.paused:
         out['verdict'], out['tone'] = 'Paused — the standby is not being updated', 'warn'
     elif not online(twin.standby):
         out['verdict'], out['tone'] = f'{twin.standby.name} is offline — it cannot take over now', 'bad'
@@ -925,6 +993,25 @@ def on_down(router):
         return
     from .notify import notify
     now = timezone.now()
+    if twin.primary_id == router.pk and cold(twin):
+        if twin.events.filter(kind='main_down', ended_at__isnull=True).exists():
+            return
+        sb, mv = twin.standby, moves(twin)
+        RouterTwinEvent.objects.create(twin=twin, kind='main_down',
+                                       detail=f'{router.name} stopped answering. {sb.name} holds only its own vouchers.')
+        if online(sb):
+            notify(twin.business, 'router_twin', f'{router.name} is down — switch to {sb.name}?',
+                   f'{router.name} is offline. Its standby {sb.name} is online but holds none of {router.name}\'s '
+                   f'vouchers (it is copied to only when you switch). To let customers carry on there, press Switch on '
+                   f'the twin page: {mv["vouchers"]} voucher(s) and {mv["members"]} member(s) move to {sb.name}, and '
+                   f'they are taken off {router.name} when it answers again. Nothing moves until you press it.',
+                   severity='warning', link=f'/routers/twins/{twin.pk}/', key=f'twin:{twin.pk}:main_down')
+        else:
+            notify(twin.business, 'router_twin', f'{router.name} and its standby are both offline',
+                   f'{router.name} is offline and its standby {sb.name} is offline too — customers cannot get online. '
+                   'Check the power and the internet line at the site.', severity='critical',
+                   link=f'/routers/twins/{twin.pk}/', key=f'twin:{twin.pk}:both')
+        return
     if twin.primary_id == router.pk:
         if twin.events.filter(kind='failover', ended_at__isnull=True).exists():
             return
@@ -961,7 +1048,12 @@ def on_back(router, since=None):
     twin = twin_of(router)
     if twin is None:
         return
+    if (twin.to_clean or {}).get('router') == router.pk:
+        take_off_moved(twin)                          # codes that moved away at a switch: off the old main now
     now = timezone.now()
+    if twin.primary_id == router.pk and cold(twin):
+        RouterTwinEvent.objects.filter(twin=twin, kind='main_down', ended_at__isnull=True).update(ended_at=now)
+        return
     kind = 'failover' if twin.primary_id == router.pk else 'standby_down'
     ev = twin.events.filter(kind=kind, ended_at__isnull=True).first()
     if ev is None:
@@ -980,20 +1072,59 @@ def on_back(router, since=None):
 
 
 def promote(twin, user=None):
-    """The standby becomes the main router for good: the main router's vouchers and members move to it and the
-    roles swap (the old main router becomes the standby when it comes back)."""
+    """The standby becomes the main router: the main router's vouchers and members move to it (sent there with the time
+    they have left) and the roles swap. A twin that copies all the time keeps the old main router as its standby, with
+    copies. One copied to only when you switch takes the moved codes off the old main router — now, or when it answers
+    again — so a code never works on both."""
     from .router_migrate import move_vouchers
     old, new = twin.primary, twin.standby
-    moved = move_vouchers(old, new, user=user, members=True, vouchers=True)
+    codes = []
+    moved = move_vouchers(old, new, user=user, members=True, vouchers=True, codes_out=codes)
+    clean = cold(twin) and bool(codes)
     with transaction.atomic():
-        RouterTwin.objects.filter(pk=twin.pk).update(primary_id=new.pk, standby_id=old.pk, failover_since=None)
+        RouterTwin.objects.filter(pk=twin.pk).update(primary_id=new.pk, standby_id=old.pk, failover_since=None,
+                                                     to_clean={'router': old.pk, 'codes': codes} if clean else {})
         twin.items.all().delete()
         twin.events.filter(ended_at__isnull=True).update(ended_at=timezone.now())
         RouterTwinEvent.objects.create(twin=twin, kind='promoted',
-                                       detail=f'{new.name} is now the main router ({moved} voucher(s) and member(s) moved); {old.name} is its standby.')
+                                       detail=f'{new.name} is now the main router ({moved} voucher(s) and member(s) moved); '
+                                              f'{old.name} is its standby.'
+                                              + (f' The {len(codes)} moved code(s) come off {old.name}.' if clean else ''))
     cache.delete_many([_ckey(old.pk), _ckey(new.pk)])
     _log(twin.business, f'Router twins: {new.name} became the main router, {old.name} its standby', new)
+    if clean:
+        twin.refresh_from_db()
+        take_off_moved(twin, user=user)
     return moved
+
+
+def take_off_moved(twin, user=None):
+    """Take the codes that moved away at a switch off the old main router (twin.to_clean). Over TapTap Link the removal
+    waits in the router's queue; over the API it needs the router online — else it is tried again when it is back.
+    Only codes that still belong to another router are removed (one moved back meanwhile stays)."""
+    from .models import Router, Voucher
+    tc = twin.to_clean or {}
+    router = Router.objects.filter(pk=tc.get('router'), business_id=twin.business_id).first()
+    names = [c for c in (tc.get('codes') or []) if c]
+    if router is None or not names:
+        RouterTwin.objects.filter(pk=twin.pk).update(to_clean={})
+        return 'Nothing to take off.'
+    owned_here = {c.upper() for c in Voucher.objects.filter(router=router, code__in=names).values_list('code', flat=True)}
+    names = [c for c in names if c.upper() not in owned_here]
+    try:
+        with Carrier(router, user=user, tag={'twin_id': twin.pk}) as c:
+            for i in range(0, len(names), 100):
+                c.remove_users(names[i:i + 100], label=f'Router twin: moved to {twin.primary.name}')
+            link = c.link
+    except Exception as exc:
+        return f'{router.name} could not be reached ({exc}); the {len(names)} moved code(s) come off it when it is back.'
+    keep = link and not online(router)            # queued for an offline Link router: send again when it is back
+    RouterTwin.objects.filter(pk=twin.pk).update(to_clean=tc if keep else {})
+    if not keep:
+        RouterTwinEvent.objects.create(twin=twin, kind='cleaned',
+                                       detail=f'{len(names)} code(s) that moved to {twin.primary.name} taken off {router.name}.')
+    return (f'{len(names)} moved code(s) are being taken off {router.name}'
+            + (' (waiting for it to check in).' if keep else '.'))
 
 
 # ─────────────────────────────── VRRP scripts (shared gateway address) ───────────────────────────────
@@ -1190,7 +1321,8 @@ def _install_ready_hook():
         try:
             if getattr(v, 'router_id', None) and twin_id_of(v.router_id):
                 t = as_primary(v.router)
-                if t is not None and not t.paused and (t.failover_since or not online(t.primary)) and online(t.standby):
+                if t is not None and not t.paused and not cold(t) and (t.failover_since or not online(t.primary)) \
+                        and online(t.standby):
                     return {'ready': True, 'wait': 0, 'why': f'{t.primary.name} is down — {t.standby.name} has it', 'via': 'Router twin'}
         except Exception:
             logger.debug('twin ready check', exc_info=True)

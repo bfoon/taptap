@@ -168,7 +168,8 @@ class _NewVouchersScreenState extends State<NewVouchersScreen> {
     final cur = _router ?? _none;
     final v = await _pick<int>('Router', [
       (_none, _single ? 'Don’t send to a router yet' : 'Create in TapTap only', 'They go to a router with the next sync.'),
-      for (final r in _routers) (toI(r['id']), '${r['name']}', '${r['status'] ?? ''}'),
+      for (final r in _routers) (toI(r['id']), '${r['name']}',
+          '${r['status'] ?? ''}${(r['note'] ?? '').toString().isEmpty ? '' : ' · ${r['note']}'}'),
     ], cur);
     if (v == null) return;
     setState(() {

@@ -330,7 +330,7 @@ def _options(b):
     return {
         'plans': [{'id': p.pk, 'name': p.name, 'price': p.price, 'free': p.is_free, 'duration': p.duration_text,
                    'devices': max(1, p.max_devices or 1), 'speed': p.speed_limit} for p in _plans(b)],
-        'routers': [{'id': r.pk, 'name': r.name, 'status': r.status} for r in b.routers.all().order_by('name')],
+        'routers': _router_rows(b),
         'agents': [{'id': a.pk, 'name': a.name} for a in b.agents.filter(active=True).order_by('name')],
         'methods': [{'key': k, 'label': v} for k, v in MANUAL_METHODS],
         'code': {'length': portal_code_length(b), 'min': CODE_LENGTH_MIN, 'max': CODE_LENGTH_MAX, 'affix_max': CODE_AFFIX_MAX,
@@ -447,3 +447,16 @@ def _single(request, b, plan, router, agent, d):
     v = _voucher(b, v.pk)
     return JsonResponse(clean({'ok': True, 'kind': 'single', 'message': f'Voucher {v.code} created.', 'notes': notes,
                                'voucher': _detail(request, b, v)}))
+
+
+def _router_rows(b):
+    """Routers for the form, each with its twin note ("standby of Main — …"), so vouchers made for a standby are
+    never mistaken for the main router's (older apps ignore the extra fields)."""
+    try:
+        from .router_twin import notes_for
+        notes = notes_for(b)
+    except Exception:
+        notes = {}
+    return [{'id': r.pk, 'name': r.name, 'status': r.status, 'note': notes.get(r.pk, ''),
+             'role': ('standby' if notes.get(r.pk, '').startswith('standby') else 'main') if r.pk in notes else ''}
+            for r in b.routers.all().order_by('name')]

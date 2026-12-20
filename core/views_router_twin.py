@@ -53,7 +53,8 @@ def _twin_card(t):
         ready = tw.readiness(t)
     except Exception as exc:           # a page must open even if one twin cannot be measured
         ready = {'percent': 0, 'verdict': f'Could not be measured: {exc}', 'tone': 'bad', 'kinds': {}, 'in_use': 0, 'in_use_ready': 0}
-    return {'twin': t, 'ready': ready, 'open': t.events.filter(ended_at__isnull=True, kind__in=('failover', 'standby_down')).first()}
+    return {'twin': t, 'ready': ready, 'cold': tw.cold(t),
+            'open': t.events.filter(ended_at__isnull=True, kind__in=('failover', 'main_down', 'standby_down')).first()}
 
 
 def _migrations(business):
@@ -72,7 +73,7 @@ def twins_home(request):
     routers = _router_cards(business)
     free = [r for r in routers if not r['role']]
     ctx = {'twins': twins, 'routers': routers, 'free': free, 'parts': mig.PARTS, 'default_parts': mig.DEFAULT_PARTS,
-           'migrations': _migrations(business), 'switch_choices': RouterTwin.SWITCH,
+           'migrations': _migrations(business), 'switch_choices': RouterTwin.SWITCH, 'copy_choices': RouterTwin.COPY,
            'tab': request.GET.get('tab') if request.GET.get('tab') in ('migrate', 'twins') else ('twins' if twins else 'migrate'),
            'pre_source': request.GET.get('source', ''), 'pre_target': request.GET.get('target', '')}
     return render(request, 'core/router_twins.html', ctx)
@@ -91,11 +92,16 @@ def twin_pair(request):
         return redirect(reverse('router_twins') + '?tab=twins')
     opts = {k: d.get(k) == 'on' for k in ('copy_vouchers', 'copy_members', 'copy_router_users', 'copy_profiles', 'copy_bindings')}
     opts['switch_over'] = d.get('switch_over') or 'ssid'
+    opts['copy_when'] = d.get('copy_when') or 'always'
     try:
         twin = tw.pair(business, primary, standby, user=request.user, **opts)
     except tw.TwinError as exc:
         messages.error(request, str(exc))
         return redirect(reverse('router_twins') + '?tab=twins')
+    if tw.cold(twin):
+        messages.success(request, f'{standby.name} is now the standby of {primary.name}. TapTap copies nothing to it until you '
+                                  f'press Switch; meanwhile you can make vouchers and batches for it like for any router.')
+        return redirect('router_twin_detail', pk=twin.pk)
     _start_mirror(twin, request.user)
     messages.success(request, f'{standby.name} is now the standby of {primary.name}. TapTap is bringing it up to date.')
     return redirect('router_twin_detail', pk=twin.pk)
@@ -120,7 +126,10 @@ def twin_detail(request, pk):
     card = _twin_card(t)
     return render(request, 'core/router_twin_detail.html', {
         'twin': t, 'ready': card['ready'], 'open_event': card['open'], 'events': t.events.all()[:30],
-        'switch_choices': RouterTwin.SWITCH, 'problems': t.items.exclude(status__in=('sent', 'queued')).order_by('kind', 'key')[:40],
+        'switch_choices': RouterTwin.SWITCH, 'copy_choices': RouterTwin.COPY, 'cold': tw.cold(t),
+        'to_clean': len((t.to_clean or {}).get('codes') or []),
+        'own': t.standby.vouchers.filter(status__in=('active', 'disabled')).count(),
+        'problems': t.items.exclude(status__in=('sent', 'queued')).order_by('kind', 'key')[:40],
         'primary_link': tw.on_link(t.primary), 'standby_link': tw.on_link(t.standby)})
 
 
@@ -132,7 +141,7 @@ def twin_state(request, pk):
     return JsonResponse({'ok': True, 'ready': {k: v for k, v in r.items() if k != 'skipped'},
                          'primary': {'name': t.primary.name, 'status': t.primary.status, 'online': tw.online(t.primary)},
                          'standby': {'name': t.standby.name, 'status': t.standby.status, 'online': tw.online(t.standby)},
-                         'paused': t.paused, 'failover': bool(t.failover_since),
+                         'paused': t.paused, 'failover': bool(t.failover_since), 'cold': tw.cold(t),
                          'last_mirror_at': t.last_mirror_at.isoformat() if t.last_mirror_at else None, 'last_error': t.last_error,
                          'events': [{'kind': e.kind, 'label': e.get_kind_display(), 'detail': e.detail, 'at': e.started_at.isoformat(),
                                      'ended': e.ended_at.isoformat() if e.ended_at else None, 'activated': e.activated}
@@ -154,15 +163,26 @@ def twin_action(request, pk):
         return redirect('router_twin_detail', pk=t.pk) if action not in ('unpair',) or not ok else redirect(reverse('router_twins') + '?tab=twins')
 
     if action == 'mirror':
+        if tw.cold(t):
+            return done(tw._summary_text({'cold': True}), False)
         res = _start_mirror(t, request.user)
         return done('Bringing the standby up to date in the background.' if res == 'started' else res)
+    if action == 'clean':
+        return done(tw.take_off_moved(t, user=request.user))
     if action in ('pause', 'resume'):
         tw.set_paused(t, action == 'pause', user=request.user)
         return done('Mirroring paused.' if action == 'pause' else 'Mirroring resumed.')
     if action == 'settings':
         opts = {k: str(d.get(k)) in ('on', 'true', '1', 'True') for k in ('copy_vouchers', 'copy_members', 'copy_router_users', 'copy_profiles', 'copy_bindings')}
         opts['switch_over'] = d.get('switch_over')
-        tw.update(t, user=request.user, **opts)
+        opts['copy_when'] = d.get('copy_when')
+        was_cold = tw.cold(t)
+        note = tw.update(t, user=request.user, **opts)
+        if tw.cold(t) and not was_cold:
+            return done(f'Saved. TapTap copies nothing to {t.standby.name} until you press Switch. {note}'.strip())
+        if was_cold and not tw.cold(t):
+            _start_mirror(t, request.user)
+            return done(f'Saved. TapTap is copying {t.primary.name}\'s vouchers to {t.standby.name} now.')
         return done('Saved. The standby follows the new choices at the next update.')
     if action == 'portal':
         from .portal_deploy import deploy
@@ -171,9 +191,16 @@ def twin_action(request, pk):
     if action == 'promote':
         if str(d.get('confirm') or '').strip().lower() != t.standby.name.strip().lower():
             return done(f'Type the standby\'s name “{t.standby.name}” to confirm.', False)
+        was_cold, new_main, old_main = tw.cold(t), t.standby.name, t.primary.name
         n = tw.promote(t, user=request.user)
-        return done(f'{t.standby.name} is now the main router: {n} voucher(s) and member(s) moved to it. '
-                    f'{t.primary.name} becomes its standby when it is back.')
+        t.refresh_from_db()
+        if was_cold:
+            left = len((t.to_clean or {}).get('codes') or [])
+            return done(f'{new_main} is now the main router: {n} voucher(s) and member(s) moved to it and are being sent '
+                        f'there with the time they have left. {old_main} is the standby now; the moved codes '
+                        + (f'come off it when it answers again ({left} waiting).' if left else 'are being taken off it.'))
+        return done(f'{new_main} is now the main router: {n} voucher(s) and member(s) moved to it. '
+                    f'{old_main} becomes its standby when it is back.')
     if action == 'unpair':
         if str(d.get('confirm') or '').strip().lower() != t.primary.name.strip().lower():
             return done(f'Type the main router\'s name “{t.primary.name}” to confirm.', False)

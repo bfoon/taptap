@@ -315,6 +315,128 @@ class StandbyInUse(Base):
         self.assertTrue(twin.events.filter(kind='promoted').exists())
 
 
+class CopyOnlyWhenISwitch(Base):
+    """A standby copied to only when the owner switches (TapTap K, 19 Dec 2026): it keeps only its own vouchers, shows as
+    "standby of …" in router lists, and a switch moves the main router's vouchers to it — off the old main, never both."""
+
+    def removals(self, router):
+        return [n for c in AgentCommand.objects.filter(router=router, kind='hotspot_users_remove')
+                for n in (c.params or {}).get('names', [])]
+
+    def test_nothing_is_copied_and_nothing_waits_on_it(self):
+        from core import voucher_ready
+        twin = self.pair(copy_when='switch')
+        self.assertTrue(tw.cold(twin))
+        self.assertTrue(tw.mirror(twin, now_button=True).get('cold'))
+        self.assertEqual(self.twin_cmds(), [])
+        r = tw.readiness(twin)
+        self.assertTrue(r['cold'])
+        self.assertEqual(r['moves'], {'vouchers': 2, 'members': 0, 'all': 3})
+        Voucher.objects.filter(pk=self.v1.pk).update(mikrotik_sync_status='Pending')
+        Router.objects.filter(pk=self.main.pk).update(status='Offline')
+        with mock.patch('core.voucher_fastlane.sync_now'):
+            v = Voucher.objects.select_related('router').get(pk=self.v1.pk)
+            self.assertNotEqual(voucher_ready.make_ready(v).get('via'), 'Router twin')    # the standby hasn't got it
+
+    @mock.patch('core.notify.notify')
+    def test_main_down_waits_for_the_owner(self, notify):
+        twin = self.pair(copy_when='switch')
+        tw.on_down(self.main)
+        twin.refresh_from_db()
+        self.assertIsNone(twin.failover_since)
+        self.assertFalse(twin.events.filter(kind='failover').exists())
+        self.assertIn('switch', notify.call_args[0][2].lower())
+        self.assertIn('Nothing moves until you press it', notify.call_args[0][3])
+        tw.on_down(self.main)
+        self.assertEqual(twin.events.filter(kind='main_down').count(), 1)          # once per outage
+        self.v1.refresh_from_db()
+        self.assertEqual(self.v1.router_id, self.main.pk)                         # nothing moved by itself
+        tw.on_back(self.main)
+        self.assertFalse(twin.events.filter(kind='main_down', ended_at__isnull=True).exists())
+
+    def test_switch_moves_the_vouchers_and_takes_them_off_the_old_main(self):
+        own = Voucher.objects.create(business=self.b, router=self.spare, code='SPARE001', plan_name='Day', duration_minutes=1440)
+        twin = self.pair(copy_when='switch')
+        with mock.patch('core.voucher_fastlane.sync_now') as sent:
+            n = tw.promote(twin, user=self.owner)
+        self.assertEqual(n, 3)
+        self.assertTrue(sent.called)                                              # sent to the new main router
+        twin.refresh_from_db()
+        self.assertEqual((twin.primary_id, twin.standby_id), (self.spare.pk, self.main.pk))
+        for v in (self.v1, self.v2, self.old, own):
+            v.refresh_from_db()
+            self.assertEqual(v.router_id, self.spare.pk)
+        self.assertEqual(sorted(self.removals(self.main)), ['TWIN0001', 'TWIN0002'])  # off the old main (its queue)
+        self.assertEqual(self.removals(self.spare), [])                            # the standby's own stay
+        self.assertEqual(twin.to_clean, {})
+        self.assertTrue(twin.events.filter(kind='cleaned').exists())
+        self.assertTrue(tw.cold(twin))                                            # still copied only when you switch
+
+    def test_an_offline_old_main_is_cleaned_when_it_is_back(self):
+        twin = self.pair(copy_when='switch')
+        Router.objects.filter(pk=self.main.pk).update(status='Offline')
+        self.main.refresh_from_db()
+        twin.refresh_from_db()
+        with mock.patch('core.voucher_fastlane.sync_now'):
+            tw.promote(twin)
+        twin.refresh_from_db()
+        self.assertEqual(twin.to_clean['router'], self.main.pk)                    # queued, and kept until it is back
+        Voucher.objects.filter(pk=self.v2.pk).update(router=self.main)            # moved back meanwhile: stays there
+        AgentCommand.objects.filter(router=self.main, kind='hotspot_users_remove').delete()
+        Router.objects.filter(pk=self.main.pk).update(status='Online')
+        self.main.refresh_from_db()
+        tw.on_back(self.main)
+        twin.refresh_from_db()
+        self.assertEqual(twin.to_clean, {})
+        self.assertEqual(self.removals(self.main), ['TWIN0001'])
+
+    def test_choosing_switch_takes_the_copies_off_the_standby(self):
+        twin = self.pair()
+        tw.mirror(twin, now_button=True)
+        for it in twin.items.filter(kind='user'):
+            it.status = 'sent'
+            it.save()
+        note = tw.update(twin, copy_when='switch')
+        self.assertIn('taken off', note)
+        self.assertEqual(sorted(self.removals(self.spare)), ['TWIN0001', 'TWIN0002'])
+        self.assertEqual(twin.items.count(), 0)
+        self.assertTrue(twin.events.filter(kind='copying').exists())
+        self.assertTrue(tw.mirror(twin, now_button=True).get('cold'))
+
+    def test_router_lists_and_pages_say_which_is_which(self):
+        self.client.force_login(self.owner)
+        r = self.client.post(reverse('router_twin_pair'), {'primary': self.main.pk, 'standby': self.spare.pk, 'copy_vouchers': 'on',
+                                                          'copy_when': 'switch', 'switch_over': 'manual'})
+        twin = RouterTwin.objects.get()
+        self.assertRedirects(r, reverse('router_twin_detail', args=[twin.pk]))
+        self.assertEqual(self.twin_cmds(), [])                                    # nothing sent at pairing
+        page = self.client.get(reverse('router_twin_detail', args=[twin.pk]))
+        self.assertContains(page, 'Copied to only when you switch')
+        self.assertContains(page, 'Switch: Spare takes the place of Main')
+        self.assertNotContains(page, 'Mirror now')
+        self.assertContains(self.client.get(reverse('generate_vouchers')),
+                            'Spare — TapTap Link · standby of Main — only its own vouchers until you switch')
+        self.assertContains(self.client.get(reverse('router_twins') + '?tab=twins'), 'copied only when you switch')
+        notes = tw.notes_for(self.b)
+        self.assertTrue(notes[self.spare.pk].startswith('standby of Main'))
+        self.assertTrue(notes[self.main.pk].startswith('main router'))
+        from core.views_mobile_vouchers import _router_rows
+        rows = {r['name']: r for r in _router_rows(self.b)}                       # the phone app's router picker
+        self.assertEqual((rows['Spare']['role'], rows['Main']['role']), ('standby', 'main'))
+        self.assertIn('only its own vouchers', rows['Spare']['note'])
+        r = self.client.post(reverse('router_twin_action', args=[twin.pk]), {'action': 'mirror'}, content_type='application/json')
+        self.assertFalse(r.json()['ok'])
+        with mock.patch('core.voucher_fastlane.sync_now'):
+            r = self.client.post(reverse('router_twin_action', args=[twin.pk]), {'action': 'promote', 'confirm': 'spare'}, follow=True)
+        self.assertContains(r, 'Spare is now the main router')
+        self.assertContains(r, 'Main is the standby now')
+        r = self.client.post(reverse('router_twin_action', args=[twin.pk]), {'action': 'settings', 'copy_when': 'always',
+                                                                           'copy_vouchers': 'on'}, follow=True)
+        twin.refresh_from_db()
+        self.assertFalse(tw.cold(twin))
+        self.assertContains(r, 'copying')
+
+
 class ApiMirror(Base):
     def setUp(self):
         super().setUp()

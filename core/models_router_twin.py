@@ -7,6 +7,7 @@ class RouterTwin(models.Model):
     """A main router and its standby. TapTap keeps the standby holding the same vouchers, members, profiles and
     IP bindings, so customers carry on there when the main router goes down (core/router_twin.py)."""
     SWITCH = [('ssid', 'Same Wi-Fi name on both'), ('vrrp', 'Shared gateway address (VRRP)'), ('manual', 'I move the cable myself')]
+    COPY = [('always', 'Copy all the time'), ('switch', 'Copy only when I switch')]
     business = models.ForeignKey('core.Business', on_delete=models.CASCADE, related_name='router_twins')
     primary = models.OneToOneField('core.Router', on_delete=models.CASCADE, related_name='twin_as_primary')
     standby = models.OneToOneField('core.Router', on_delete=models.CASCADE, related_name='twin_as_standby')
@@ -19,6 +20,12 @@ class RouterTwin(models.Model):
     vrrp_interface = models.CharField(max_length=60, blank=True)
     vrrp_address = models.CharField(max_length=45, blank=True)
     vrrp_id = models.PositiveSmallIntegerField(default=0)
+    copy_when = models.CharField(max_length=8, choices=COPY, default='always',
+                                 help_text="always: the standby holds the main router's vouchers all the time (customers carry "
+                                           "on by themselves); switch: it holds only its own until the owner presses Switch")
+    to_clean = models.JSONField(default=dict, blank=True,
+                                help_text='{"router": id, "codes": [...]}: codes moved away at a switch, still to take off '
+                                          'the old main router (offline then)')
     paused = models.BooleanField(default=False)
     failover_since = models.DateTimeField(null=True, blank=True)
     last_mirror_at = models.DateTimeField(null=True, blank=True)
@@ -52,8 +59,10 @@ class RouterTwinItem(models.Model):
 
 class RouterTwinEvent(models.Model):
     KINDS = [('paired', 'Twins paired'), ('failover', 'Main router down — standby carrying customers'),
+             ('main_down', 'Main router down — the standby waits for your switch'),
              ('standby_down', 'Standby offline'), ('promoted', 'Standby became the main router'),
-             ('paused', 'Mirroring paused'), ('resumed', 'Mirroring resumed'), ('mirror', 'Mirrored now')]
+             ('paused', 'Mirroring paused'), ('resumed', 'Mirroring resumed'), ('mirror', 'Mirrored now'),
+             ('copying', 'How the standby is kept changed'), ('cleaned', 'Moved codes taken off the old main router')]
     twin = models.ForeignKey(RouterTwin, on_delete=models.CASCADE, related_name='events')
     kind = models.CharField(max_length=15, choices=KINDS)
     detail = models.CharField(max_length=300, blank=True)

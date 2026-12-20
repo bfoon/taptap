@@ -12,7 +12,15 @@
       <i class="bi bi-arrow-left-right"></i>
       <span class="tw-node{% if twin.standby.status == 'Online' %} on{% endif %}" id="nodeStandby"><i class="bi bi-router"></i> {{ twin.standby.name }} <em>standby · {% if standby_link %}TapTap Link{% else %}API{% endif %}</em></span>
     </div>
-    {% if open_event and open_event.kind == 'failover' %}
+    {% if cold %}
+      {% if open_event and open_event.kind == 'main_down' %}
+      <h2><i class="bi bi-exclamation-triangle"></i> {{ twin.primary.name }} is down — {{ twin.standby.name }} waits for your switch</h2>
+      {% else %}
+      <h2 id="verdict">Copied to only when you switch</h2>
+      {% endif %}
+      <p>{{ twin.standby.name }} holds only its own vouchers. When you press <b>Switch</b> below, {{ ready.moves.vouchers }} voucher(s) and {{ ready.moves.members }} member(s) of {{ twin.primary.name }} move to it, are sent there with the time they have left, and come off {{ twin.primary.name }}.</p>
+      {% if to_clean %}<div class="tw-warn warn mt-2"><i class="bi bi-hourglass-split"></i><span>{{ to_clean }} code(s) that moved at the last switch still come off {{ twin.standby.name }} when it answers. <button class="btn btn-sm btn-light ms-1" data-act="clean" type="button">Take them off now</button></span></div>{% endif %}
+    {% elif open_event and open_event.kind == 'failover' %}
       <h2><i class="bi bi-life-preserver"></i> {{ twin.standby.name }} is standing in</h2>
       <p>{{ open_event.detail }} {{ open_event.activated }} voucher(s) have started on the standby so far. When {{ twin.primary.name }} is back TapTap tells you and hands over.</p>
     {% elif open_event %}
@@ -23,21 +31,38 @@
       <p>{{ twin.standby.name }} holds {{ ready.kinds.user.ready }} of {{ ready.kinds.user.total }} vouchers and users{% if ready.in_use %} — {{ ready.in_use_ready }} of the {{ ready.in_use }} in use right now{% endif %}. Only changes travel; the standby is updated in its normal rhythm.</p>
     {% endif %}
     <div class="d-flex gap-2 flex-wrap mt-2">
-      <button class="btn btn-sm btn-light" data-act="mirror" type="button"><i class="bi bi-lightning-charge"></i> Mirror now</button>
-      {% if twin.paused %}<button class="btn btn-sm btn-success" data-act="resume" type="button"><i class="bi bi-play-circle"></i> Resume</button>
+      {% if not cold %}<button class="btn btn-sm btn-light" data-act="mirror" type="button"><i class="bi bi-lightning-charge"></i> Mirror now</button>{% endif %}
+      {% if cold %}{% elif twin.paused %}<button class="btn btn-sm btn-success" data-act="resume" type="button"><i class="bi bi-play-circle"></i> Resume</button>
       {% else %}<button class="btn btn-sm btn-outline-light" data-act="pause" type="button"><i class="bi bi-pause-circle"></i> Pause</button>{% endif %}
       <button class="btn btn-sm btn-outline-light" data-act="portal" type="button"><i class="bi bi-window"></i> Same login page on the standby</button>
     </div>
     <div class="tw-mini mt-2" id="twLast" style="color:#9fb3c8">{% if twin.last_mirror_at %}Last update {{ twin.last_mirror_at|timesince }} ago.{% endif %}{% if twin.last_error %} Last problem: {{ twin.last_error }}{% endif %}</div>
   </div>
   <div class="text-center">
+    {% if cold %}<div class="tw-ring info mx-auto" style="width:170px;height:170px"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42"/></svg><b style="font-size:1.6rem;color:#fff">{{ ready.moves.vouchers|add:ready.moves.members }}</b></div>
+    <div class="tw-mini mt-1" style="color:#9fb3c8">move when you switch</div>
+  </div>
+</section>
+    {% else %}
     <div class="tw-ring {{ ready.tone }} mx-auto" style="width:170px;height:170px" id="ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42"/><circle class="fg" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="264" data-pct="{{ ready.percent }}"/></svg><b style="font-size:2rem;color:#fff"><span id="pct">{{ ready.percent }}</span>%</b></div>
     <div class="tw-mini mt-1" style="color:#9fb3c8">ready to take over</div>
   </div>
 </section>
+    {% endif %}
 
 <div class="row g-3">
   <div class="col-xl-7">
+    {% if cold %}
+    <div class="tw-card">
+      <h3><i class="bi bi-clipboard-data"></i> What the standby holds</h3>
+      <p class="lead">Only its own: {{ own }} voucher(s) and member(s) made for {{ twin.standby.name }}. TapTap sends it nothing of {{ twin.primary.name }}'s until you switch. In TapTap's router lists it shows as “standby of {{ twin.primary.name }}”, so vouchers made for it are never mistaken for the main router's.</p>
+      <div class="tw-stat mt-3">
+        <div><b>{{ own }}</b><span>its own vouchers</span></div>
+        <div><b>{{ ready.moves.vouchers }}</b><span>vouchers that move at a switch</span></div>
+        <div><b>{{ ready.moves.members }}</b><span>members that move at a switch</span></div>
+      </div>
+    </div>
+    {% else %}
     <div class="tw-card">
       <h3><i class="bi bi-clipboard-data"></i> What the standby holds</h3>
       <p class="lead">Green: on the standby. Blue: on its way. Amber: will be sent again. Red: a name already used on the standby (never overwritten).</p>
@@ -63,9 +88,16 @@
       {% endif %}
     </div>
 
+    {% endif %}
     <div class="tw-card mt-3">
       <h3><i class="bi bi-signpost-2"></i> When {{ twin.primary.name }} stops</h3>
-      {% if twin.switch_over == 'ssid' %}
+      {% if cold %}
+      <ol class="tw-steps mt-2">
+        <li><span>TapTap tells you {{ twin.primary.name }} is down. Nothing moves by itself.</span></li>
+        <li><span>Press <b>Switch</b> below: {{ twin.primary.name }}'s vouchers and members move to {{ twin.standby.name }} with the time they have left.</span></li>
+        <li><span>{% if twin.switch_over == 'manual' %}Plug the customers' cable into {{ twin.standby.name }}{% elif twin.switch_over == 'vrrp' %}{{ twin.standby.name }} takes over the shared gateway address{% else %}Phones join {{ twin.standby.name }} (same Wi-Fi name){% endif %}; customers log in with the code they have — nothing to re-print.</span></li>
+      </ol>
+      {% elif twin.switch_over == 'ssid' %}
       <ol class="tw-steps mt-2">
         <li><span>Give the access points of <b>both</b> routers the <b>same Wi-Fi name</b> (and password, if any).</span></li>
         <li><span>Press <b>Same login page on the standby</b> above, so customers see the page they know.</span></li>
@@ -95,13 +127,16 @@
     <div class="tw-card">
       <h3><i class="bi bi-activity"></i> What happened</h3>
       <div class="tw-ev mt-2" id="events">
-        {% for e in events %}<div class="{{ e.kind }}"><i class="bi {% if e.kind == 'failover' %}bi-life-preserver{% elif e.kind == 'standby_down' %}bi-exclamation-triangle{% elif e.kind == 'promoted' %}bi-trophy{% elif e.kind == 'mirror' %}bi-lightning-charge{% elif e.kind == 'paused' %}bi-pause-circle{% elif e.kind == 'resumed' %}bi-play-circle{% else %}bi-link-45deg{% endif %}"></i><span><b>{{ e.get_kind_display }}</b> {{ e.detail }}{% if e.kind == 'failover' %} {{ e.activated }} voucher(s) started on the standby.{% endif %}<small>{{ e.started_at|date:"d M H:i" }}{% if e.ended_at %} → {{ e.ended_at|date:"d M H:i" }}{% elif e.kind == 'failover' or e.kind == 'standby_down' %} · still going{% endif %}</small></span></div>
+        {% for e in events %}<div class="{{ e.kind }}"><i class="bi {% if e.kind == 'failover' %}bi-life-preserver{% elif e.kind == 'standby_down' %}bi-exclamation-triangle{% elif e.kind == 'promoted' %}bi-trophy{% elif e.kind == 'mirror' %}bi-lightning-charge{% elif e.kind == 'paused' %}bi-pause-circle{% elif e.kind == 'resumed' %}bi-play-circle{% elif e.kind == 'main_down' %}bi-exclamation-triangle{% elif e.kind == 'copying' %}bi-hand-index{% elif e.kind == 'cleaned' %}bi-eraser{% else %}bi-link-45deg{% endif %}"></i><span><b>{{ e.get_kind_display }}</b> {{ e.detail }}{% if e.kind == 'failover' %} {{ e.activated }} voucher(s) started on the standby.{% endif %}<small>{{ e.started_at|date:"d M H:i" }}{% if e.ended_at %} → {{ e.ended_at|date:"d M H:i" }}{% elif e.kind == 'failover' or e.kind == 'standby_down' or e.kind == 'main_down' %} · still going{% endif %}</small></span></div>
         {% empty %}<div class="tw-mini">Nothing yet.</div>{% endfor %}
       </div>
     </div>
 
     <form class="tw-card mt-3" method="post" action="{% url 'router_twin_action' twin.pk %}">{% csrf_token %}<input type="hidden" name="action" value="settings">
       <h3><i class="bi bi-sliders"></i> Keep in step</h3>
+      <div class="mt-2 mb-1 tw-mini fw-bold text-uppercase">When {{ twin.standby.name }} gets the main router's vouchers</div>
+      <select class="form-select form-select-sm mb-2" name="copy_when">{% for v, l in copy_choices %}<option value="{{ v }}"{% if twin.copy_when == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+      <div class="tw-mini mb-2">Copy only when I switch: TapTap takes its copies off {{ twin.standby.name }} and sends it nothing until you press Switch.</div>
       <div class="tw-checks mt-2">
         <label><input type="checkbox" name="copy_vouchers"{% if twin.copy_vouchers %} checked{% endif %}><span>TapTap vouchers</span></label>
         <label><input type="checkbox" name="copy_members"{% if twin.copy_members %} checked{% endif %}><span>Members</span></label>
@@ -115,15 +150,16 @@
     </form>
 
     <div class="tw-card tw-danger mt-3">
-      <h3><i class="bi bi-arrow-repeat"></i> Make {{ twin.standby.name }} the main router</h3>
-      <p class="lead">When {{ twin.primary.name }} is gone for good: its vouchers and members move to {{ twin.standby.name }}, and {{ twin.primary.name }} becomes the standby if it ever comes back.</p>
+      <h3><i class="bi bi-arrow-repeat"></i> {% if cold %}Switch: {{ twin.standby.name }} takes the place of {{ twin.primary.name }}{% else %}Make {{ twin.standby.name }} the main router{% endif %}</h3>
+      {% if cold %}<p class="lead">{{ ready.moves.vouchers }} voucher(s) and {{ ready.moves.members }} member(s) of {{ twin.primary.name }} move to {{ twin.standby.name }} and are sent there with the time they have left. They come off {{ twin.primary.name }} (at once, or when it answers again), so no code works on both. {{ twin.standby.name }}'s own vouchers stay as they are; {{ twin.primary.name }} becomes the standby.</p>
+      {% else %}<p class="lead">When {{ twin.primary.name }} is gone for good: its vouchers and members move to {{ twin.standby.name }}, and {{ twin.primary.name }} becomes the standby if it ever comes back.</p>{% endif %}
       <form method="post" action="{% url 'router_twin_action' twin.pk %}" class="d-flex gap-2 flex-wrap">{% csrf_token %}<input type="hidden" name="action" value="promote">
         <input class="form-control form-control-sm" style="max-width:240px" name="confirm" placeholder="Type “{{ twin.standby.name }}”" autocomplete="off" required>
-        <button class="btn btn-sm btn-warning">Swap roles</button></form>
+        <button class="btn btn-sm btn-warning">{% if cold %}Switch{% else %}Swap roles{% endif %}</button></form>
       <h3 class="mt-4"><i class="bi bi-x-octagon"></i> End the twin</h3>
       <form method="post" action="{% url 'router_twin_action' twin.pk %}" class="d-flex gap-2 flex-wrap align-items-center">{% csrf_token %}<input type="hidden" name="action" value="unpair">
         <input class="form-control form-control-sm" style="max-width:240px" name="confirm" placeholder="Type “{{ twin.primary.name }}”" autocomplete="off" required>
-        <div class="form-check m-0"><input class="form-check-input" type="checkbox" name="clean" id="unClean" checked><label class="form-check-label tw-mini" for="unClean">Take the copies off {{ twin.standby.name }}</label></div>
+        {% if not cold %}<div class="form-check m-0"><input class="form-check-input" type="checkbox" name="clean" id="unClean" checked><label class="form-check-label tw-mini" for="unClean">Take the copies off {{ twin.standby.name }}</label></div>{% endif %}
         <button class="btn btn-sm btn-outline-danger">End</button></form>
     </div>
   </div>
@@ -141,11 +177,11 @@
     var old=b.innerHTML;b.disabled=true;b.innerHTML='<span class="spinner-border spinner-border-sm"></span>';
     fetch(tw.dataset.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify({action:b.dataset.act})})
       .then(function(r){return r.json();}).then(function(d){b.innerHTML=old;b.disabled=false;document.getElementById('twLast').textContent=d.message||'';
-        if(b.dataset.act==='pause'||b.dataset.act==='resume')location.reload();});
+        if(b.dataset.act==='pause'||b.dataset.act==='resume'||b.dataset.act==='clean')location.reload();});
   });});
   (function poll(){setTimeout(function(){fetch(tw.dataset.state,{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
     if(!d.ok)return;ring(d.ready.percent);
-    var r=document.getElementById('ring');r.className='tw-ring '+d.ready.tone+' mx-auto';
+    var r=document.getElementById('ring');if(r)r.className='tw-ring '+d.ready.tone+' mx-auto';
     var v=document.getElementById('verdict');if(v)v.textContent=d.ready.verdict;
     document.getElementById('nodeMain').classList.toggle('on',d.primary.online);document.getElementById('nodeStandby').classList.toggle('on',d.standby.online);
   }).catch(function(){}).then(poll);},15000);})();

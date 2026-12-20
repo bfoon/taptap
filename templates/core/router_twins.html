@@ -111,7 +111,7 @@
         <div class="tw-verdict {{ r.tone }}">{{ r.verdict }}</div>
         <div class="tw-mini mt-1">{{ r.kinds.user.ready|default:0 }} of {{ r.kinds.user.total|default:0 }} users · {{ r.kinds.profile.ready|default:0 }} profiles · {{ r.kinds.binding.ready|default:0 }} bindings{% if t.last_mirror_at %} · updated {{ t.last_mirror_at|timesince }} ago{% endif %}</div>
       </div>
-      <div>{% if c.open and c.open.kind == 'failover' %}<span class="tw-chip fo"><i class="bi bi-life-preserver"></i> standby in use</span>{% elif c.open %}<span class="tw-chip"><i class="bi bi-exclamation-triangle"></i> standby offline</span>{% elif t.paused %}<span class="tw-chip"><i class="bi bi-pause-circle"></i> paused</span>{% endif %}<i class="bi bi-chevron-right text-muted ms-2"></i></div>
+      <div>{% if c.open and c.open.kind == 'failover' %}<span class="tw-chip fo"><i class="bi bi-life-preserver"></i> standby in use</span>{% elif c.open and c.open.kind == 'main_down' %}<span class="tw-chip fo"><i class="bi bi-exclamation-triangle"></i> main down — switch?</span>{% elif c.open %}<span class="tw-chip"><i class="bi bi-exclamation-triangle"></i> standby offline</span>{% elif t.paused %}<span class="tw-chip"><i class="bi bi-pause-circle"></i> paused</span>{% elif c.cold %}<span class="tw-chip"><i class="bi bi-hand-index"></i> copied only when you switch</span>{% endif %}<i class="bi bi-chevron-right text-muted ms-2"></i></div>
     </div>
   </a>
   {% endwith %}{% endfor %}
@@ -129,6 +129,11 @@
       <div><label for="pairMain">Main router</label><select name="primary" id="pairMain">{% for r in free %}<option value="{{ r.id }}">{{ r.name }} — {{ r.vouchers }} vouchers · {{ r.status }}</option>{% endfor %}</select></div>
       <div class="tw-arrow"><i class="bi bi-arrow-left-right"></i></div>
       <div><label for="pairStandby">Standby</label><select name="standby" id="pairStandby">{% for r in free %}<option value="{{ r.id }}"{% if forloop.counter == 2 %} selected{% endif %}>{{ r.name }} — {{ r.status }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="mt-3 mb-1 tw-mini fw-bold text-uppercase">When the standby gets the main router's vouchers</div>
+    <div class="tw-how">
+      <input type="radio" name="copy_when" value="always" id="cwAlways" checked><label for="cwAlways"><b><i class="bi bi-arrow-repeat"></i>Copy all the time</b>The standby holds the main router's vouchers, with the right time left. When the main router stops, customers carry on there by themselves.</label>
+      <input type="radio" name="copy_when" value="switch" id="cwSwitch"><label for="cwSwitch"><b><i class="bi bi-hand-index"></i>Copy only when I switch</b>Nothing is copied: the standby keeps only its own vouchers (make vouchers and batches for it like for any router). When you press Switch, the main router's vouchers move to it and come off the main one.</label>
     </div>
     <div class="mt-3 mb-1 tw-mini fw-bold text-uppercase">Keep in step</div>
     <div class="tw-checks">

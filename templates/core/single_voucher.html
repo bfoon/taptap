@@ -1,4 +1,4 @@
-{% extends 'core/base.html' %}{% load taptap_extras %}
+{% extends 'core/base.html' %}{% load router_twin_tags %}{% load taptap_extras %}
 {% block title %}Voucher for one person — TapTap{% endblock %}{% block heading %}Voucher for one person{% endblock %}
 {% block extra_head %}<style>
 .sv-section{border-top:1px solid var(--border);padding-top:1rem;margin-top:1rem}.sv-section:first-of-type{border:0;margin:0;padding:0}
@@ -41,7 +41,7 @@
       <div class="col-sm-6"><small class="text-secondary">Type your own (4–20 letters or numbers) — easy to remember and to say over the phone.</small></div></div></div></div>
 
   <div class="sv-section"><h4>Where and how it’s paid</h4><div class="row g-2">
-    <div class="col-sm-6"><label class="form-label small fw-bold">Router</label><select class="form-select" name="router">{% for r in routers %}<option value="{{ r.id }}" {% if forloop.first %}selected{% endif %}>{{ r.name }}</option>{% endfor %}<option value="">Don’t send to a router yet</option></select><small class="text-secondary">Sent to the router straight away.</small></div>
+    <div class="col-sm-6"><label class="form-label small fw-bold">Router</label><select class="form-select" name="router">{% for r in routers %}<option value="{{ r.id }}" {% if forloop.first %}selected{% endif %}>{{ r.name }}{% twin_note r %}</option>{% endfor %}<option value="">Don’t send to a router yet</option></select><small class="text-secondary">Sent to the router straight away.</small></div>
     <div class="col-sm-6"><label class="form-label small fw-bold">Sold by</label><select class="form-select" name="agent"><option value="">Me (the shop)</option>{% for a in agents %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
     <div class="col-12"><div class="form-check form-switch mt-1"><input class="form-check-input" type="checkbox" name="paid" id="paid" value="1" {% if form.paid %}checked{% endif %}><label class="form-check-label fw-bold" for="paid">Paid now</label></div></div>
     <div class="col-sm-6" data-paid><select class="form-select" name="method" aria-label="Paid with">{% for k,l in methods %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
