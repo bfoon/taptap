@@ -76,6 +76,16 @@ jobs:
           # flutter create adds a sample test for a "MyApp" class this app does not have — keep only ours
           if grep -q "MyApp" test/widget_test.dart 2>/dev/null; then git checkout -- test/widget_test.dart 2>/dev/null || rm -f test/widget_test.dart; fi
 
+      - name: Cache Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: taptap-gradle-v1-${{ runner.os }}-${{ hashFiles('mobile/android/gradle/wrapper/gradle-wrapper.properties', 'mobile/android/**/*.gradle*', 'mobile/pubspec.*') }}
+          restore-keys: |
+            taptap-gradle-v1-${{ runner.os }}-
+
       - name: Firebase config (only if the secret is set)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -113,7 +123,23 @@ jobs:
         run: flutter test
 
       - name: Build APK
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for delay in 30 90 180 0; do
+            if flutter build apk --release 2>&1 | tee "$log"; then
+              exit 0
+            else
+              result=$?
+            fi
+            if (( delay == 0 )) || ! grep -Eiq 'status code 429|HTTP[^ ]* 429|429 Too Many Requests' "$log"; then
+              exit "$result"
+            fi
+            echo "::warning::Dependency download rate-limited. Retrying in $delay seconds."
+            sleep "$delay"
+          done
 
       - name: Rename
         run: |
