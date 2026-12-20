@@ -127,11 +127,17 @@ def swap(batch, target, user=None):
         if not re.match(r'^[\w .@:+/-]{1,120}$', name):
             raise ValueError('That profile name is not valid.')
     elif target.startswith('plan:') and target[5:].isdigit():
+        # "Another plan": the vouchers really move to that plan (core/plan_swap.py). Moving only the profile gave
+        # customers the new plan's speed for the old plan's time, and an EasyHotSpot box (a profile is a plan there)
+        # moved them while TapTap still showed the old plan.
         p = batch.business.plans.filter(pk=target[5:]).first()
         if not p:
             raise ValueError('That plan does not exist any more.')
-        name, _, _ = expected_profile(Voucher(business=batch.business, plan_name=p.name, duration_minutes=p.duration_minutes,
-                                              max_devices=p.max_devices, price=p.price), p)
+        from . import plan_swap
+        vouchers = list(batch.vouchers.filter(deleted_at__isnull=True).select_related('router'))
+        sw = plan_swap.apply(batch.business, vouchers, p, user, in_use='stay', reprice=True, batch=batch)
+        return (f'{sw.moved} voucher(s) moved to plan {p.name} — the vouchers in use keep theirs. '
+                + ' '.join(r['text'] + '.' for r in sw.routers or []))
     else:
         raise ValueError('Choose a profile.')
     Voucher.objects.filter(pk__in=ids).update(router_profile=name)

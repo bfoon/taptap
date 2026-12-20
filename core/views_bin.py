@@ -150,14 +150,18 @@ def voucher_set_profile(request, pk):
     choice = request.POST.get('profile', '')
     before = v.router_profile or '(from plan)'
     if choice.startswith('plan:'):
+        # A voucher plan: the voucher moves to it (core/plan_swap.py — the same rules as Change plan; in use it keeps
+        # its time, not sold yet it takes the plan's price)
         plan = business.plans.filter(pk=choice[5:] if choice[5:].isdigit() else 0).first()
         if not plan:
             messages.error(request, 'That plan does not exist any more.'); return redirect('voucher_detail', pk=pk)
-        v.plan_name, v.router_profile = plan.name, ''
-        if not v.used_at and not v.expires_at:
-            # not started yet: it takes the plan's devices and length too
-            v.max_devices, v.duration_minutes = plan.max_devices, plan.duration_minutes
-        after = f'plan {plan.name} ({plan.mikrotik_profile_name or plan.name})'
+        from . import plan_swap
+        try:
+            sw = plan_swap.apply(business, [v], plan, request.user, in_use='keep', reprice=True)
+        except plan_swap.SwapError as e:
+            messages.error(request, str(e)); return redirect('voucher_detail', pk=pk)
+        messages.success(request, f'{v.code} is now on plan {plan.name}. ' + ' '.join(r['text'] + '.' for r in sw.routers or []))
+        return redirect('voucher_detail', pk=pk)
     elif choice.startswith('router:'):
         name = choice[7:].strip()[:120]
         if not name:

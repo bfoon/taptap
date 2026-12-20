@@ -44,14 +44,14 @@ SAFE_KINDS = {
     'binding_remove', 'limit', 'unlimit', 'reboot', 'shutdown', 'backup', 'inventory_piece', 'self_update', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
     'binding_upsert', 'security_fix', 'bridge_port', 'wan_dhcp_nat', 'hotspot_user_extend', 'portal_install', 'portal_reset',
     'hotspot_users_limit', 'hotspot_users_time', 'speed_queues', 'admin_password', 'port_blink', 'protection', 'site_probe', 'nettest', 'cleanup', 'filecopy', 'restore', 'online_signin', 'clock', 'member_profiles', 'fit_router_op', 'voucher_unstick',
-    'ehs_designs',
+    'ehs_designs', 'hotspot_users_plan',
 }
 # Delivery order for queued commands: anything about vouchers first (a customer is waiting), then the rest,
 # and the pieces of a full inventory sync last — 61 of them must never hold up a voucher.
 VOUCHER_KINDS = ('hotspot_users', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename',
                  'hotspot_users_repass', 'hotspot_users_disable', 'hotspot_user_extend', 'hotspot_user_mac', 'hotspot_mac_unlock_all',
                  'hotspot_kick', 'disconnect', 'hotspot_users_limit', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
-                 'voucher_unstick', 'hotspot_profile_set')
+                 'voucher_unstick', 'hotspot_profile_set', 'hotspot_users_plan')
 
 
 def delivery_order(others_first=False):
@@ -754,13 +754,14 @@ def _ack(url, cmd, status, check, result=''):
             f'on-error={{ :delay 3s }} }} }}')
 
 
-PROFILE_KINDS = ('hotspot_users', 'hotspot_users_limit', 'hotspot_users_time', 'hotspot_users_heal', 'hotspot_users_profile', 'hotspot_user_profile')
+PROFILE_KINDS = ('hotspot_users', 'hotspot_users_limit', 'hotspot_users_time', 'hotspot_users_heal', 'hotspot_users_profile', 'hotspot_user_profile',
+                 'hotspot_users_plan')
 
 
 def _profile_names(p, k):
     if k == 'hotspot_user_profile':
         return [str(p.get('profile') or '')]
-    if k == 'hotspot_users_profile':
+    if k in ('hotspot_users_profile', 'hotspot_users_plan'):
         return [str((p.get('profile') or {}).get('name') or '')]
     return [str(pr.get('name') or '') for pr in (p.get('profiles') or [])]
 
@@ -848,6 +849,22 @@ def _catalogue_body(cmd):
                 f'name={rs(prof["name"])} shared-users={int(prof.get("shared") or 1)}' + (f' rate-limit={rs(prof["rate"])}' if prof.get('rate') else '') + ' }; ')
         names = ';'.join(rs(n) for n in p.get('names', []))
         return line + f':foreach n in={{{names}}} do={{ :do {{ /ip hotspot user set [find name=$n] profile={rs(prof["name"])} }} on-error={{}} }}'
+    if k == 'hotspot_users_plan':
+        # Change plan (core/plan_swap.py): the plan's profile (made if missing), each user moved onto it. On a MikroTik a
+        # code not used yet also gets the plan's time. On an EasyHotSpot box its own plan decides the time; the box is
+        # told the price and how a code in use moves (ehs-price, ehs-plan-mode: fields no RouterOS has).
+        prof = p['profile']
+        lines = [f':if ([:len [/ip hotspot user profile find name={rs(prof["name"])}]] = 0) do={{ /ip hotspot user profile add '
+                 f'name={rs(prof["name"])} shared-users={int(prof.get("shared") or 1)}' + (f' rate-limit={rs(prof["rate"])}' if prof.get('rate') else '') + ' }']
+        for u in p.get('users', []):
+            extra = f' limit-uptime={rs(u["lim"])}' if u.get('lim') else ''
+            if p.get('box'):
+                if u.get('price') not in (None, ''):
+                    extra += f' ehs-price={rs(u["price"])}'
+                if u.get('mode') in ('keep', 'fresh'):
+                    extra += f' ehs-plan-mode={u["mode"]}'
+            lines.append(f':do {{ /ip hotspot user set [find name={rs(u["n"])}] profile={rs(prof["name"])}{extra} }} on-error={{}}')
+        return '; '.join(lines)
     if k == 'hotspot_users':
         lines = []
         # Honest result per voucher: a code the router refused used to be logged on the router only, while the
@@ -1278,6 +1295,16 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
                 or (pr.get('rate') and not re.match(r'^[0-9kKmMgG/ ]{1,60}$', str(pr['rate']))) \
                 or not isinstance(names, list) or not 1 <= len(names) <= 100 or not all(NAME_RE.match(str(n)) for n in names):
             raise ValueError('Invalid profile fix.')
+    if kind == 'hotspot_users_plan':
+        from .plan_limits import LIM_RE
+        pr, us = (params or {}).get('profile') or {}, (params or {}).get('users') or []
+        if not re.match(r'^[\w .@:+/-]{1,120}$', str(pr.get('name', ''))) or not 1 <= int(pr.get('shared') or 1) <= 100 \
+                or (pr.get('rate') and not re.match(r'^[0-9kKmMgG/ ]{1,60}$', str(pr['rate']))) \
+                or not isinstance(us, list) or not 1 <= len(us) <= 40 \
+                or not all(NAME_RE.match(str(u.get('n', ''))) and (not u.get('lim') or LIM_RE.match(str(u['lim'])))
+                           and (u.get('price') in (None, '') or re.match(r'^\d{1,9}(\.\d{1,2})?$', str(u['price'])))
+                           and u.get('mode') in (None, '', 'keep', 'fresh') for u in us):
+            raise ValueError('Invalid plan change.')
     if kind in ('hotspot_users_remove', 'hotspot_users_disable', 'hotspot_users_repass'):
         names = (params or {}).get('names') or []
         if not isinstance(names, list) or not 1 <= len(names) <= 100 or not all(NAME_RE.match(str(n)) for n in names):

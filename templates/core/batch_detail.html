@@ -42,6 +42,9 @@
     {% if batch.plan and 'vouchers.view' in tt_perms %}
       <a class="btn btn-sm btn-light" href="{% url 'plan_detail' batch.plan.id %}"><i class="bi bi-tag"></i> Plan details</a>
     {% endif %}
+    {% if 'vouchers.manage' in tt_perms %}
+      <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#psModal"><i class="bi bi-arrow-left-right"></i> Change plan</button>
+    {% endif %}
     {% if batch.agent and 'agents.view' in tt_perms %}
       <a class="btn btn-sm btn-light" href="{% url 'agent_detail' batch.agent.id %}"><i class="bi bi-person"></i> {{ batch.agent.name }}</a>
     {% endif %}
@@ -152,6 +155,21 @@
 </div>
 {% endif %}
 
+{% if ps_history %}
+<div class="panel mt-4" id="plan-changes">
+  <div class="panel-head"><div><h3><i class="bi bi-arrow-left-right"></i> Plan changes</h3><p>Undo puts back the vouchers nothing changed since (sold ones keep their price).</p></div></div>
+  <ul class="list-unstyled mb-0">
+  {% for h in ps_history %}{% with sw=h.sw %}
+    <li class="d-flex gap-2 align-items-center py-2 border-top{% if sw.undone_at %} opacity-50{% endif %}">
+      <i class="bi bi-arrow-left-right text-secondary"></i>
+      <div class="flex-grow-1 small"><div{% if sw.undone_at %} class="text-decoration-line-through"{% endif %}><b>{{ sw.from_name|default:'…' }}</b> → <b>{{ sw.to_name }}</b> · {{ sw.moved }} voucher{{ sw.moved|pluralize }}{% if sw.counts.in_use %} ({{ sw.counts.in_use }} in use: {{ sw.get_in_use_display|lower }}){% endif %}{% if sw.counts.repriced %} · {{ sw.counts.repriced }} new price{% endif %}</div>
+        <div class="text-secondary">{{ sw.created_at|date:'d M Y H:i' }} · {{ sw.created_by_label|default:'TapTap' }}{% for r in sw.routers %} · {{ r.text }}{% endfor %}{% if sw.undone_at %} · undone {{ sw.undone_at|date:'d M H:i' }}{% endif %}</div></div>
+      {% if h.can_undo and 'vouchers.manage' in tt_perms %}<form method="post" action="{% url 'plan_swap_undo' sw.id %}">{% csrf_token %}<button class="btn btn-sm btn-light" onclick="return confirm('Put these vouchers back on {{ sw.from_name|escapejs }}? Vouchers changed since stay as they are.')"><i class="bi bi-arrow-counterclockwise"></i> Undo</button></form>{% endif %}
+    </li>{% endwith %}{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 {% if health.total %}
 <div class="panel mt-4" id="stock-health">
   <div class="panel-head flex-wrap gap-2">
@@ -215,7 +233,7 @@
       {% csrf_token %}<input type="hidden" name="action" value="swap">
       <div class="col-md-6">
         <label class="form-label small fw-bold" for="swapTarget">
-          Swap the profile of all {{ health.total }} unused voucher{{ health.total|pluralize }} to
+          Only the router profile of all {{ health.total }} unused voucher{{ health.total|pluralize }} — to move them to another plan, use <b>Change plan</b> above
         </label>
         <select class="form-select" id="swapTarget" name="target">
           <option value="">The plan’s own profile{% if batch.plan %} ({{ batch.plan.mikrotik_profile_name|default:batch.plan.name }}){% endif %}</option>
@@ -225,7 +243,7 @@
             </optgroup>
           {% endif %}
           {% if other_plans %}
-            <optgroup label="Another plan’s profile (vouchers keep this batch’s plan and price)">
+            <optgroup label="Another plan — the vouchers move to it (like Change plan)">
               {% for p in other_plans %}<option value="plan:{{ p.id }}">{{ p.name }}</option>{% endfor %}
             </optgroup>
           {% endif %}
@@ -303,4 +321,5 @@
 </div>
 {% endif %}
 
+{% if 'vouchers.manage' in tt_perms %}{% include 'core/partials/plan_swap.html' with ps_action=ps_action ps_preview=ps_preview ps_title=batch.name ps_now=batch.plan.name ps_plans=ps_plans ps_in_use=ps_in_use ps_batch=True ps_c=c %}{% endif %}
 {% endwith %}{% endblock %}

@@ -360,6 +360,17 @@ def _time_pct(v,end,now):
     if not start or not end or end<=start: return None
     return max(0,min(100,round((now-start).total_seconds()*100/(end-start).total_seconds())))
 
+def _plan_swap_ctx(request,v):
+    """Change plan on a voucher's page (core/plan_swap.py)."""
+    from django.urls import reverse
+    from . import plan_swap
+    k=plan_swap.kind(v)
+    can=k in ('unused','in_use') and 'vouchers.manage' in getattr(request,'tt_perms',frozenset())
+    return {'ps_can':can,'ps_history':plan_swap.history(voucher=v,limit=4),'ps_in_use':k=='in_use',
+            'ps_plans':plan_swap.choices(v.business,exclude=v.business.plans.filter(name__iexact=v.plan_name).first()) if can else [],
+            'ps_action':reverse('voucher_plan_change',args=[v.pk]),'ps_preview':reverse('voucher_plan_preview',args=[v.pk])}
+
+
 @login_required
 def voucher_detail(request,pk):
     """Everything about one voucher: details, devices, sale, router state and full history."""
@@ -392,6 +403,7 @@ def voucher_detail(request,pk):
         'time_pct':_time_pct(v,end,now),
         'timeline':vh.timeline(v,now),'bindings':v.device_bindings.order_by('slot_no'),
         'profile_now':_profile_now,'picker':_picker,
+        **_plan_swap_ctx(request,v),
         'profile_router':_profile_state(v),
         'router_profiles':_picker['others'] or _picker['member_plans'],   # "read yet?" check in the template
         'free_slots':max(0,max(1,v.max_devices or 1)-v.device_bindings.count()),

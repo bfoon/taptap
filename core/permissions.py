@@ -85,7 +85,7 @@ URL_PERMS = {
     'report_missing_batch': ('vouchers.support', 'vouchers.create'), 'resolve_missing_report': 'vouchers.support',
     'mark_voucher_missing': ('vouchers.support', 'vouchers.create'),
     'delete_expired': 'vouchers.manage',
-    'voucher_delete': 'vouchers.manage', 'voucher_set_profile': 'vouchers.support', 'voucher_archive_now': 'vouchers.support', 'batch_health_action': 'vouchers.support', 'change_voucher_code': 'vouchers.manage',
+    'voucher_delete': 'vouchers.manage', 'voucher_set_profile': 'vouchers.support', 'voucher_archive_now': 'vouchers.support', 'batch_health_action': 'vouchers.support', 'batch_plan_change': 'vouchers.manage', 'batch_plan_preview': 'vouchers.manage', 'voucher_plan_change': 'vouchers.manage', 'voucher_plan_preview': 'vouchers.manage', 'plan_swap_undo': 'vouchers.manage', 'change_voucher_code': 'vouchers.manage',
     'voucher_freeze': 'vouchers.support', 'voucher_time_point': 'vouchers.support', 'voucher_warn': 'vouchers.warn', 'voucher_rollback': 'vouchers.rollback', 'session_warn': 'vouchers.warn', 'vouchers_freeze': 'vouchers.manage', 'batch_freeze': 'vouchers.manage',
     'shared_resolve': 'vouchers.support', 'shared_settings': 'vouchers.manage', 'vouchers_delete': 'vouchers.manage', 'batch_delete': 'vouchers.manage',
     'voucher_bin': 'vouchers.view',

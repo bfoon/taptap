@@ -1524,6 +1524,7 @@ from .models_market import MarketDeal, MarketListing, MarketOrder, MarketPayout,
 from .models_router_twin import RouterMigration, RouterTwin, RouterTwinEvent, RouterTwinItem  # noqa: E402,F401
 from .models_free_drop import FreeDrop, FreeDropClaim  # noqa: E402,F401
 from .models_plan_changes import PlanChange  # noqa: E402,F401
+from .models_plan_swaps import PlanSwap  # noqa: E402,F401
 from .models_line_speed import LineChoice  # noqa: E402,F401
 from .models_wave_pay import HotspotLease, LeaseListing, PayoutNumber, PlatformWave, PoolTicket  # noqa: E402,F401
 from .models_community import (CommunityFollow, CommunityImage, CommunityMember, CommunityNotice, CommunityPost,  # noqa: E402,F401

@@ -350,7 +350,10 @@ document.querySelectorAll('[data-copy]').forEach(function (b) {
   {# ─────────── right: the facts, grouped ─────────── #}
   <div class="col-xl-4">
     <section class="panel vd-card">
-      <div class="hd"><h3><i class="bi bi-ticket-perforated"></i> Plan &amp; limits</h3></div>
+      <div class="hd"><h3><i class="bi bi-ticket-perforated"></i> Plan &amp; limits</h3>{% if ps_can %}<button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-bs-toggle="modal" data-bs-target="#psModal"><i class="bi bi-arrow-left-right"></i> Change plan</button>{% endif %}</div>
+      {% for h in ps_history %}{% if h.can_undo and 'vouchers.manage' in tt_perms %}{% with sw=h.sw %}<div class="alert alert-info small d-flex gap-2 align-items-center py-2 mx-3"><i class="bi bi-arrow-left-right"></i>
+        <div class="flex-grow-1">Plan changed <b>{{ sw.from_name }}</b> → <b>{{ sw.to_name }}</b> {{ sw.created_at|date:'d M H:i' }}{% if sw.batch_id and not sw.voucher_id %} (the whole batch){% endif %}.</div>
+        <form method="post" action="{% url 'plan_swap_undo' sw.id %}">{% csrf_token %}<button class="btn btn-sm btn-light" onclick="return confirm('Undo this plan change{% if sw.moved > 1 %} for all {{ sw.moved }} vouchers{% endif %}?')">Undo</button></form></div>{% endwith %}{% endif %}{% endfor %}
       <dl class="vd-dl">
         {% if v.is_member %}<div><dt>Login</dt><dd><span class="font-monospace">{{ v.code }}</span></dd></div>
         <div><dt>Password</dt><dd><span class="font-monospace" id="mPwVal" data-tt-secret hidden>{{ v.login_password }}</span><span id="mPwMask">••••••••</span>
@@ -556,7 +559,7 @@ document.querySelectorAll('[data-copy]').forEach(function (b) {
     <p class="small text-secondary">The hotspot user profile on {{ v.router.name }} sets this voucher's devices and speed. Now: <code>{{ profile_now }}</code>.</p>
     <select class="form-select" name="profile" size="9" aria-label="Profile">
       <option value="" {% if not v.router_profile %}selected{% endif %}>Automatic — from its plan ({{ v.plan_name|default:"custom" }})</option>
-      {% if picker.voucher_plans %}<optgroup label="VOUCHER PLANS — the voucher moves to this plan">{% for p in picker.voucher_plans %}<option value="plan:{{ p.id }}">{{ p.name }} — profile {{ p.mikrotik_profile_name|default:p.name }} · {{ p.max_devices }} device{{ p.max_devices|pluralize }}</option>{% endfor %}</optgroup>{% endif %}
+      {% if picker.voucher_plans %}<optgroup label="VOUCHER PLANS — the voucher moves to this plan (Change plan)">{% for p in picker.voucher_plans %}<option value="plan:{{ p.id }}">{{ p.name }} — profile {{ p.mikrotik_profile_name|default:p.name }} · {{ p.max_devices }} device{{ p.max_devices|pluralize }}</option>{% endfor %}</optgroup>{% endif %}
       {% if picker.member_plans %}<optgroup label="MEMBER PLANS — members only">{% for p, mp in picker.member_plans %}<option value="router:{{ p.name }}" {% if v.router_profile == p.name %}selected{% endif %}>{{ mp.name }}{% if not mp.active %} (switched off){% endif %} — {{ p.name }} · {{ p.shared_users }} device{{ p.shared_users|pluralize }}{% if p.rate_limit %} · {{ p.rate_limit }}{% endif %}</option>{% endfor %}</optgroup>{% endif %}
       {% if picker.others %}<optgroup label="OTHER PROFILES ON {{ v.router.name|upper }}">{% for p in picker.others %}<option value="router:{{ p.name }}" {% if v.router_profile == p.name %}selected{% endif %}>{{ p.name }} · {{ p.shared_users }} device{{ p.shared_users|pluralize }}{% if p.rate_limit %} · {{ p.rate_limit }}{% endif %}</option>{% endfor %}</optgroup>
       {% elif not picker.member_plans %}<optgroup label="PROFILES ON {{ v.router.name|upper }}"><option disabled>Not read yet — press Sync on the router</option></optgroup>{% endif %}
@@ -564,7 +567,7 @@ document.querySelectorAll('[data-copy]').forEach(function (b) {
     <style>#profileModal select optgroup{font-weight:800;font-style:normal;color:var(--ink,#102033);letter-spacing:.02em;padding-top:.35rem}#profileModal select option{font-weight:400}</style>
     {% if picker.hidden %}<small class="text-secondary d-block mt-2"><i class="bi bi-eye-slash"></i> {{ picker.hidden }} profile{{ picker.hidden|pluralize }} of deleted or switched-off plans {{ picker.hidden|pluralize:"is,are" }} not listed.</small>{% endif %}
     {% if v.used_at or v.expires_at %}<div class="alert alert-info small py-2 mt-2 mb-0"><b>In use:</b> only the profile changes. The time already used is kept and the clock keeps running — it does not restart.{% if time_left %} About {{ time_left|duration_short }} left.{% endif %}</div>
-    {% else %}<small class="text-secondary d-block mt-2">Not used yet: choosing a plan also gives it that plan's length and devices. Its sale does not change.</small>{% endif %}
+    {% else %}<small class="text-secondary d-block mt-2">Not used yet: choosing a plan also gives it that plan's length and devices, and its price if not sold yet. A sale does not change.</small>{% endif %}
     <small class="text-secondary d-block mt-1">TapTap updates the user on the router in place and sends it straight away.</small>
   </div>
   <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Save &amp; send</button></div>
@@ -717,4 +720,5 @@ document.querySelectorAll('[data-copy]').forEach(function (b) {
 })();
 </script>
 {% endif %}
+{% if ps_can %}{% include 'core/partials/plan_swap.html' with ps_action=ps_action ps_preview=ps_preview ps_title=v.code ps_now=v.plan_name ps_plans=ps_plans ps_in_use=ps_in_use ps_batch=False ps_c=current_business.currency %}{% endif %}
 {% endblock %}

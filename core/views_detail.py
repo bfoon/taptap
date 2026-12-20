@@ -18,6 +18,7 @@ from django.db.models import Count, F, Max, Min, Q, Sum
 from django.http import JsonResponse
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -237,7 +238,7 @@ def batch_detail(request, pk):
         .first()
     )
 
-    from . import batch_health
+    from . import batch_health, plan_swap
     from .models import RouterHotspotProfile
 
     health = batch_health.check(
@@ -285,6 +286,12 @@ def batch_detail(request, pk):
             'other_plans': business.plans.exclude(
                 pk=batch.plan_id or 0
             ).order_by('name'),
+            # Change plan (core/plan_swap.py)
+            'ps_plans': plan_swap.choices(business, exclude=batch.plan),
+            'ps_history': plan_swap.history(batch=batch),
+            'ps_in_use': qs.filter(status__in=plan_swap.LIVE).filter(Q(used_at__isnull=False) | Q(expires_at__isnull=False)).count(),
+            'ps_action': reverse('batch_plan_change', args=[batch.pk]),
+            'ps_preview': reverse('batch_plan_preview', args=[batch.pk]),
             'cash': cash,
             'cash_allocations': cash_allocations,
             'methods': methods,

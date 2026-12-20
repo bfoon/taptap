@@ -10,7 +10,10 @@ vouchers by itself all day (its own batches, the shop counter, its resellers, mo
   ``gap()`` seconds, longer for very big tables) and a change that has to wait is read at the first chance.
   A MikroTik never sends ``uv``: nothing changes for it.
 * **As batches.** A voucher the box made carries ``ehs-batch`` / ``ehs-batch-name`` / ``ehs-batch-size`` and
-  ``ehs-price`` in its /ip/hotspot/user row (fields no RouterOS has). Every import path (full sync over the API or
+  ``ehs-price`` in its /ip/hotspot/user row (fields no RouterOS has).
+* **Plan changes on the box** (its batch page, a voucher's page): the row's profile is the new plan (every import
+  path already follows a router-made voucher's profile), ``ehs-batch-plan`` the batch's plan — the TapTap batch
+  follows — and ``ehs-plan-moved`` the time of the change: a voucher not sold yet takes the box's new price once. Every import path (full sync over the API or
   the tunnel, TapTap Link inventory, the live watch) files it under one TapTap batch per box batch, at the box's
   price. The batch is found again by its note, so a later sync never makes a second one; a batch deleted in TapTap
   stays deleted.
@@ -28,6 +31,7 @@ SEEN_KEY = 'tt:ehs:uv:{}'          # last uv seen from this router
 DUE_KEY = 'tt:ehs:uv:due:{}'       # a box change waits to be read (ISO time it was noticed)
 LAST_KEY = 'tt:ehs:uv:last:{}'     # when the voucher tables were last asked for (epoch seconds)
 LOCK_KEY = 'tt:ehs:batch:{}:{}'
+MOVED_KEY = 'tt:ehs:moved:{}'      # the box's last plan change of this voucher TapTap followed (its ehs-plan-moved)
 TABLES = ('hotspot_user_profiles', 'hotspot_users')
 
 
@@ -134,7 +138,14 @@ def attach(voucher, row, router, memo=None):
     if price and not voucher.price and not voucher.sold_at:
         voucher.price = price
         fields.append('price')
+    moved = str(row.get('ehs-plan-moved') or '').strip()[:40]
+    if moved and price and not voucher.sold_at and str(row.get('ehs-sold') or '').lower() not in ('true', 'yes'):
+        if followed_move(voucher, moved, price, row):  # once per change on the box: TapTap may reprice it later
+            voucher.price = price
+            fields.append('price')
     bid = str(row.get('ehs-batch') or '').strip()[:64]
+    if bid and voucher.batch_id is not None:
+        follow_batch_plan(voucher, bid, row, router, memo)
     if bid and voucher.batch_id is None:
         batch = batch_for(router, bid, row, voucher, memo)
         if batch is not None:
@@ -146,6 +157,45 @@ def attach(voucher, row, router, memo=None):
     if fields:
         voucher.save(update_fields=fields)
     return bool(fields)
+
+
+def followed_move(voucher, moved, price, row):
+    """True the first time TapTap sees this plan change of the box (its ``ehs-plan-moved``): the voucher takes the
+    box's price then, and its history says so. Remembered in the history itself, so a restart never repeats it."""
+    from .models import VoucherEvent
+    key = MOVED_KEY.format(voucher.pk)
+    if cache.get(key) == moved or VoucherEvent.objects.filter(voucher=voucher, detail__ehs_moved=moved).exists():
+        cache.set(key, moved, 90 * 86400)
+        return False
+    cache.set(key, moved, 90 * 86400)
+    if voucher.price == price:
+        return False
+    from .voucher_history import record
+    record(voucher, 'note', source='router', via='EasyHotSpot box',
+           text=f'Plan changed on the box to {row.get("profile") or "another plan"}: price {voucher.price:.2f} → {price:.2f}',
+           ehs_moved=moved)
+    return True
+
+
+def follow_batch_plan(voucher, bid, row, router, memo=None):
+    """The box batch changed plan (``ehs-batch-plan``): its TapTap batch follows — once per sync, only the batch
+    filed for that box batch, and only onto a plan of this business."""
+    from .models import VoucherBatch, VoucherPlan
+    name = str(row.get('ehs-batch-plan') or '').strip()
+    key = ('plan', router.pk, bid)
+    if not name or (memo is not None and key in memo):
+        return False
+    if memo is not None:
+        memo[key] = True
+    batch = VoucherBatch.objects.filter(pk=voucher.batch_id, note=NOTE.format(bid)).select_related('plan').first()
+    if batch is None or (batch.plan and batch.plan.name.lower() == name.lower()):
+        return False
+    plan = (VoucherPlan.objects.filter(business=router.business, mikrotik_profile_name__iexact=name).first()
+            or VoucherPlan.objects.filter(business=router.business, name__iexact=name).first())
+    if plan is None or plan.pk == batch.plan_id:
+        return False
+    VoucherBatch.objects.filter(pk=batch.pk).update(plan=plan)
+    return True
 
 
 def batch_for(router, bid, row, voucher=None, memo=None):

@@ -17,6 +17,7 @@ from . import views_router_move as vmove
 from . import views_server as vserver
 from . import views_team as vteam, views_platform as vp, views_detail as vdetail, views_bin as vbin, views_plan_lock as vplock, views_freeze as vfz
 from . import views_rollback as vrb
+from . import views_plan_swap as vps
 from . import views_payroll as vpay
 from . import views_fup as vfup
 from . import views_bonanza as vbz
@@ -290,4 +291,8 @@ urlpatterns = [
     path('fit/monitors/',vfit.fit_monitors_page,name='fit_monitors_page'), path('fit/monitors/<int:pk>/',vfit.fit_monitor_toggle,name='fit_monitor_toggle'),
     path('fit/missions/',vfit.fit_missions_page,name='fit_missions_page'), path('fit/missions/data/',vfit.fit_missions_data,name='fit_missions_data'), path('fit/missions/<int:pk>/',vfit.fit_mission_op,name='fit_mission_op'),
     path('fit/workspace/',vfit.fit_workspace,name='fit_workspace'), path('fit/workspace/data/',vfit.fit_workspace_data,name='fit_workspace_data'), path('fit/tables/<int:pk>/',vfit.fit_table,name='fit_table'), path('fit/tables/<int:pk>/data/',vfit.fit_table_data,name='fit_table_data'),
+    # change plan: a whole batch or one voucher (core/plan_swap.py)
+    path('batches/<int:pk>/plan/', vps.batch_plan_change, name='batch_plan_change'), path('batches/<int:pk>/plan/preview/', vps.batch_plan_preview, name='batch_plan_preview'),
+    path('vouchers/<int:pk>/plan/', vps.voucher_plan_change, name='voucher_plan_change'), path('vouchers/<int:pk>/plan/preview/', vps.voucher_plan_preview, name='voucher_plan_preview'),
+    path('plan-changes/<int:pk>/undo/', vps.plan_swap_undo, name='plan_swap_undo'),
 ]

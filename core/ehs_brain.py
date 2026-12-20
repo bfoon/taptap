@@ -29,7 +29,7 @@ PASS_KINDS = frozenset({
     'hotspot_users', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename',
     'hotspot_users_repass', 'hotspot_users_disable', 'hotspot_user_extend', 'hotspot_user_mac', 'hotspot_mac_unlock_all',
     'hotspot_kick', 'hotspot_kick_mac', 'disconnect', 'hotspot_users_limit', 'hotspot_users_time', 'hotspot_users_profile',
-    'hotspot_users_heal', 'hotspot_user_profile', 'voucher_unstick',
+    'hotspot_users_heal', 'hotspot_user_profile', 'voucher_unstick', 'hotspot_users_plan',
     # TapTap reading the router, and its own Link
     'ping', 'inventory_piece', 'self_update', 'backup', 'site_probe', 'nettest',
 })
