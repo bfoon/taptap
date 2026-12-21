@@ -102,7 +102,7 @@
     qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v1M14 20h1M17 17h4v4h-4"/>',
     warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
     check: '<path d="M4 12.5l5 5L20 6.5"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
-    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>', devices: '<rect x="2" y="5" width="14" height="10" rx="1.5"/><path d="M6 19h6"/><rect x="17" y="9" width="5" height="11" rx="1"/>'
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>', download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', devices: '<rect x="2" y="5" width="14" height="10" rx="1.5"/><path d="M6 19h6"/><rect x="17" y="9" width="5" height="11" rx="1"/>'
   };
   function icon(name, size) { return '<svg class="tp-ico" width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.info) + '</svg>'; }
 
@@ -293,6 +293,36 @@
       '.tp-callframe{position:fixed;inset:0;z-index:90;background:#0b1220;animation:tpPopIn .25s ease both}.tp-callframe iframe{width:100%;height:100%;border:0;display:block}',
       '.tp-pv .tp-float[data-bid]{outline-offset:4px;border-radius:999px}',
       '.tp.tp-has-float{padding-bottom:calc(100px + env(safe-area-inset-bottom,0px))}',   /* the last lines can scroll clear of the button */
+      /* Emergency SOS: always emergency red, whatever the theme — people must know it at a glance */
+      '.tp-sos{position:relative;text-align:left;border-radius:' + Math.max(12, r * .75) + 'px;padding:14px;background:' + hexA('#d61f1f', .06) + ';border:1.5px solid ' + hexA('#d61f1f', .3) + '}',
+      '.tp-sos-top{display:flex;align-items:center;gap:14px}',
+      '.tp-sos-btn{position:relative;flex:0 0 auto;width:66px;height:66px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#ff6b5e,#d61f1f 58%,#9b1515);color:#fff!important;display:flex;align-items:center;justify-content:center;font:900 19px/1 system-ui,-apple-system,sans-serif;letter-spacing:1.5px;text-decoration:none;box-shadow:0 10px 24px -8px rgba(200,30,30,.8),inset 0 -3px 0 rgba(0,0,0,.2);transition:transform .12s}',
+      '.tp-sos-btn::before,.tp-sos-btn::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #e02424;opacity:0;animation:tpSosRing 2.4s ease-out infinite;pointer-events:none}.tp-sos-btn::after{animation-delay:1.2s}',
+      '@keyframes tpSosRing{0%{transform:scale(1);opacity:.65}100%{transform:scale(1.6);opacity:0}}.tp-sos-btn:active{transform:scale(.93)}',
+      '.tp-sos-t{min-width:0}.tp-sos-t b{display:block;font-size:16px;line-height:1.25}.tp-sos-t small{display:block;font-size:12.5px;color:' + t.muted + ';margin-top:3px;line-height:1.4}',
+      '.tp-sos-nums{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.tp-sos-nums a{display:inline-flex;align-items:baseline;gap:5px;padding:7px 11px;border-radius:999px;background:' + t.surface + ';border:1px solid ' + t.border + ';color:' + t.text + '!important;text-decoration:none;font-size:12.5px}',
+      '.tp-sos-nums b{font-size:15px;color:#c81e1e;letter-spacing:.02em}',
+      '.tp-sos-acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}',
+      '.tp-sos-app{flex:1 1 190px;display:flex;align-items:center;gap:10px;padding:9px 12px 9px 9px;border-radius:14px;background:#c81e1e;color:#fff!important;text-decoration:none;box-shadow:0 8px 18px -10px rgba(200,30,30,.9)}',
+      '.tp-sos-app i{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,.18);flex:0 0 auto}.tp-sos-app b{display:block;font-size:14.5px;line-height:1.15}.tp-sos-app small{display:block;font-size:11.5px;opacity:.9;margin-top:2px}',
+      '.tp-sos-web{flex:1 1 120px;display:flex;align-items:center;justify-content:center;padding:10px 12px;border-radius:14px;border:1.5px solid ' + hexA('#c81e1e', .45) + ';color:#b91c1c!important;font-weight:700;font-size:14px;text-decoration:none;text-align:center}',
+      '.tp-sos-live{display:flex;align-items:center;gap:7px;margin:10px 0 0;font-size:12px;color:' + t.muted + '}.tp-sos-live i{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:#22c55e;animation:tpSosLive 2s infinite}',
+      '@keyframes tpSosLive{0%{box-shadow:0 0 0 0 rgba(34,197,94,.55)}70%{box-shadow:0 0 0 7px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}',
+      '.tp-sos-strip{display:flex;align-items:center;gap:10px;padding:7px 8px 7px 7px;border-radius:999px;background:' + hexA('#d61f1f', .08) + ';border:1px solid ' + hexA('#d61f1f', .28) + ';text-align:left}',
+      '.tp-sos-strip .tp-sos-btn{width:42px;height:42px;font-size:12px;letter-spacing:.5px}.tp-sos-strip .tp-sos-btn::before,.tp-sos-strip .tp-sos-btn::after{display:none}',
+      '.tp-sos-strip .tp-sos-t{flex:1}.tp-sos-strip .tp-sos-t b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tp-sos-strip .tp-sos-t small{font-size:11.5px;margin-top:1px}',
+      '.tp-sos-get{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;padding:8px 13px;border-radius:999px;background:#c81e1e;color:#fff!important;font-weight:700;font-size:12.5px;text-decoration:none;white-space:nowrap}',
+      '.tp-sos-fab{width:62px;height:62px;border:0;cursor:pointer;font-size:17px;padding:0}',
+      '.tp-sos-pop{position:absolute;bottom:76px;width:min(320px,calc(100vw - 32px));background:' + t.surface + ';color:' + t.text + ';border-radius:22px;padding:16px;text-align:left;box-shadow:0 26px 60px -18px rgba(0,0,0,.5),0 0 0 1px ' + hexA(t.text, .06) + ';animation:tpPopIn .22s cubic-bezier(.2,.9,.3,1.2) both}',
+      '.tp-float.right .tp-sos-pop{right:0;transform-origin:calc(100% - 30px) 100%}.tp-float.left .tp-sos-pop{left:0;transform-origin:30px 100%}.tp-sos-pop[hidden]{display:none}',
+      '.tp-sos-pop .tp-sos{background:transparent;border:0;padding:0}.tp-sos-pop .tp-sos-top{padding-right:30px}.tp-sos-pop .tp-call-x{z-index:2}',
+      '.tp-float.open{z-index:70}',                 /* the open card above the other floating button */
+      '.tp-float.stack{bottom:calc(92px + env(safe-area-inset-bottom,0px))}',
+      '.tp-sos-bar{position:fixed;left:0;right:0;top:0;z-index:95;display:block;padding:11px 16px;padding-top:calc(11px + env(safe-area-inset-top,0px));color:#fff!important;text-decoration:none;text-align:center;font:700 15.5px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3);animation:tpSosIn .35s ease both}',
+      '.tp-sos-bar small{display:block;font-weight:500;font-size:12.5px;opacity:.92;margin-top:2px}.tp-sos-blink{display:inline-block;animation:tpSosBlink 1.1s ease-in-out infinite}',
+      '@keyframes tpSosIn{from{transform:translateY(-100%)}}@keyframes tpSosBlink{50%{opacity:.25}}',
+      '.tp.tp-has-sosbar{padding-top:calc(86px + env(safe-area-inset-top,0px))}',
+      '.tp-sos-bar.pv{position:relative;z-index:auto;margin:0 0 12px;border-radius:12px;animation:none;padding:9px 12px;font-size:14px}.tp-sos-bar.pv em{display:block;font-style:normal;font-weight:500;font-size:11px;opacity:.85;margin-top:3px}',
       /* preview helpers */
       '.tp-pv [data-bid]{position:relative;cursor:pointer;border-radius:6px;outline:2px solid transparent;outline-offset:5px;transition:outline-color .12s}.tp-pv [data-bid]:hover{outline-color:' + hexA(t.accent, .45) + '}.tp-pv [data-bid].sel{outline-color:' + t.accent + '}'
     ].join('\n');
@@ -488,6 +518,66 @@
     return out + btn + '</div>';
   };
   var FLOATING = { call: 1 };      // blocks drawn over the page, outside the card
+  function floating(b) { return !!FLOATING[b.type] || (b.type === 'sos' && b.style === 'float'); }
+
+  /* Emergency SOS — for EasyHotSpot boxes with the Community emergency module (the box's apps/panic).
+     The box gives the details in window.EHS_SOS before the page draws, and answers /sos/api/portal (also to a
+     MikroTik page behind it, when "Box address" is set). The SOS button opens the box's emergency app (/sos/), the
+     numbers call straight out (no Wi-Fi needed), the Android app downloads from the box itself. While an alert is on,
+     it shows across the top of the page for everyone (wireSos). Where no box answers, nothing is drawn. */
+  var SOS_RED = '#c81e1e', SOS_BLOCKS = [];
+  var SOS_SAMPLE = { on: true, url: '/sos/', title: 'Community emergency', area: '', app: true, apk: '/sos/app.apk', mb: 9.6, listening: 38,
+    contacts: [{ name: 'Police', number: '117' }, { name: 'Ambulance', number: '116' }, { name: 'Fire', number: '118' }], alert: null };
+  var SOS_LEVELS = { emergency: '#c81e1e', warning: '#b45309', info: '#1d4ed8', drill: '#4b5563' };
+  function sosBase(b) {
+    var u = String((b && b.url) || '').trim().replace(/\/+$/, '');
+    if (u && !/^https?:\/\//i.test(u)) u = 'http://' + u;
+    return /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : '';
+  }
+  function sosPv(ctx) { return ctx.mode === 'preview' || ctx.mode === 'thumb'; }
+  function sosData(ctx) {
+    if (sosPv(ctx)) { var s = JSON.parse(JSON.stringify(SOS_SAMPLE)); s.area = (ctx.business || {}).name || 'Your place'; return s; }
+    var d = ctx.sos || global.EHS_SOS;
+    return d && d.on ? d : null;
+  }
+  function sosIcon(name) {
+    var n = String(name || '').toLowerCase();
+    return /police|polis|gendarm/.test(n) ? '🚓' : /ambul|medic|hospital|doctor|clinic|nurse/.test(n) ? '🚑' : /fire|pompier/.test(n) ? '🚒' : '☎';
+  }
+  function sosHtml(b, d, ctx) {
+    var pv = sosPv(ctx), base = sosBase(b);
+    var link = function (p) { return pv ? '#' : esc(/^https?:/i.test(p) ? p : base + p); };
+    var url = link(d.url || '/sos/'), style = b.style === 'strip' ? 'strip' : b.style === 'float' ? 'float' : 'card';
+    var title = String(b.title || d.title || 'Community emergency').trim();
+    var app = b.app !== false && d.app && d.apk, mb = +d.mb ? ' · ' + (+d.mb).toFixed(+d.mb < 10 ? 1 : 0) + ' MB' : '';
+    var btn = '<a class="tp-sos-btn" href="' + url + '" aria-label="' + esc(title + ': get help') + '">SOS</a>';
+    if (style === 'strip') {
+      return '<div class="tp-sos-strip">' + btn + '<span class="tp-sos-t"><b>' + esc(title) + '</b><small>' +
+        esc(d.area ? 'Get help fast · ' + d.area : 'Get help fast · no voucher needed') + '</small></span>' +
+        (app ? '<a class="tp-sos-get" href="' + link(d.apk) + '" download="ehs-sos.apk">' + icon('download', 15) + ' App</a>' : '') + '</div>';
+    }
+    var nums = b.numbers !== false && (d.contacts || []).length ? '<div class="tp-sos-nums">' + d.contacts.slice(0, 6).map(function (c) {
+      var tel = String(c.number || '').replace(/[^\d+*#]/g, '');
+      return '<a href="' + (pv ? '#' : 'tel:' + esc(tel)) + '"><span aria-hidden="true">' + sosIcon(c.name) + '</span><b>' + esc(c.number) + '</b><span>' + esc(c.name) + '</span></a>';
+    }).join('') + '</div>' : '';
+    var acts = (app ? '<a class="tp-sos-app" href="' + link(d.apk) + '" download="ehs-sos.apk"><i>' + icon('download', 20) + '</i><span><b>Get the SOS app</b><small>Android' + mb + ' · rings even when the screen is off</small></span></a>' : '') +
+      (b.web !== false ? '<a class="tp-sos-web" href="' + url + '">Open the web app</a>' : '');
+    var live = +d.listening > 2 ? '<p class="tp-sos-live"><i></i><span><span data-sos-n>' + (+d.listening) + '</span> people nearby have the app</span></p>' : '';
+    var example = pv && style === 'card' && b.alert !== false ? '<div class="tp-sos-bar pv" style="background:' + SOS_RED + '">🔥 Fire — Main gate<em>Example · while an alert is on, it shows across the top of the page</em></div>' : '';
+    var body = '<div class="tp-sos-top">' + btn + '<span class="tp-sos-t"><b>' + esc(title) + '</b>' + (b.text ? '<small>' + esc(tok(b.text, ctx)) + '</small>' : '') + '</span></div>' +
+      nums + (acts ? '<div class="tp-sos-acts">' + acts + '</div>' : '') + live;
+    if (style === 'card') return example + '<div class="tp-sos" data-sos-card>' + body + '</div>';
+    // floating: a round SOS button; a tap opens the card (numbers, the app) — the card's own SOS opens the web app
+    return '<div class="tp-sos-pop" role="dialog" aria-label="' + esc(title) + '" hidden><button type="button" class="tp-call-x" data-sos-close aria-label="Close">&times;</button>' +
+      '<div class="tp-sos">' + body + '</div></div><button type="button" class="tp-sos-btn tp-sos-fab" data-sos-open aria-expanded="false" aria-label="' + esc(title) + '">SOS</button>';
+  }
+  B.sos = function (b, ctx) {
+    var d = sosData(ctx);
+    if (d) return sosHtml(b, d, ctx);
+    if (ctx.mode === 'hosted' && !sosBase(b)) return '';                 // TapTap's own page: no box to send people to
+    SOS_BLOCKS.push(b);                                                   // the box may still answer: wireSos asks
+    return '<div data-sos-wait="' + (SOS_BLOCKS.length - 1) + '" hidden></div>';
+  };
 
   B.social = function (b, ctx) {
     var map = [['facebook', 'facebook', 'https://facebook.com/'], ['instagram', 'instagram', 'https://instagram.com/'], ['tiktok', 'tiktok', 'https://tiktok.com/@'], ['whatsapp', 'whatsapp', 'https://wa.me/']], out = '';
@@ -1072,6 +1162,71 @@
     if (!win) location.href = url;
   }
 
+  /* Emergency SOS, live: the floating card opens and closes; the page tells the box its SOS block is here (the box
+     then leaves out its own button and banner); a block waiting for the box asks it; while an alert is on, a bar
+     across the top shows it to everyone — the box's tiny pulse file says when something changed. */
+  function wireSos(root, blocks, ctx) {
+    var mine = blocks.filter(function (b) { return b.type === 'sos'; });
+    if (!mine.length) return;
+    root.addEventListener('click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-sos-open],[data-sos-close]') : null; if (!t) return;
+      var w = t.closest('.tp-float'), pop = w && w.querySelector('.tp-sos-pop'), opn = w && w.querySelector('[data-sos-open]'); if (!pop) return;
+      e.preventDefault(); e.stopPropagation();
+      var show = t.hasAttribute('data-sos-open') ? pop.hidden : false;
+      pop.hidden = !show; w.classList.toggle('open', show); if (opn) opn.setAttribute('aria-expanded', show ? 'true' : 'false');
+    });
+    if (sosPv(ctx)) return;
+    var withAlert = mine.some(function (b) { return b.alert !== false; });
+    var b0 = mine[0], base = sosBase(b0), d = sosData(ctx), v = d ? d.v : null, busy = false, started = false;
+    function start() {                // the box answered: it leaves out its own button and banner; watch for alerts
+      try { document.documentElement.setAttribute('data-ehs-sos', 'button' + (withAlert ? ' alert' : '')); } catch (e) { }
+      if (started || !withAlert) return; started = true; setTimeout(tick, 12000);
+    }
+    function getJson(u, cb) {
+      try {
+        var x = new XMLHttpRequest(); x.open('GET', u, true); x.timeout = 6000;
+        x.onload = function () { var j = null; if (x.status === 200) { try { j = JSON.parse(x.responseText); } catch (e) { } } cb(j); };
+        x.onerror = x.ontimeout = function () { cb(null); };
+        x.send();
+      } catch (e) { cb(null); }
+    }
+    function bar(a) {
+      var old = document.querySelector('.tp-sos-bar:not(.pv)');
+      if (!withAlert || !a) { if (old) old.remove(); root.classList.remove('tp-has-sosbar'); return; }
+      var href = sosBase(b0) + ((d && d.url) || '/sos/');
+      var el = old || h('a', { 'class': 'tp-sos-bar', role: 'alert' });
+      el.setAttribute('href', href); el.style.background = SOS_LEVELS[a.level] || SOS_RED;
+      el.innerHTML = '<span class="tp-sos-blink">' + esc(a.icon || '🆘') + '</span> ' + (a.level === 'drill' ? 'DRILL — ' : '') + esc(a.title || 'Emergency') +
+        (a.where ? '<small>' + esc(a.where) + '</small>' : '') + '<small>Tap for details and to answer ›</small>';
+      if (!old) document.body.appendChild(el);
+      root.classList.add('tp-has-sosbar');
+    }
+    function fill(nd) {
+      d = nd; v = nd.v;
+      [].forEach.call(root.querySelectorAll('[data-sos-wait]'), function (el) {
+        var b = SOS_BLOCKS[+el.getAttribute('data-sos-wait')]; if (!b) return;
+        var tmp = document.createElement('div'); tmp.innerHTML = sosHtml(b, nd, ctx);
+        var p = el.parentNode; while (tmp.firstChild) p.insertBefore(tmp.firstChild, el); p.removeChild(el);
+      });
+      [].forEach.call(root.querySelectorAll('[data-sos-n]'), function (el) { el.textContent = String(+nd.listening || 0); });
+      bar(nd.alert); start();
+    }
+    function portal(cb) {
+      getJson(base + '/sos/api/portal', function (j) { if (j && j.on) fill(j); else if (j && j.on === false) bar(null); if (cb) cb(j); });
+    }
+    if (d) { bar(d.alert); start(); }
+    else if (root.querySelector('[data-sos-wait]')) portal();         // no details in the page: ask the box
+    function tick() {
+      if (busy) return; busy = true;
+      getJson(base + '/sos/pulse', function (p) {
+        if (p && p.v != null && p.v !== v) portal(function () { busy = false; });
+        else busy = false;
+        setTimeout(tick, p ? (document.hidden ? 30000 : 12000) : 30000);
+      });
+    }
+    setTimeout(tick, 12000);
+  }
+
   /* ---------- main ---------- */
   function render(root, cfg, ctx) {
     var t = cfg.theme || {}; ctx.theme = t; ctx.settings = cfg.settings || {}; ctx.mt = ctx.mt || {};
@@ -1096,6 +1251,7 @@
     if (q.length) { if (!fl) { fl = h('link', { id: 'tp-fonts', rel: 'stylesheet' }); document.head.appendChild(fl); } fl.href = 'https://fonts.googleapis.com/css2?family=' + q.join('&family=') + '&display=swap'; }
     var st = document.getElementById('tp-style'); if (!st) { st = h('style', { id: 'tp-style' }); document.head.appendChild(st); } st.textContent = css(t) + EXTRA_CSS + CLOCK_CSS + MAC_CSS;
 
+    SOS_BLOCKS = [];
     var blocks = (cfg.blocks || []).filter(function (b) { return !b.hidden && B[b.type]; });
     // Your uploaded logo shows on every page: pages without a Logo block get a small one on top.
     if (ctx.business && ctx.business.logo && ctx.settings.auto_logo !== false && !blocks.some(function (b) { return b.type === 'logo'; }))
@@ -1104,8 +1260,13 @@
     // Floating blocks (the call button) sit over the page, outside the card — a card with a blur or an entrance
     // animation would otherwise pin them inside it. Only the first one of each kind is drawn.
     var floats = [], seenF = {};
-    blocks = blocks.filter(function (b) { if (!FLOATING[b.type]) return true; if (!seenF[b.type]) { seenF[b.type] = 1; floats.push(b); } return false; });
-    function floatHtml(b) { var inner = B[b.type](b, ctx); if (!inner) return ''; return '<div class="tp-float tp-b-' + b.type + ' ' + (b.corner === 'left' ? 'left' : 'right') + '"' + (ctx.mode === 'preview' ? ' data-bid="' + esc(b.id) + '"' : '') + '>' + inner + '</div>'; }
+    blocks = blocks.filter(function (b) { if (!floating(b)) return true; if (!seenF[b.type]) { seenF[b.type] = 1; floats.push(b); } return false; });
+    var corners = {};                // two floating buttons in one corner: the second sits above the first
+    function floatHtml(b) {
+      var inner = B[b.type](b, ctx); if (!inner) return '';
+      var c = b.corner === 'left' ? 'left' : 'right', stack = corners[c] ? ' stack' : ''; corners[c] = 1;
+      return '<div class="tp-float tp-b-' + b.type + ' ' + c + stack + '"' + (ctx.mode === 'preview' ? ' data-bid="' + esc(b.id) + '"' : '') + '>' + inner + '</div>';
+    }
     var layout = t.layout || 'card', hero = [], rest = blocks;
     if (layout === 'split' || layout === 'sheet') { var i = 0; while (i < blocks.length && (blocks[i].type === 'logo' || blocks[i].type === 'heading')) i++; hero = blocks.slice(0, i); rest = blocks.slice(i); }
     var body;
@@ -1119,7 +1280,7 @@
     if (ctx.kind === 'login' && ctx.settings.collect_device !== false && ctx.settings.device_notice !== '' && root.querySelector('.tp-vform')) {
       root.querySelector('.tp-vform').insertAdjacentHTML('beforeend', '<p class="tp-privacy">' + esc(ctx.settings.device_notice || 'We note basic details of your device to keep your voucher safe from misuse.') + '</p>');
     }
-    wireBoxes(root); wireVoucher(root, cfg, ctx); wireCountdown(root, cfg, ctx); wireAds(root, ctx); wireTrial(root, ctx); wireReport(root, ctx); wireClock(root, ctx); wireMacHelp(root, ctx); wireCall(root, ctx);
+    wireBoxes(root); wireVoucher(root, cfg, ctx); wireCountdown(root, cfg, ctx); wireAds(root, ctx); wireTrial(root, ctx); wireReport(root, ctx); wireClock(root, ctx); wireMacHelp(root, ctx); wireCall(root, ctx); wireSos(root, blocks.concat(floats), ctx);
     if (ctx.mt && ctx.mt.error && ctx.mode === 'mikrotik') reportOffer(root, ctx.mt.username || '', ctx.mt.error, true);
     if (ctx.autoLogin && ctx.autoLogin.code && ctx.mode === 'hosted') autoLogin(root, ctx.autoLogin);
     if (ctx.kind === 'login') sendDevice(ctx, '');

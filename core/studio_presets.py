@@ -214,6 +214,20 @@ def _login_templates():
             _b('plans', title='Prices', style='chips', show_devices=False, highlight=''),
             _b('footer', text='Powered by TapTap'),
         ]}
+    T['safehaven'] = {
+        'label': 'Safe Community', 'kind': 'login', 'venue': 'Markets · compounds · schools — with the SOS button',
+        'theme': _theme(font='nunito', heading_font='sora', width=440,
+                        bg={'type': 'gradient', 'color1': '#0f3d3e', 'color2': '#071c1d', 'angle': 165, 'pattern': 'dots', 'pattern_opacity': .14},
+                        accent='#0f766e', text='#10211f', muted='#56706b', radius=22, input_bg='#eef6f4', border='#d5e7e3'),
+        'blocks': [
+            _b('logo', mode='image', size=58, shape='circle'),
+            _b('heading', title='{business} Wi-Fi', subtitle='Online in seconds — and never alone in an emergency.', size='lg'),
+            _b('voucher', label='Voucher code', placeholder='Voucher code', button='Connect', style='single', show_hint=True),
+            _b('sos', style='card', title='', text='In danger? Tap SOS — everyone nearby with the app and our staff are alerted at once, with a siren.',
+               numbers=True, app=True, web=True, alert=True, corner='left', url=''),
+            _b('plans', title='Prices', style='chips', show_devices=False, highlight=''),
+            _b('footer', text='Powered by TapTap · EasyHotSpot'),
+        ]}
     T['freebie'] = {
         'label': 'Free Taster', 'kind': 'login', 'venue': 'Let people try before they buy',
         'theme': _theme(font='nunito', heading_font='bricolage',
