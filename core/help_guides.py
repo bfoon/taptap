@@ -297,7 +297,8 @@ GUIDES = [
            tip='On a MikroTik behind the box, enter the box address in the block (e.g. http://10.5.50.1) and add it to the router’s walled garden.'),
      ],
      'problems': [
-         P('The block does not show on the live page', 'It only shows where an EasyHotSpot box with the emergency module answers: check the module is on and **Show the SOS button and alerts on the Wi-Fi login page** is ticked in Emergency settings. On a MikroTik, check the box address and the walled garden.'),
+         P('The block does not show on the live page', 'It shows where an EasyHotSpot box with the emergency module answers: check the module is on and **Show the SOS button and alerts on the Wi-Fi login page** is ticked in Emergency settings. A MikroTik the box runs must show **the box’s portal** (live, or a copy) — Emergency settings › *MikroTik routers* says which do. For a page TapTap put on a router directly, enter the box address in the block and add it to the walled garden.'),
+         P('A router without a box', 'Type the numbers to call in **Numbers to call where no box answers** (e.g. Police 117, Ambulance 116, Fire 118): the block then shows them, and SOS calls the first one — a phone call needs no Wi-Fi.'),
          P('There is no “Get the SOS app” button', 'The box has no app yet: Emergency settings › **Get the newest from GitHub**, or upload the APK.'),
      ],
      'related': ['publish-portal', 'rotating-adverts']},

@@ -529,12 +529,24 @@
   var SOS_SAMPLE = { on: true, url: '/sos/', title: 'Community emergency', area: '', app: true, apk: '/sos/app.apk', mb: 9.6, listening: 38,
     contacts: [{ name: 'Police', number: '117' }, { name: 'Ambulance', number: '116' }, { name: 'Fire', number: '118' }], alert: null };
   var SOS_LEVELS = { emergency: '#c81e1e', warning: '#b45309', info: '#1d4ed8', drill: '#4b5563' };
-  function sosBase(b) {
-    var u = String((b && b.url) || '').trim().replace(/\/+$/, '');
+  function sosBase(b) {                 // the block's own address, else where a box's router copy says the box is
+    var u = String((b && b.url) || global.EHS_SOS_BASE || '').trim().replace(/\/+$/, '');
     if (u && !/^https?:\/\//i.test(u)) u = 'http://' + u;
     return /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : '';
   }
   function sosPv(ctx) { return ctx.mode === 'preview' || ctx.mode === 'thumb'; }
+  /* "Police 117, Ambulance 116" → numbers to call where no box answers (a router without one): the block still
+     helps — SOS calls the first number, the others are one tap away; a phone call needs no Wi-Fi. */
+  function sosFallback(b) {
+    return String((b && b.fallback) || '').split(/[,;\n]+/).map(function (x) {
+      var m = String(x).trim().match(/^(.*?)[\s:\-–]*(\+?\d[\d\s\-]{1,18}\d|\d{2,4})$/);
+      return m ? { name: m[1].trim() || 'Emergency', number: m[2].replace(/[\s\-]/g, '') } : null;
+    }).filter(Boolean).slice(0, 6);
+  }
+  function sosPhoneOnly(b) {
+    var fb = sosFallback(b);
+    return fb.length ? { on: true, phone: true, url: 'tel:' + fb[0].number, title: '', area: '', app: false, contacts: fb, alert: null } : null;
+  }
   function sosData(ctx) {
     if (sosPv(ctx)) { var s = JSON.parse(JSON.stringify(SOS_SAMPLE)); s.area = (ctx.business || {}).name || 'Your place'; return s; }
     var d = ctx.sos || global.EHS_SOS;
@@ -546,14 +558,14 @@
   }
   function sosHtml(b, d, ctx) {
     var pv = sosPv(ctx), base = sosBase(b);
-    var link = function (p) { return pv ? '#' : esc(/^https?:/i.test(p) ? p : base + p); };
+    var link = function (p) { return pv ? '#' : esc(/^(https?|tel):/i.test(p) ? p : base + p); };
     var url = link(d.url || '/sos/'), style = b.style === 'strip' ? 'strip' : b.style === 'float' ? 'float' : 'card';
     var title = String(b.title || d.title || 'Community emergency').trim();
     var app = b.app !== false && d.app && d.apk, mb = +d.mb ? ' · ' + (+d.mb).toFixed(+d.mb < 10 ? 1 : 0) + ' MB' : '';
     var btn = '<a class="tp-sos-btn" href="' + url + '" aria-label="' + esc(title + ': get help') + '">SOS</a>';
     if (style === 'strip') {
       return '<div class="tp-sos-strip">' + btn + '<span class="tp-sos-t"><b>' + esc(title) + '</b><small>' +
-        esc(d.area ? 'Get help fast · ' + d.area : 'Get help fast · no voucher needed') + '</small></span>' +
+        esc(d.phone ? 'Tap SOS to call ' + d.contacts[0].name + ' ' + d.contacts[0].number : d.area ? 'Get help fast · ' + d.area : 'Get help fast · no voucher needed') + '</small></span>' +
         (app ? '<a class="tp-sos-get" href="' + link(d.apk) + '" download="ehs-sos.apk">' + icon('download', 15) + ' App</a>' : '') + '</div>';
     }
     var nums = b.numbers !== false && (d.contacts || []).length ? '<div class="tp-sos-nums">' + d.contacts.slice(0, 6).map(function (c) {
@@ -561,10 +573,11 @@
       return '<a href="' + (pv ? '#' : 'tel:' + esc(tel)) + '"><span aria-hidden="true">' + sosIcon(c.name) + '</span><b>' + esc(c.number) + '</b><span>' + esc(c.name) + '</span></a>';
     }).join('') + '</div>' : '';
     var acts = (app ? '<a class="tp-sos-app" href="' + link(d.apk) + '" download="ehs-sos.apk"><i>' + icon('download', 20) + '</i><span><b>Get the SOS app</b><small>Android' + mb + ' · rings even when the screen is off</small></span></a>' : '') +
-      (b.web !== false ? '<a class="tp-sos-web" href="' + url + '">Open the web app</a>' : '');
+      (b.web !== false && !d.phone ? '<a class="tp-sos-web" href="' + url + '">Open the web app</a>' : '');
     var live = +d.listening > 2 ? '<p class="tp-sos-live"><i></i><span><span data-sos-n>' + (+d.listening) + '</span> people nearby have the app</span></p>' : '';
     var example = pv && style === 'card' && b.alert !== false ? '<div class="tp-sos-bar pv" style="background:' + SOS_RED + '">🔥 Fire — Main gate<em>Example · while an alert is on, it shows across the top of the page</em></div>' : '';
-    var body = '<div class="tp-sos-top">' + btn + '<span class="tp-sos-t"><b>' + esc(title) + '</b>' + (b.text ? '<small>' + esc(tok(b.text, ctx)) + '</small>' : '') + '</span></div>' +
+    var small = d.phone ? 'Tap SOS to call ' + d.contacts[0].name + ' (' + d.contacts[0].number + ') — a call works even without the Wi-Fi.' : b.text ? tok(b.text, ctx) : '';
+    var body = '<div class="tp-sos-top">' + btn + '<span class="tp-sos-t"><b>' + esc(title) + '</b>' + (small ? '<small>' + esc(small) + '</small>' : '') + '</span></div>' +
       nums + (acts ? '<div class="tp-sos-acts">' + acts + '</div>' : '') + live;
     if (style === 'card') return example + '<div class="tp-sos" data-sos-card>' + body + '</div>';
     // floating: a round SOS button; a tap opens the card (numbers, the app) — the card's own SOS opens the web app
@@ -574,7 +587,10 @@
   B.sos = function (b, ctx) {
     var d = sosData(ctx);
     if (d) return sosHtml(b, d, ctx);
-    if (ctx.mode === 'hosted' && !sosBase(b)) return '';                 // TapTap's own page: no box to send people to
+    if (ctx.mode === 'hosted' && !sosBase(b)) {                           // TapTap's own page: no box to send people to
+      var ph = sosPhoneOnly(b);
+      return ph ? sosHtml(b, ph, ctx) : '';
+    }
     SOS_BLOCKS.push(b);                                                   // the box may still answer: wireSos asks
     return '<div data-sos-wait="' + (SOS_BLOCKS.length - 1) + '" hidden></div>';
   };
@@ -1212,7 +1228,19 @@
       bar(nd.alert); start();
     }
     function portal(cb) {
-      getJson(base + '/sos/api/portal', function (j) { if (j && j.on) fill(j); else if (j && j.on === false) bar(null); if (cb) cb(j); });
+      getJson(base + '/sos/api/portal', function (j) {
+        if (j && j.on) fill(j);
+        else if (j && j.on === false) bar(null);                     // the box's owner switched it off
+        else if (!d) phoneOnly();                                    // no box answers: the numbers, if the block has them
+        if (cb) cb(j);
+      });
+    }
+    function phoneOnly() {
+      [].forEach.call(root.querySelectorAll('[data-sos-wait]'), function (el) {
+        var b = SOS_BLOCKS[+el.getAttribute('data-sos-wait')], ph = b && sosPhoneOnly(b); if (!ph) return;
+        var tmp = document.createElement('div'); tmp.innerHTML = sosHtml(b, ph, ctx);
+        var p = el.parentNode; while (tmp.firstChild) p.insertBefore(tmp.firstChild, el); p.removeChild(el);
+      });
     }
     if (d) { bar(d.alert); start(); }
     else if (root.querySelector('[data-sos-wait]')) portal();         // no details in the page: ask the box

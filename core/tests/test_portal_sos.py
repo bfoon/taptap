@@ -23,7 +23,7 @@ class SosBlockTests(SimpleTestCase):
         self.assertIn("sos: { n: 'Emergency SOS'", self.editor)
         block = self.editor[self.editor.index("sos: { n: 'Emergency SOS'"):]
         block = block[:block.index("contact: { n: 'Contact'")]
-        for k in ("'style'", "'numbers'", "'app'", "'web'", "'alert'", "'corner'", "'url'"):
+        for k in ("'style'", "'numbers'", "'app'", "'web'", "'alert'", "'corner'", "'url'", "'fallback'"):
             self.assertIn(k, block)
         for style in ("card:", "strip:", "float:"):
             self.assertIn(style, block)
@@ -45,6 +45,19 @@ class SosBlockTests(SimpleTestCase):
         # only a plain web address is used as the box address
         self.assertIn("[^\\s\"'<>]+$/i.test(u)", r)
 
+    def test_it_finds_the_box_behind_a_router(self):
+        """A MikroTik run by a box shows a copy of the box's portal: the box tells the block where it is."""
+        self.assertIn('global.EHS_SOS_BASE', self.render)
+
+    def test_numbers_where_no_box_answers(self):
+        """A router without a box: the block shows the numbers it was given, SOS calls the first one."""
+        r = self.render
+        self.assertIn('function sosFallback(b)', r)
+        self.assertIn("url: 'tel:' + fb[0].number", r)
+        self.assertIn('else if (!d) phoneOnly();', r)              # only when no box answered at all
+        self.assertIn("else if (j && j.on === false) bar(null);", r)   # a box whose owner switched it off: nothing
+        self.assertIn("!d.phone ? '<a class=\"tp-sos-web\"", r)   # no web app without a box
+
     def test_floating_only_when_asked(self):
         self.assertIn("b.type === 'sos' && b.style === 'float'", self.render)
         self.assertIn('blocks.filter(function (b) { if (!floating(b)) return true;', self.render)
@@ -52,7 +65,7 @@ class SosBlockTests(SimpleTestCase):
     def test_pages_load_the_new_renderer(self):
         tpl = Path(settings.BASE_DIR) / 'templates' / 'core' / 'studio'
         for name in ('portal_editor.html', 'portal_public.html', 'portal_list.html'):
-            self.assertIn("portal-render.js' %}?v=13", (tpl / name).read_text(encoding='utf-8'), name)
+            self.assertIn("portal-render.js' %}?v=14", (tpl / name).read_text(encoding='utf-8'), name)
 
     def test_the_safe_community_template(self):
         g = {t['key']: t for t in portal_gallery()}
