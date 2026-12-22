@@ -45,6 +45,7 @@ REFLEX = 'twin_reflex'           # TapTap Link command: the standby's own watch 
 HANDOVER = 30                    # seconds of silence from the box, at least …
 BOX_CHECKIN = 20                 # … and two of its check-ins (it checks in every 20 s)
 HANDBACK = 60                    # seconds the box must answer in a row before it gets the customers back
+RETRY_OFF = 600                  # copies left on (the standby didn't ask RADIUS): ask again this often
 REASSERT = 300                   # while carrying, "on" is said again this often (a lost command, a reinstalled router)
 REFLEX_VERSION = 1
 SCRIPT = 'taptap-standby'
@@ -119,7 +120,9 @@ def state(twin, now=None):
     sb_heard = heard(twin.standby)
     out = {'copies_on': twin.copies_on, 'heard': sb_heard, 'silent': int(silent_for(twin.primary, now)),
            'heard_ago': int((now - sb_heard).total_seconds()) if sb_heard else None,
-           'after': handover_after(twin), 'handback': HANDBACK, 'reflex': twin.reflex_version >= REFLEX_VERSION}
+           'after': handover_after(twin), 'handback': HANDBACK, 'reflex': twin.reflex_version >= REFLEX_VERSION,
+           'why': (twin.last_error or '').removeprefix('Copies left on: ') if twin.copies_on and not twin.failover_since
+           and (twin.last_error or '').startswith('Copies left on') else ''}
     if not twin.failover_since:
         return {**out, 'kind': 'standby', 'label': 'Standing by', 'since': None}
     if twin.back_since:
@@ -139,6 +142,10 @@ def evaluate(twin, now=None):
     if not twin.failover_since:
         if twin.copies_on is None:                          # never told (a twin from before): switch the copies off once
             arm(twin, False, why='the box is the main router: every login goes to it')
+        elif twin.copies_on and cache.add(f'tt:twin:retryoff:{twin.pk}', 1, RETRY_OFF):
+            # left on because the standby did not ask RADIUS (its entry for the box switched off): once it does,
+            # this switches them off. The router checks first, so a retry never locks anyone out.
+            arm(twin, False, why='asking again: the copies were left on', quiet=True, confirm=True)
         if twin.reflex_version < REFLEX_VERSION:
             install_reflex(twin)
         if silent >= handover_after(twin):
@@ -243,8 +250,9 @@ def arm_body(p, standby_name='the standby'):
             + ' } else={ :error "This router does not ask a RADIUS server (the box) for logins: the copies stay on" } }')
 
 
-def arm(twin, on, why='', quiet=False):
-    """Tell the standby to switch the twin copies on or off. Straight to it — never through the box, which may be down."""
+def arm(twin, on, why='', quiet=False, confirm=False):
+    """Tell the standby to switch the twin copies on or off. Straight to it — never through the box, which may be down.
+    confirm: they count as off only when the standby says so (a retry: the page goes on saying "switched on")."""
     from .models import AgentCommand
     from .models_router_twin import RouterTwin
     from .router_twin import on_link
@@ -269,8 +277,9 @@ def arm(twin, on, why='', quiet=False):
         logger.warning('twin %s: could not switch the copies %s on %s: %s', twin.pk, 'on' if on else 'off', sb, exc)
         RouterTwin.objects.filter(pk=twin.pk).update(last_error=f'Could not switch the copies {"on" if on else "off"}: {exc}'[:300])
         return False
-    RouterTwin.objects.filter(pk=twin.pk).update(copies_on=bool(on))
-    twin.copies_on = bool(on)
+    if not (confirm and not on and on_link(sb)):
+        RouterTwin.objects.filter(pk=twin.pk).update(copies_on=bool(on))
+        twin.copies_on = bool(on)
     if not quiet:
         logger.info('twin %s: copies %s on %s (%s)', twin.pk, 'on' if on else 'off', sb, why)
     return True

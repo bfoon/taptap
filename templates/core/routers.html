@@ -44,6 +44,8 @@ html[data-theme="dark"] .sd-chip.warn,html[data-theme="dark"] .sd-chip.bad{backg
 .rc-standby .sb-head{font-size:.86rem;color:#7a4700}.rc-standby .sb-head i{color:#d98a00;margin-right:.25rem}
 .sb-facts{display:flex;flex-wrap:wrap;gap:.35rem .9rem;margin-top:.35rem;font-size:.76rem;color:#6b5a3a}
 .sb-facts i{color:#c98200;margin-right:.2rem}.rc-standby p{margin:.35rem 0 0;font-size:.74rem;color:#8a7650}
+.rc-standby p.sb-why{color:#a3261c;background:#fdecea;border-radius:8px;padding:.35rem .5rem;font-size:.76rem}.rc-standby p.sb-why i{color:#c0392b}
+html[data-theme="dark"] .rc-standby p.sb-why{color:#ffc2bd;background:#3d1d1d}
 .rc-carry{margin-top:.7rem;border-radius:12px;padding:.5rem .7rem;font-size:.8rem;background:#fdeceb;color:#8f1d16}
 .rc-carry i{margin-right:.3rem}.rc-chip.link.sb{border-color:#f1d08a;color:#9a5b00;background:#fff6e3}
 html[data-theme="dark"] .rc.is-standby{background:#2a2414;border-color:#5c4a1e}html[data-theme="dark"] .rc-standby{background:#2a2414;border-color:#6b5420}
@@ -175,6 +177,7 @@ html[data-theme="dark"] .rc-error{background:#3a2a17;color:#f2b46f}
             <span><i class="bi bi-ticket-perforated"></i> {{ tr.copies }} of {{ tr.other }}'s vouchers here, {% if w.copies_on %}<b class="text-danger">switched on</b>{% else %}switched off{% endif %}</span>
             <span><i class="bi bi-stopwatch"></i> takes over about {{ w.after }} s after {{ tr.other }} goes quiet{% if w.reflex %} · also by itself{% endif %}</span>
           </div>
+          {% if w.why %}<p class="sb-why"><i class="bi bi-exclamation-triangle-fill"></i> <b>{{ r.name }} logs customers in by itself:</b> {{ w.why }} Switch its RADIUS entry for {{ tr.other }} on (on {{ tr.other }}: MikroTik routers › {{ r.name }} › Connect). TapTap switches the copies off within 10 minutes after that.</p>{% endif %}
           <p>{{ tr.other }} answers every login. TapTap doesn't sync {{ r.name }}, list it for vouchers or count its data until it takes over.</p>
         </div>
         {% endwith %}{% else %}

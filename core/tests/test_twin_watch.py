@@ -87,6 +87,34 @@ class StandingBy(BoxBase):
         self.assertTrue(t.copies_on)
         self.assertIn('Copies left on', t.last_error)
 
+    def test_copies_left_on_are_asked_off_again_once_radius_is_on(self):
+        """TapTap K, 22 Dec 2026: its RADIUS entry for the box was switched off, so the first "off" was refused — and
+        never asked again. Now: the card says why, TapTap asks every 10 minutes, and "off" counts once K says so."""
+        from django.urls import reverse
+        tww.evaluate(self.reload())
+        first = self.arms()[0]
+        AgentCommand.objects.filter(pk=first.pk).update(status='sent')
+        first.refresh_from_db()
+        agent.handle_ack(first.pk, agent.nonce(first), 'fail', 'This router does not ask a RADIUS server (the box) for logins')
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse('routers'))
+        self.assertContains(page, 'Spare logs customers in by itself:')
+        self.assertContains(page, 'This router does not ask a RADIUS server')
+        tww.evaluate(self.reload())                                       # at once: asked again …
+        retry = self.arms()[-1]
+        self.assertNotEqual(retry.pk, first.pk)
+        self.assertFalse(retry.params['on'])
+        self.assertTrue(self.reload().copies_on)                          # … but on until the router says off
+        tww.evaluate(self.reload())
+        self.assertEqual(self.arms()[-1].pk, retry.pk)                    # not again within the 10 minutes
+        AgentCommand.objects.filter(pk=retry.pk).update(status='sent')
+        retry.refresh_from_db()
+        agent.handle_ack(retry.pk, agent.nonce(retry), 'ok', 'twin copies off')
+        t = self.reload()
+        self.assertFalse(t.copies_on)
+        self.assertEqual(t.last_error, '')
+        self.assertNotContains(self.client.get(reverse('routers')), 'logs customers in by itself')
+
     def test_not_synced_not_offered_not_counted(self):
         from core.sync_control import start_if_due
         from core.tasks import enqueue_router_sync

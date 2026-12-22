@@ -1251,6 +1251,12 @@ def _install_agent_hooks():
             from .models import AgentCommand
             cmd = AgentCommand.objects.filter(pk=cmd_id).only('pk', 'kind', 'params').first()
             tag = (cmd.params or {}) if cmd is not None else {}
+            if ok and cmd is not None and cmd.kind == tww.ARM and status in ('ok', 'part') and not tag.get('on'):
+                # the standby switched them off: say so (a retry only counts them off now), and forget why they were on
+                t = RouterTwin.objects.filter(pk=tag.get('twin_id')).only('pk', 'last_error', 'failover_since').first()
+                if t is not None and not t.failover_since:
+                    RouterTwin.objects.filter(pk=t.pk).update(copies_on=False, **(
+                        {'last_error': ''} if (t.last_error or '').startswith('Copies left on') else {}))
             if ok and cmd is not None and cmd.kind in (tww.ARM, tww.REFLEX) and status not in ('ok', 'part'):
                 why = (result or 'the router reported an error')[:240]
                 if cmd.kind == tww.ARM and not (cmd.params or {}).get('on'):
