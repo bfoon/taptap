@@ -140,9 +140,10 @@ def wan_designer(request, pk):
     router = _router(request, pk); setup = _setup(router)
     snap = RouterConfigSnapshot.objects.filter(router=router).first()
     from .wan_analysis import current_load_balancing
+    from .ehs_upstream import info as upstream_info
     return render(request, 'core/wan_designer.html', {
-        'router': router, 'setup': setup, 'current': current_load_balancing(snap, router) if snap else {},
-        'via_box': _via_box(router),
+        'router': router, 'setup': setup, 'current': current_load_balancing(snap, router),
+        'via_box': _via_box(router), 'upstream': upstream_info(router),
         'strategies': wan.STRATEGIES, 'check_hosts': wan.CHECK_HOSTS,
         'state': {'config': setup.config, 'status': setup.status, 'facts': setup.facts,
                   'confirm_by': setup.confirm_by.isoformat() if setup.confirm_by else None,
@@ -154,7 +155,11 @@ def wan_designer(request, pk):
 def wan_detect(request, pk):
     router = _router(request, pk); setup = _setup(router)
     try:
-        if _on_link(router):
+        from .ehs_upstream import detect_service
+        up = detect_service(router)
+        if up is not None:
+            svc = up                        # an EasyHotSpot box's customers' MikroTik, as the box read it
+        elif _on_link(router):
             from .linkops import SnapshotService
             svc = SnapshotService(router)   # reads the latest TapTap Link sync
         else:
@@ -256,6 +261,9 @@ def apply_lines(router, setup, config, user, minutes=5, auto_confirm=False):
     ``auto_confirm``: over a live connection the safety timer is removed by itself once TapTap reaches the router again
     on a fresh connection AND at least one line answers its health check; otherwise the timer stays and undoes the
     change. Through TapTap Link the change always confirms itself once the router stays online (core/wan_link.py)."""
+    from .ehs_upstream import refuse
+    if refuse(router):                      # the lines of a box's MikroTik are changed on the box
+        return {'success': False, 'message': refuse(router)}, 409
     request = _Actor(user)
     data = {'config': config}
     if router.connection_mode == 'agent' and not minutes:

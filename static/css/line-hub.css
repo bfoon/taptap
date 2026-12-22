@@ -31,6 +31,14 @@
   background:linear-gradient(145deg,#2a7bf0,#1655b8);box-shadow:0 0 0 1px #9cc8ff66,0 0 34px #2a7bf066,0 12px 30px #00000066}
 .lh-router i{font-size:1.9rem;color:#fff}.lh-router span{font-size:.66rem;font-weight:800;color:#dbeaff;max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 .3rem}
 .lh-pods{grid-column:5;display:flex;flex-direction:column;gap:.55rem;z-index:1}
+/* a box whose customers go out through a MikroTik it manages: box → MikroTik → lines */
+.lh-stage.ups{grid-template-columns:120px minmax(24px,.7fr) 96px minmax(24px,.6fr) 104px minmax(40px,1fr) minmax(250px,330px)}
+.lh-stage.ups .lh-pods{grid-column:7}
+.lh-gw{grid-column:5;justify-self:center;z-index:1;width:100px;min-height:84px;border-radius:20px;display:grid;place-content:center;text-align:center;gap:.1rem;padding:.4rem;
+  background:linear-gradient(145deg,#14a36b,#0b6e49);box-shadow:0 0 0 1px #7ee0b566,0 0 30px #14a36b55,0 12px 30px #00000066}
+.lh-gw[hidden]{display:none}.lh-gw i{font-size:1.5rem;color:#fff}.lh-gw b{font-size:.72rem;color:#fff;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lh-gw small{font-size:.58rem;color:#c9f5df;font-weight:700}
+.lb-port{display:inline-flex;align-items:center;gap:.2rem;margin-left:.35rem;font-weight:700;color:#5b7fa6}
 .lh-skel{height:86px;border-radius:16px;background:linear-gradient(90deg,#17324f,#1f4268,#17324f);background-size:200% 100%;animation:lhShimmer 1.3s linear infinite}
 @keyframes lhShimmer{to{background-position:-200% 0}}
 .lh-err{background:#3a1d24;color:#ffd6d6;border-radius:14px;padding:.8rem;font-size:.84rem}
@@ -268,6 +276,7 @@
 @media(max-width:860px){
   .lh-stage{grid-template-columns:1fr;gap:.8rem;padding:1rem}
   .lh-wires{display:none}.lh-orb{grid-column:1;width:92px;height:92px;justify-self:start}.lh-router{display:none}
+  .lh-stage.ups{grid-template-columns:1fr}.lh-stage.ups .lh-pods{grid-column:1}.lh-gw{grid-column:1;justify-self:start;width:auto;min-height:0;grid-auto-flow:column;gap:.4rem}
   .lh-pods{grid-column:1}.lh-orb b{font-size:1.5rem}
   .lh-dr-stats{grid-template-columns:repeat(2,1fr)}.lh-seg{grid-template-columns:1fr}
   .lb-cols{grid-template-columns:repeat(var(--n),minmax(250px,82vw));scroll-snap-type:x mandatory}.lb-col{scroll-snap-align:start}

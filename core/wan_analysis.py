@@ -83,7 +83,15 @@ def is_current(lb):
 
 
 def current_load_balancing(snap, router=None):
-    """The snapshot's analysis; redone (and saved) once when it was made by older analysis code."""
+    """The snapshot's analysis; redone (and saved) once when it was made by older analysis code. An EasyHotSpot box
+    whose customers reach the internet through a MikroTik it manages: that router's (core/ehs_upstream.py)."""
+    try:
+        from .ehs_upstream import analysis as upstream_analysis
+        up = upstream_analysis(router or getattr(snap, 'router', None))
+        if up:
+            return up
+    except Exception:
+        logger.debug('upstream analysis', exc_info=True)
     if snap is None:
         return {}
     lb = snap.load_balancing or {}
@@ -111,7 +119,7 @@ def for_router(router):
     """Current analysis of a router ({} when it has never been synchronised)."""
     from .models import RouterConfigSnapshot
     snap = RouterConfigSnapshot.objects.filter(router=router).first()
-    return current_load_balancing(snap, router) if snap else {}
+    return current_load_balancing(snap, router)
 
 
 def alarm(router, lb):

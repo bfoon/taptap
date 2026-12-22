@@ -1,9 +1,14 @@
 {% extends 'core/base.html' %}{% load static %}
 {% block title %}Internet lines — {{ router.name }}{% endblock %}{% block heading %}Internet lines · {{ router.name }}{% endblock %}
-{% block extra_head %}<link href="{% static 'css/wan.css' %}" rel="stylesheet"><link href="{% static 'css/wan-doctor.css' %}?v=3" rel="stylesheet"><link href="{% static 'css/line-hub.css' %}?v=2" rel="stylesheet"><link href="{% static 'css/line-speed.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block extra_head %}<link href="{% static 'css/wan.css' %}" rel="stylesheet"><link href="{% static 'css/wan-doctor.css' %}?v=3" rel="stylesheet"><link href="{% static 'css/line-hub.css' %}?v=3" rel="stylesheet"><link href="{% static 'css/line-speed.css' %}?v=1" rel="stylesheet">{% endblock %}
 {% block content %}
 <div class="wan-now"><span class="pill" id="nowMethod">{{ current.method|default:'Checking…' }}</span><p id="nowDesc">{{ current.description|default:'Reading how this router reaches the internet right now.' }}</p>
   <a class="btn btn-sm btn-light" href="{% url 'router_control' router.id %}"><i class="bi bi-sliders"></i> Router control</a></div>
+{% if upstream %}<div class="alert alert-info d-flex gap-2 align-items-start py-2 small" role="status">
+  <i class="bi bi-diagram-3 fs-5"></i>
+  <div><b>{{ router.name }}'s customers reach the internet through {{ upstream.name }}</b>{% if upstream.board %} ({{ upstream.board }}{% if upstream.version %}, RouterOS {{ upstream.version }}{% endif %}){% endif %}, a MikroTik {{ router.name }} manages.
+  The lines, speeds and customers below are {{ upstream.name }}'s, read by {{ router.name }} every minute. {{ router.name }} sets how they share the load: change it there, under MikroTik › {{ upstream.name }} › Load balancing.</div>
+</div>{% endif %}
 {% if via_box %}<div class="alert {% if via_box.carrying %}alert-danger{% else %}alert-warning{% endif %} d-flex gap-2 align-items-start py-2 small" role="status">
   <i class="bi {% if via_box.carrying %}bi-life-preserver{% else %}bi-diagram-2{% endif %} fs-5"></i>
   <div>{% if via_box.carrying %}<b>{{ router.name }} carries {{ via_box.box }}'s customers.</b> {{ via_box.box }} is not answering, so the changes you make here go to {{ router.name }} directly.
@@ -81,4 +86,4 @@
 <script id="lfUrls" type="application/json">{"fit":"{% url 'line_fit' router.id %}","router":"{{ router.name|escapejs }}"}</script>
 <script id="lhUrls" type="application/json">{"state":"{% url 'line_hub' router.id %}","pulse":"{% url 'line_hub_pulse' router.id %}","action":"{% url 'line_hub_action' router.id %}","move":"{% url 'line_hub_move' router.id %}","doctor":"{% url 'wan_doctor_fix' router.id %}","router":"{{ router.name|escapejs }}","router_id":{{ router.id }}}</script>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/wan-designer.js' %}?v=4"></script><script src="{% static 'js/wan-doctor.js' %}?v=3"></script><script src="{% static 'js/line-board.js' %}?v=1"></script><script src="{% static 'js/line-hub.js' %}?v=3"></script><script src="{% static 'js/line-speed.js' %}?v=1"></script><script src="{% static 'js/line-fit.js' %}?v=1"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/wan-designer.js' %}?v=4"></script><script src="{% static 'js/wan-doctor.js' %}?v=3"></script><script src="{% static 'js/line-board.js' %}?v=2"></script><script src="{% static 'js/line-hub.js' %}?v=4"></script><script src="{% static 'js/line-speed.js' %}?v=1"></script><script src="{% static 'js/line-fit.js' %}?v=1"></script>{% endblock %}

@@ -87,7 +87,7 @@
       (movable ? '<div class="lb-hint"><i class="bi bi-hand-index-thumb"></i> Drag a customer onto another line — or tick several and use the bar below. Their open connections are closed so they switch at once; apps reconnect by themselves.</div>' : '');
     var colHtml = cols.map(function (c, i) {
       var color = COLORS[(c.color != null ? c.color : i) % 6], drop = movable && c.mark && c.up && c.use !== 'out';
-      var people = c.people.filter(function (p) { return !f || (p.code + ' ' + p.ip + ' ' + p.mac).toLowerCase().indexOf(f) >= 0; });
+      var people = c.people.filter(function (p) { return !f || (p.code + ' ' + p.ip + ' ' + p.mac + ' ' + (p.port || '')).toLowerCase().indexOf(f) >= 0; });
       var state = c.missing ? 'port missing' : !c.up ? 'not connected' : c.use === 'out' ? 'out of use' : '';
       return '<section class="lb-col' + (drop ? ' drop' : '') + (state ? ' dim' : '') + '" data-if="' + esc(c.interface) + '" style="--c:' + color + '" aria-label="' + esc(c.label) + '">' +
         '<header><div class="lb-name"><span class="lb-dot"></span><b>' + esc(c.label) + '</b><small>' + esc(c.interface) + (state ? ' · ' + state : '') + '</small></div>' +
@@ -103,7 +103,7 @@
     if (un.length) {
       colHtml += '<section class="lb-col unplaced" data-if="" style="--c:#94a3b8"><header><div class="lb-name"><span class="lb-dot"></span><b>Not placed yet</b><small>no traffic sampled in the last minute</small></div>' +
         '<div class="lb-num"><b>' + un.length + '</b><span>customers</span></div></header><div class="lb-list">' +
-        un.filter(function (p) { return !f || (p.code + ' ' + p.ip + ' ' + p.mac).toLowerCase().indexOf(f) >= 0; }).map(function (p) { return self.chip(p, null, movable); }).join('') + '</div></section>';
+        un.filter(function (p) { return !f || (p.code + ' ' + p.ip + ' ' + p.mac + ' ' + (p.port || '')).toLowerCase().indexOf(f) >= 0; }).map(function (p) { return self.chip(p, null, movable); }).join('') + '</div></section>';
     }
     var pins = (data.pins || []).length ? '<details class="lb-pins"><summary><i class="bi bi-pin-angle-fill"></i> Kept on a line by hand (' + data.pins.length + ')</summary>' + data.pins.map(function (p) {
       return '<div class="lb-pin"><span><b class="lb-code">' + esc(p.code || p.mac || p.ip) + '</b> → <b>' + esc(p.label) + '</b>' + (p.from ? ' <small>(was ' + esc(p.from) + ')</small>' : '') +
@@ -138,7 +138,8 @@
       : p.how === 'main' ? '<i class="bi bi-diagram-2" title="On the main line (the backup lines wait)"></i>' : '';
     return '<div class="lb-chip' + (on ? ' sel' : '') + (p.pinned ? ' pinned' : '') + '" data-k="' + esc(k) + '"' + (movable ? ' draggable="true"' : '') + ' tabindex="0">' +
       '<label class="lb-tick" title="Select"><input type="checkbox"' + (on ? ' checked' : '') + ' aria-label="Select ' + esc(p.code || p.ip) + '"><span></span></label>' +
-      '<div class="lb-who"><b class="lb-code">' + esc(p.code || p.ip) + '</b>' + how + '<small>' + esc(p.ip) + (p.mac ? ' · ' + esc(p.mac.slice(-8)) : '') + '</small></div>' +
+      '<div class="lb-who"><b class="lb-code">' + esc(p.code || p.ip) + '</b>' + how + '<small>' + esc(p.ip) + (p.mac ? ' · ' + esc(p.mac.slice(-8)) : '') + '</small>' +
+      (p.port ? '<small class="lb-port" title="Plugged into or associated with this port of ' + esc(p.through || 'the router') + '"><i class="bi bi-ethernet"></i> ' + esc(p.port) + '</small>' : '') + '</div>' +
       '<div class="lb-spd"><span class="' + (p.down_bps > 1e6 ? 'hot' : '') + '">↓ ' + bps(p.down_bps) + '</span><small>↑ ' + bps(p.up_bps) + '</small></div>' +
       (movable ? '<button type="button" class="lb-more" aria-label="Move ' + esc(p.code || p.ip) + '"><i class="bi bi-three-dots"></i></button>' : '') + '</div>';
   };
@@ -262,5 +263,5 @@
     });
   };
 
-  window.TTBoard = { mount: function (el, opts) { return new Board(el, opts); }, ask: ask, toast: toast, bps: bps, esc: esc, COLORS: COLORS };
+  window.TTBoard = { mount: function (el, opts) { return new Board(el, opts); }, ask: ask, toast: toast, bps: bps, esc: esc, ago: ago, COLORS: COLORS };
 })();

@@ -26,6 +26,7 @@ No database migration: moves use LinePin (core/models_flow.py), the design lives
 from __future__ import annotations
 
 import ipaddress
+import datetime as _dt
 import json
 import logging
 import re
@@ -166,8 +167,22 @@ def remember_view(router, rows):
         pass
 
 
+def upstream_rows(router):
+    """An EasyHotSpot box whose customers reach the internet through a MikroTik it manages: that router's rows,
+    as the box read them a minute ago (core/ehs_upstream.py). None for every other router."""
+    try:
+        from .ehs_upstream import rows_for
+        return rows_for(router)
+    except Exception:
+        logger.debug('upstream rows', exc_info=True)
+        return None
+
+
 def quick_rows(router):
     """Cheap rows for the board: what the last full read saw (live routers), else the latest synced copy."""
+    up = upstream_rows(router)
+    if up is not None:
+        return up
     if not on_link(router):
         hit = cache.get(VIEW_KEY.format(router.pk))
         if hit:
@@ -200,6 +215,9 @@ def on_link(router):
 def open_rows(router, live=True):
     """Rows from the router itself when it can be reached, else from the latest TapTap Link sync."""
     from .linkops import SnapshotService
+    up = upstream_rows(router)
+    if up is not None:
+        return up
     if live and not on_link(router):
         from .mikrotik import MikroTikService
         try:
@@ -392,6 +410,23 @@ def lines(router, rows, setup=None):
     for name, role in roles.items():
         if role.role == 'wan' and name in ifaces and name not in seen and addrs.get(name):
             add(name, 'static', None, _s(saved.get(name, {}).get('gateway')))
+    up = getattr(rows, 'upstream', None)
+    if up is not None:              # the box's customers' MikroTik: the design is the box's load balancing
+        from .ehs_upstream import shares as up_shares
+        planned = up_shares(up)
+        order_up = [w['iface'] for w in up['balance'].get('lines', [])]
+        carrying = {p[0] for p in (up.get('people') or {}).values() if p and p[0]}
+        for l in out:
+            l.update(share=planned.get(l['interface']), in_design=True, selected=l['interface'] in planned or not planned,
+                     order=order_up.index(l['interface']) if l['interface'] in order_up else l['order'],
+                     upstream=up['name'])
+            # the box's load balancing uses recursive routes TapTap's own checks do not know: a line in it is in use
+            # (a backup waits its turn), and a line customers are seen on carries them whatever its routes say
+            if l['up'] and l['interface'] in order_up:
+                backup = up['balance'].get('method') == 'failover' and order_up.index(l['interface']) > 0
+                l['use'] = 'standby' if backup and l['interface'] not in carrying else 'managed'
+            elif l['interface'] in carrying and l['use'] in ('out', 'unknown'):
+                l['use'] = 'plain'
     out.sort(key=lambda l: (l['missing'], l['order'], l['interface']))
     for i, l in enumerate(out):
         l['color'] = i % 6
@@ -461,6 +496,13 @@ def board(router, rows=None, line_list=None):
         pin_mac = {p.mac: p for p in pins if p.mac}
         strategy = (setup.config or {}).get('strategy') or ''
         tt_active = setup.status in ('active', 'pending')
+        up = getattr(rows, 'upstream', None)
+        if up is not None:          # where every customer is, as the box read it from its MikroTik
+            from .ehs_upstream import METHOD as UP_METHOD
+            from .ehs_upstream import place as up_place
+            strategy = (UP_METHOD.get(up['balance'].get('method') or '') or ('', ''))[0]
+            tt_active = bool(strategy)
+            pins, pin_ip, pin_mac = [], {}, {}
         default = ''
         if tt_active and strategy in ('failover', 'single'):
             default = next((l['interface'] for l in sorted(line_list, key=lambda x: x['order'])
@@ -474,6 +516,10 @@ def board(router, rows=None, line_list=None):
             pin = pin_mac.get(s['mac']) if s['mac'] else None
             pin = pin or pin_ip.get(s['ip'])
             iface, how = '', ''
+            if up is not None:
+                iface, port, how_up = up_place(up, s['ip'])
+                s = {**s, 'port': port, 'through': up['name'] if how_up == 'router' else router.name}
+                how = 'seen' if iface else ''
             if pin and mark_to_iface.get(pin.mark):
                 iface, how = mark_to_iface[pin.mark], 'kept'
             if not iface:
@@ -509,11 +555,17 @@ def board(router, rows=None, line_list=None):
             c['people'] = c['people'][:PEOPLE_MAX]
         unplaced.sort(key=lambda p: -(p['down_bps'] + p['up_bps']))
         can_move, why = movable(router, setup, steer, info)
+        if up is not None:
+            from .ehs_upstream import refuse
+            can_move, why = False, refuse(router)
+            nat = {'at': _dt.datetime.fromtimestamp(up['at'], tz=_dt.timezone.utc).isoformat()}
         return {'router_id': router.pk, 'router': router.name, 'via': channel(router), 'columns': list(cols.values()),
                 'unplaced': unplaced[:PEOPLE_MAX], 'online': len(sessions), 'placed': placed, 'fresh': fresh,
                 'age': int(age) if age is not None else None, 'nat_at': nat.get('at'), 'mark_at': ls.seen(router).get('at'),
                 'can_move': can_move, 'why': why, 'sticky': info.get('sticky'), 'mode': info.get('mode', ''),
-                'strategy': strategy, 'strategy_label': wan.STRATEGIES.get(strategy, ''),
+                'strategy': strategy,
+                'strategy_label': wan.STRATEGIES.get(strategy, '') + (' · set on the box' if up is not None and strategy else ''),
+                'upstream': up['name'] if up is not None else '',
                 'pins': [{'id': p.pk, 'code': p.code, 'mac': p.mac, 'ip': p.ip, 'mark': p.mark, 'label': p.label, 'from': p.from_label,
                           'confirmed': p.confirmed, 'since': p.created_at.isoformat(),
                           'by': (p.created_by.get_full_name() or p.created_by.username) if p.created_by else ''} for p in pins]}
@@ -1107,16 +1159,23 @@ def state(router, rows):
         l['movable'] = bool(col and col['mark'])
     link_iface, link_ok = link_line_of(rows)
     raw = setup.config or {}
+    up = None
+    if getattr(rows, 'upstream', None) is not None:
+        from .ehs_upstream import info as up_info
+        up = up_info(router, rows.upstream)
     return {
+        'upstream': up,
         'ok': True, 'router': router.name, 'router_id': router.pk, 'via': rows.via, 'live': rows.live,
         'channel': channel(router), 'at': timezone.now().isoformat(),
-        'setup': {'status': setup.status, 'strategy': raw.get('strategy') or '', 'strategy_label': wan.STRATEGIES.get(raw.get('strategy') or '', ''),
-                  'applied_at': setup.applied_at.isoformat() if setup.applied_at else None},
+        'setup': ({'status': 'active' if up['strategy'] else '', 'strategy': up['strategy'], 'strategy_label': up['strategy_label'],
+                   'applied_at': None} if up else
+                  {'status': setup.status, 'strategy': raw.get('strategy') or '', 'strategy_label': wan.STRATEGIES.get(raw.get('strategy') or '', ''),
+                   'applied_at': setup.applied_at.isoformat() if setup.applied_at else None}),
         'lines': line_list, 'board': b,
         'link': {'interface': link_iface, 'active': link_ok, 'addresses': taptap_addresses(),
                  'mode': getattr(router, 'connection_mode', 'api'), 'channel': channel(router)},
         'firewall': {'presets': presets_state(rows), 'rules': filter_rules(rows)},
-        'dhcp': dhcp_servers(rows), 'ports': free_ports(rows, line_list), 'stale': _stale(router, rows),
+        'dhcp': dhcp_servers(rows), 'ports': free_ports(rows, line_list), 'stale': [] if up else _stale(router, rows),
     }
 
 
@@ -1666,6 +1725,9 @@ ACTIONS = {'revive': act_revive, 'share': act_share, 'delete': act_delete, 'add'
 def move(router, data, user):
     """Move devices to a line ({'interface' or 'mark'}) or back to automatic ({'auto': true})."""
     from .conn_lab import device_params
+    from .ehs_upstream import refuse
+    if refuse(router):              # the lines of a box's MikroTik: moved on the box
+        raise HubError(refuse(router))
     devices = data.get('devices') or []
     if not isinstance(devices, list) or not devices:
         raise HubError('Choose at least one customer.')
@@ -1846,6 +1908,9 @@ def hub_action(request, pk):
     if fn is None:
         raise HubError('Unknown action.')
     rows = open_rows(router, live=True)
+    if getattr(rows, 'upstream', None) is not None:
+        from .ehs_upstream import refuse
+        raise HubError(refuse(router))
     try:
         if not rows.live and action in ('delete', 'nat', 'link'):
             from .wan_doctor import link_freshness

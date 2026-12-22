@@ -221,7 +221,11 @@ def _split_addr(value):
 def wan_interfaces(router):
     try:
         from .wan_analysis import current_load_balancing
-        lb = current_load_balancing(router.config_snapshot, router) or {}
+        try:
+            snap = router.config_snapshot
+        except Exception:
+            snap = None              # never synced — a box's customers' MikroTik can still be known (core/ehs_upstream.py)
+        lb = current_load_balancing(snap, router) or {}
     except Exception:
         lb = {}
     names = [l.get('interface') for l in lb.get('wan_links', []) if l.get('interface')]
@@ -254,10 +258,12 @@ def collect(router, svc, active, now=None):
         prev = cache.get(key) or {}
         cur = {}
         try:
-            for row in svc.interfaces():
+            from .ehs_upstream import interface_rows
+            up_rows, up_at = interface_rows(router)      # a box's customers' MikroTik: its lines' counters
+            for row in (up_rows if up_rows is not None else svc.interfaces()):
                 name = str(row.get('name', ''))
                 if name in wans:
-                    cur[name] = (_int(row.get('rx-byte')), _int(row.get('tx-byte')), ts)
+                    cur[name] = (_int(row.get('rx-byte')), _int(row.get('tx-byte')), float(up_at) if up_rows is not None else ts)
         except Exception as exc:
             logger.info('interface read %s: %s', router, exc)
         for name, (rx, tx, t) in cur.items():

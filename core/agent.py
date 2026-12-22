@@ -1693,6 +1693,11 @@ def handle_poll(agent, data, ip, url):
         note_heartbeat(router, data)
     except Exception as exc:
         logger.info('easyhotspot sync signal %s: %s', router, exc)
+    try:   # an EasyHotSpot box whose customers go through a MikroTik: that router's lines (core/ehs_upstream.py)
+        from .ehs_upstream import note_heartbeat as upstream_heartbeat
+        upstream_heartbeat(router, data)
+    except Exception as exc:
+        logger.info('easyhotspot upstream %s: %s', router, exc)
     try:   # an EasyHotSpot box: the time it keeps for TapTap's customers is TapTap's (core/ehs_clock.py)
         from .ehs_clock import note_heartbeat as clock_heartbeat
         clock_heartbeat(router, data)

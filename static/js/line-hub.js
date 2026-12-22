@@ -33,6 +33,7 @@
     '<div class="lh-stage" id="lhStage"><svg class="lh-wires" id="lhWires" aria-hidden="true"></svg>' +
     '<div class="lh-orb" id="lhOrb"><div class="lh-orb-ring"></div><b id="lhOnline">–</b><span>online</span></div>' +
     '<div class="lh-router" id="lhRouter"><i class="bi bi-router"></i><span>' + esc(U.router) + '</span></div>' +
+    '<div class="lh-gw" id="lhGw" hidden><i class="bi bi-router-fill"></i><b></b><small>MikroTik · the internet</small></div>' +
     '<div class="lh-pods" id="lhPods"><div class="lh-skel"></div><div class="lh-skel"></div></div></div>' +
     '<div class="lh-tiles" id="lhTiles"></div>' +
     '<nav class="lh-tabs" role="tablist" aria-label="Line Hub">' + [
@@ -95,9 +96,20 @@
   }
 
   /* ───────── stage ───────── */
+  function renderUpstream() {     // a box whose customers go out through a MikroTik it manages (core/ehs_upstream.py)
+    var st = S.st, up = st.upstream, gw = root.querySelector('#lhGw'), stage = root.querySelector('#lhStage');
+    stage.classList.toggle('ups', !!up); gw.hidden = !up;
+    var p = root.querySelector('.lh-head p');
+    if (!up) { p.textContent = 'Every internet line of ' + U.router + ', who is on it right now, and every switch in one place.'; return; }
+    gw.querySelector('b').textContent = up.name;
+    gw.title = up.name + (up.board ? ' · ' + up.board : '') + (up.version ? ' · RouterOS ' + up.version : '') + ' — read by ' + up.box + ' ' + B.ago(up.at);
+    p.innerHTML = 'Every internet line of <b>' + esc(up.name) + '</b> — the MikroTik that gives ' + esc(up.box) + '’s customers the internet, read by ' + esc(up.box) + ' every minute — and who is on which line and port.';
+  }
   function renderAll() {
     var st = S.st;
-    root.querySelector('#lhVia').innerHTML = '<i class="bi ' + (st.live ? 'bi-lightning-charge-fill' : 'bi-cloud-arrow-down') + '"></i> ' + esc(st.live ? st.via + ' · live' : st.via + ' · ' + 'last sync');
+    renderUpstream();
+    root.querySelector('#lhVia').innerHTML = '<i class="bi ' + (st.live ? 'bi-lightning-charge-fill' : st.upstream ? 'bi-diagram-3' : 'bi-cloud-arrow-down') + '"></i> ' +
+      esc(st.live ? st.via + ' · live' : st.upstream ? st.via + ' · ' + B.ago(st.upstream.at) : st.via + ' · ' + 'last sync');
     if ((st.stale || []).length) root.querySelector('#lhVia').innerHTML += ' <span class="lh-warn-dot" title="Old copy: ' + esc(st.stale.join(', ')) + '"></span>';
     renderPods(false); renderTiles(); S.board.render(st.board);
     renderWan(); renderNat(); renderFw(); renderDhcp(); renderLink(); renderShare();
@@ -147,8 +159,9 @@
     var link = st.link.interface ? (line(st.link.interface) || {}).label || st.link.interface : 'Automatic';
     var t = [['Online now', st.board.online, st.board.placed + ' placed on a line'], ['Lines in use', inUse + ' / ' + st.lines.filter(function (l) { return !l.missing; }).length, st.lines.some(function (l) { return l.missing; }) ? 'a deleted port needs tidying' : 'connected and carrying customers'],
       ['Download now', bps(down), 'all lines together'], ['Upload now', bps(up), 'all lines together'],
+      st.upstream ? ['Sharing', st.setup.strategy_label || 'One line', st.setup.strategy_label ? 'set on ' + st.upstream.box : 'no load balancing on the box'] :
       ['Sharing', st.setup.strategy_label || 'Not set by TapTap', st.setup.status === 'active' ? 'applied' + (st.setup.applied_at ? ' ' + new Date(st.setup.applied_at).toLocaleDateString() : '') : st.setup.status === 'pending' ? 'waiting for “Keep”' : 'design below'],
-      ['TapTap goes via', link, st.link.channel]];
+      st.upstream ? ['Internet through', st.upstream.name, 'read by ' + st.upstream.box + ' ' + B.ago(st.upstream.at)] : ['TapTap goes via', link, st.link.channel]];
     root.querySelector('#lhTiles').innerHTML = t.map(function (x) { return '<div class="lh-tile"><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b><small>' + esc(x[2]) + '</small></div>'; }).join('');
   }
 
@@ -161,6 +174,12 @@
     var c = function (el, side) { var b = el.getBoundingClientRect(); return [side === 'r' ? b.right - R.left : side === 'l' ? b.left - R.left : b.left - R.left + b.width / 2, b.top - R.top + b.height / 2]; };
     var orb = c(root.querySelector('#lhOrb'), 'r'), rin = c(root.querySelector('#lhRouter'), 'l'), rout = c(root.querySelector('#lhRouter'), 'r');
     var out = '<defs><filter id="lhGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter></defs>';
+    var gwEl = root.querySelector('#lhGw');
+    if (gwEl && !gwEl.hidden) {        // box → its MikroTik → the lines
+      var gin = c(gwEl, 'l'), hop = 'M' + rout[0] + ' ' + rout[1] + ' L' + gin[0] + ' ' + gin[1];
+      out += '<path class="lh-w" d="' + hop + '"/><path class="lh-w-live" d="' + hop + '" stroke="#7ee0b5"/>';
+      rout = c(gwEl, 'r');
+    }
     var flows = [], total = 0;
     var feed = 'M' + orb[0] + ' ' + orb[1] + ' C' + (orb[0] + 60) + ' ' + orb[1] + ' ' + (rin[0] - 60) + ' ' + rin[1] + ' ' + rin[0] + ' ' + rin[1];
     out += '<path class="lh-w" d="' + feed + '"/><path class="lh-w-live" id="lhFeed" d="' + feed + '" stroke="#9cc8ff"/>';
