@@ -50,5 +50,5 @@
       {% if d.devices.small_models %}<small class="text-secondary d-block mt-1">{{ d.devices.small_models }} device{{ d.devices.small_models|pluralize }} on models with fewer than {{ d.devices.min_group }} devices are not listed by model.</small>{% endif %}</div>
   </div>
 </section>
-<script src="{% static 'js/cdn-spread.js' %}" defer></script>
+<script src="{% static 'js/cdn-spread.js' %}?v=2" defer></script>
 {% endblock %}

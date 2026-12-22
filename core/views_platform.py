@@ -573,7 +573,7 @@ def traffic(request):
     data = analysis(request.GET.get('period', '7d'))
     fmt = request.GET.get('format', '')
     if fmt == 'cdn':
-        return JsonResponse({'cdns': data['cdns'], 'others': data['others']})
+        return JsonResponse({'cdns': data['cdns'], 'others': data['others'], 'updates': data['updates']})
     stamp = f"{data['start']:%Y%m%d}-{data['end']:%Y%m%d}"
     if fmt == 'csv':
         kind = request.GET.get('kind', 'summary')

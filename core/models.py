@@ -1071,6 +1071,10 @@ class AppUsage(models.Model):
     via=models.CharField(max_length=40,blank=True,default='',help_text='CDN that delivered it (Fastly, Akamai, Cloudflare…)')
     download=models.BigIntegerField(default=0)
     upload=models.BigIntegerField(default=0)
+    # how it travelled (since 22 Dec 2026; 0/0/0 = not measured): only plain web can be kept by a cache
+    plain=models.BigIntegerField(default=0,help_text='Bytes over plain web (TCP 80): what a cache, such as an EasyHotSpot box, can keep')
+    secure=models.BigIntegerField(default=0,help_text='Bytes over secure web (TCP 443): no cache can keep them')
+    quic=models.BigIntegerField(default=0,help_text='Bytes over QUIC (UDP 443): no cache can keep them')
     class Meta:
         constraints=[models.UniqueConstraint(fields=['router','hour','app','domain'],name='uniq_app_usage')]
         indexes=[models.Index(fields=['business','hour'],name='appusage_business_hour_idx')]
@@ -1090,6 +1094,9 @@ class DeviceAppUsage(models.Model):
     via=models.CharField(max_length=40,blank=True,default='',help_text='CDN that delivered it (Fastly, Akamai, Cloudflare…)')
     download=models.BigIntegerField(default=0)
     upload=models.BigIntegerField(default=0)
+    plain=models.BigIntegerField(default=0,help_text='Bytes over plain web (TCP 80)')
+    secure=models.BigIntegerField(default=0,help_text='Bytes over secure web (TCP 443)')
+    quic=models.BigIntegerField(default=0,help_text='Bytes over QUIC (UDP 443)')
     class Meta:
         constraints=[models.UniqueConstraint(fields=['router','hour','mac','ip','app','domain'],name='uniq_device_app_usage')]
         indexes=[models.Index(fields=['business','mac','hour'],name='devapp_mac_hour_idx')]

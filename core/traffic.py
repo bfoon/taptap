@@ -431,8 +431,8 @@ def ingest_connections(router, conns, dns, now):
     key = f'tt:tr:ct:{router.pk}'
     prev = cache.get(key)
     cur = {}
-    agg = defaultdict(lambda: [0, 0])
-    per_dev = defaultdict(lambda: [0, 0])     # (client ip, app, category, domain) → [down, up]
+    agg = defaultdict(lambda: [0, 0, 0, 0, 0])      # → [down, up, plain web, secure web, QUIC] (transport())
+    per_dev = defaultdict(lambda: [0, 0, 0, 0, 0])  # (client ip, app, category, domain) → the same
     busy = defaultdict(int)                    # busy connections per customer (Internet sharing signal)
     lanes = defaultdict(lambda: defaultdict(int))   # client ip → {connection mark: connections} (core/line_steer.py)
     nat = defaultdict(lambda: defaultdict(int))     # client ip → {address it leaves from: connections} (core/line_hub.py)
@@ -464,11 +464,13 @@ def ingest_connections(router, conns, dns, now):
             d_up, d_down = up, down  # connection opened since the last sample
         if d_up + d_down <= 0:
             continue
-        app, cat, domain, via = classify_via(dns.get(dst_ip, ''), port, str(c.get('protocol', '')).lower())
-        a = agg[(app, cat, domain, via)]
-        a[0] += d_down; a[1] += d_up
-        d = per_dev[(src_ip, app, cat, domain, via)]
-        d[0] += d_down; d[1] += d_up
+        proto = str(c.get('protocol', '')).lower()
+        app, cat, domain, via = classify_via(dns.get(dst_ip, ''), port, proto)
+        t = transport(proto, port)
+        for row in (agg[(app, cat, domain, via)], per_dev[(src_ip, app, cat, domain, via)]):
+            row[0] += d_down; row[1] += d_up
+            if t is not None:
+                row[2 + t] += d_down + d_up
     cache.set(key, cur, 3600)
     try:
         from .line_steer import note_marks
@@ -495,15 +497,29 @@ def ingest_connections(router, conns, dns, now):
     rows = sorted(agg.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))
     keep, rest = rows[:60], rows[60:]
     if rest:
-        other = [sum(v[0] for _, v in rest), sum(v[1] for _, v in rest)]
-        keep.append((('Other', 'Other', 'many sites', ''), other))
-    for (app, cat, domain, via), (dn, up) in keep:
+        keep.append((('Other', 'Other', 'many sites', ''), [sum(v[i] for _, v in rest) for i in range(5)]))
+    for (app, cat, domain, via), (dn, up, plain, secure, quic) in keep:
         obj, created = AppUsage.objects.get_or_create(router=router, hour=hour, app=app, domain=domain[:120],
-                                                      defaults={'business': router.business, 'category': cat, 'via': via[:40], 'download': dn, 'upload': up})
+                                                      defaults={'business': router.business, 'category': cat, 'via': via[:40], 'download': dn, 'upload': up,
+                                                                'plain': plain, 'secure': secure, 'quic': quic})
         if not created:
             AppUsage.objects.filter(pk=obj.pk).update(download=F('download') + dn, upload=F('upload') + up,
+                                                      plain=F('plain') + plain, secure=F('secure') + secure, quic=F('quic') + quic,
                                                       **({'via': via[:40]} if via and not obj.via else {}))
     return len(keep)
+
+
+def transport(proto, port):
+    """How a connection travels, for "what a cache can keep": 0 plain web (TCP 80), 1 secure web (TCP 443),
+    2 QUIC (UDP 443), None anything else. Only plain web can be kept by a cache (an EasyHotSpot box's update cache);
+    Google Play and the App Store send apps over the other two."""
+    if proto == 'tcp' and port == 80:
+        return 0
+    if proto == 'tcp' and port == 443:
+        return 1
+    if proto == 'udp' and port == 443:
+        return 2
+    return None
 
 
 DEVICE_TOP = 25   # sites kept per device per sample; the rest is summed as "Other"
@@ -520,13 +536,16 @@ def _store_per_device(router, per_dev, hour):
         rows.sort(key=lambda kv: -(kv[1][0] + kv[1][1]))
         keep, rest = rows[:DEVICE_TOP], rows[DEVICE_TOP:]
         if rest:
-            keep.append((('Other', 'Other', 'many sites', ''), [sum(v[0] for _, v in rest), sum(v[1] for _, v in rest)]))
-        for (app, cat, domain, via), (dn, up) in keep:
+            keep.append((('Other', 'Other', 'many sites', ''), [sum(v[i] for _, v in rest) for i in range(5)]))
+        for (app, cat, domain, via), v in keep:
+            dn, up, plain, secure, quic = (list(v) + [0, 0, 0])[:5]
             obj, created = DeviceAppUsage.objects.get_or_create(
                 router=router, hour=hour, mac=(mac or '').upper()[:32], ip=ip[:45], app=app, domain=domain[:120],
-                defaults={'business': router.business, 'category': cat, 'via': via[:40], 'username': (user or '')[:120], 'download': dn, 'upload': up})
+                defaults={'business': router.business, 'category': cat, 'via': via[:40], 'username': (user or '')[:120], 'download': dn, 'upload': up,
+                          'plain': plain, 'secure': secure, 'quic': quic})
             if not created:
                 DeviceAppUsage.objects.filter(pk=obj.pk).update(download=F('download') + dn, upload=F('upload') + up,
+                                                                plain=F('plain') + plain, secure=F('secure') + secure, quic=F('quic') + quic,
                                                                 **({'via': via[:40]} if via and not obj.via else {}))
 
 

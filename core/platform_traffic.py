@@ -51,7 +51,7 @@ def _period(key):
 
 
 def analysis(period_key='7d'):
-    from .cdn_report import KIND, cdns, others
+    from .cdn_report import KIND, cdns, others, updates
     from .models import AppUsage, Business, DeviceSignature
     key, label, start, end = _period(period_key)
     qs = AppUsage.objects.filter(hour__gte=start, hour__lt=end)
@@ -99,7 +99,7 @@ def analysis(period_key='7d'):
     return {
         'key': key, 'label': label, 'start': start, 'end': end, 'periods': PERIODS,
         'total': total, 'down': down, 'up': up, 'businesses': active_biz, 'all_businesses': Business.objects.count(),
-        'categories': categories, 'apps': apps[:30], 'cdns': cdns(qs, top=16), 'others': others(qs, top=30),
+        'categories': categories, 'apps': apps[:30], 'cdns': cdns(qs, top=16), 'others': others(qs, top=30), 'updates': updates(qs),
         'days': days, 'hours': [{'hour': h, 'bytes': hours.get(h, 0)} for h in range(24)],
         'devices': {'count': n_dev, 'brands': [{'name': k, 'count': v, 'pct': round(v * 100 / n_dev, 1) if n_dev else 0} for k, v in by_brand.most_common()],
                     'models': models, 'small_models': small, 'os': [{'name': k, 'count': v} for k, v in by_os.most_common(12)],

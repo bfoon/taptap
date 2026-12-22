@@ -79,7 +79,7 @@ def traffic_data(request):
 @login_required
 def traffic_cdn(request):
     """CDNs and "Other" traffic for the traffic page (same period / router) or one device (?device=<id>)."""
-    from .cdn_report import cdns, others
+    from .cdn_report import cdns, others, updates
     from .models import DeviceAppUsage
     business, period, router = _traffic_args(request)
     dev = request.GET.get('device', '')
@@ -92,7 +92,7 @@ def traffic_cdn(request):
         qs = AppUsage.objects.filter(business=business, hour__gte=period.start, hour__lt=period.end)
         if router:
             qs = qs.filter(router_id=router)
-    return JsonResponse({'cdns': cdns(qs), 'others': others(qs)})
+    return JsonResponse({'cdns': cdns(qs), 'others': others(qs), 'updates': updates(qs)})
 
 
 @login_required
