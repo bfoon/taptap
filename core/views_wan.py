@@ -115,6 +115,26 @@ def _preview_payload(router, setup, data):
 
 
 # ─────────────────────────── pages ───────────────────────────
+def _via_box(router):
+    """Where this page's changes go: through the EasyHotSpot box that manages the router (core/ehs_brain.py), or to
+    the router itself because it is standing in for that box (core/twin_watch.py). None: straight, as always."""
+    try:
+        from .ehs_brain import box_answers, brain_for
+        from .twin_watch import led
+        t = led(router)
+        link = brain_for(router)
+        if t is not None and t.failover_since:
+            return {'carrying': True, 'box': t.primary.name}
+        if link and box_answers(link, router):
+            return {'carrying': False, 'box': (t.primary.name if t is not None else link.get('name') or 'the box'),
+                    'standby': t is not None}
+        if t is not None:      # a standby its box does not manage (yet): say where the changes go
+            return {'carrying': False, 'box': t.primary.name, 'standby': True, 'direct': True}
+    except Exception:
+        pass
+    return None
+
+
 @login_required
 def wan_designer(request, pk):
     router = _router(request, pk); setup = _setup(router)
@@ -122,6 +142,7 @@ def wan_designer(request, pk):
     from .wan_analysis import current_load_balancing
     return render(request, 'core/wan_designer.html', {
         'router': router, 'setup': setup, 'current': current_load_balancing(snap, router) if snap else {},
+        'via_box': _via_box(router),
         'strategies': wan.STRATEGIES, 'check_hosts': wan.CHECK_HOSTS,
         'state': {'config': setup.config, 'status': setup.status, 'facts': setup.facts,
                   'confirm_by': setup.confirm_by.isoformat() if setup.confirm_by else None,

@@ -228,10 +228,14 @@ def detect(svc):
     roles = {x.interface_name: x for x in svc.router.interface_roles.all()} if getattr(svc.router, 'pk', None) else {}
 
     links, seen = [], set()
+    hotspot = [dict(r) for r in svc.hotspot_servers()]
+    hs_ifaces = {_s(h.get('interface')) for h in hotspot if _s(h.get('disabled')).lower() not in {'true', 'yes'}}
 
     def add(iface, kind, gateway, status='', address='', client=None):
         if not iface or iface in seen:
             return
+        if kind == 'static' and iface in hs_ifaces and not gateway:
+            return                       # the hotspot's port is the customers' side, not an internet line
         missing = kind in {'dhcp', 'pppoe'} and is_orphan(iface, interfaces)
         if not missing and (not IFACE_RE.fullmatch(iface) or (kind == 'static' and interfaces and iface not in interfaces)):
             return                       # not a port (e.g. a route gateway that could not be resolved to a port)
@@ -266,7 +270,7 @@ def detect(svc):
         if l.get('interface') and TAG not in _s(l.get('label')):
             add(l['interface'], 'static', gw if _is_ip(gw) else '', l.get('state', ''))
     for name, role in roles.items():
-        if role.role == 'wan':
+        if role.role == 'wan' and name not in hs_ifaces:
             add(name, 'static', '', 'no route yet')
 
     wan_names = {l['interface'] for l in links}
@@ -281,7 +285,6 @@ def detect(svc):
             continue
         if net.is_private and net.prefixlen < 31:
             lans.append({'interface': iface, 'network': str(net), 'label': (roles[iface].label if iface in roles and roles[iface].label else iface)})
-    hotspot = [dict(r) for r in svc.hotspot_servers()]
     for lan in lans:
         if any(_s(h.get('interface')) == lan['interface'] for h in hotspot):
             lan['hotspot'] = True

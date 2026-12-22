@@ -457,6 +457,10 @@ def _router_rows(b):
         notes = notes_for(b)
     except Exception:
         notes = {}
+    try:                                   # never the standby of an EasyHotSpot box: the box holds the vouchers
+        from .twin_watch import hidden_from_pickers
+    except Exception:
+        hidden_from_pickers = lambda r: False  # noqa: E731
     return [{'id': r.pk, 'name': r.name, 'status': r.status, 'note': notes.get(r.pk, ''),
              'role': ('standby' if notes.get(r.pk, '').startswith('standby') else 'main') if r.pk in notes else ''}
-            for r in b.routers.all().order_by('name')]
+            for r in b.routers.all().order_by('name') if not hidden_from_pickers(r)]

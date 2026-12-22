@@ -153,9 +153,14 @@ def cold(twin):
 def notes_for(business):
     """{router id: note} for every twinned router of a business (one query), for router lists in the app."""
     out = {}
-    for t in RouterTwin.objects.filter(business=business).select_related('primary', 'standby'):
-        out[t.standby_id] = (f'standby of {t.primary.name} — only its own vouchers until you switch' if cold(t)
-                             else f'standby of {t.primary.name} — also holds its vouchers')
+    from .twin_watch import box_led
+    for t in RouterTwin.objects.filter(business=business).select_related('primary', 'standby', 'primary__agent'):
+        if box_led(t):
+            out[t.standby_id] = (f'carrying {t.primary.name}\'s customers' if t.failover_since else
+                                 f'standby of {t.primary.name} — takes over when it stops answering')
+        else:
+            out[t.standby_id] = (f'standby of {t.primary.name} — only its own vouchers until you switch' if cold(t)
+                                 else f'standby of {t.primary.name} — also holds its vouchers')
         out[t.primary_id] = f'main router · standby {t.standby.name}'
     return out
 
@@ -166,6 +171,10 @@ def note_for(router):
     if t is None:
         return ''
     if t.standby_id == router.pk:
+        from .twin_watch import box_led
+        if box_led(t):
+            return (f'carrying {t.primary.name}\'s customers' if t.failover_since else
+                    f'standby of {t.primary.name} — takes over when it stops answering')
         return (f'standby of {t.primary.name} — only its own vouchers until you switch' if cold(t)
                 else f'standby of {t.primary.name} — also holds its vouchers')
     return f'main router · standby {t.standby.name}'
@@ -240,6 +249,16 @@ def unpair(twin, user=None, clean=False):
     note = ''
     if clean:
         note = clean_standby(twin, user=user)
+    try:                       # a standby for a box (core/twin_watch.py): its own watch goes, copies left on are usable
+        from . import twin_watch as tww
+        if twin.reflex_version:
+            from django.core.cache import cache as _c
+            _c.delete(f'tt:twin:reflex:{twin.pk}')
+            tww.install_reflex(twin, remove=True)
+        if twin.copies_on is False and not clean:
+            tww.arm(twin, True, why='the twin ended')
+    except Exception:
+        logger.info('twin %s: standby watch not taken away', twin.pk, exc_info=True)
     _log(twin.business, f'Router twins: {twin.standby.name} no longer stands in for {twin.primary.name}', twin.primary)
     twin.delete()
     return note
@@ -735,6 +754,11 @@ def mirror(twin, svc=None, user=None, now_button=False):
                         _save_item(twin, 'user', k, h, 'error', f'could not be prepared: {exc}', now=now)
                         summary['errors'] += 1
                 prof_payload = [p for _k, (_h, p) in want['profile'].items()]
+                from .twin_watch import box_led
+                if box_led(twin) and not twin.failover_since:
+                    # standing by for a box: the copy waits switched off — the router asks the box first otherwise
+                    # (a local user always wins over RADIUS). The switch (twin_watch.arm) puts them all on at once.
+                    rows = [dict(r, dis=True) for r in rows]
                 if link:
                     sent_profiles = {}
                     for cmd, keys in carrier.users(rows, prof_payload):
@@ -1044,13 +1068,19 @@ def on_down(router):
                severity='warning', link=f'/routers/twins/{twin.pk}/', key=f'twin:{twin.pk}:standby')
 
 
-def on_back(router, since=None):
+def on_back(router, since=None, force=False):
     twin = twin_of(router)
     if twin is None:
         return
     if (twin.to_clean or {}).get('router') == router.pk:
         take_off_moved(twin)                          # codes that moved away at a switch: off the old main now
     now = timezone.now()
+    if not force and twin.primary_id == router.pk:
+        from .twin_watch import box_led
+        if box_led(twin):                             # handed back once it has answered for a minute (twin_watch)
+            if twin.failover_since and not twin.back_since:
+                RouterTwin.objects.filter(pk=twin.pk, back_since__isnull=True).update(back_since=now)
+            return
     if twin.primary_id == router.pk and cold(twin):
         RouterTwinEvent.objects.filter(twin=twin, kind='main_down', ended_at__isnull=True).update(ended_at=now)
         return
@@ -1189,9 +1219,15 @@ def _install_agent_hooks():
     from . import agent
     if getattr(agent, '_router_twin_installed', False):
         return
+    from . import twin_watch as tww
     agent.SAFE_KINDS.add(KIND)
     agent.DEFAULT_EXPIRY.setdefault(KIND, 60 * 12)
     agent.ACK_WAIT.setdefault(KIND, 300)
+    for k in (tww.ARM, tww.REFLEX):                   # the standby's switch and its own watch (core/twin_watch.py)
+        agent.SAFE_KINDS.add(k)
+        agent.ACK_WAIT.setdefault(k, 120)
+    agent.DEFAULT_EXPIRY.setdefault(tww.ARM, 60 * 6)
+    agent.DEFAULT_EXPIRY.setdefault(tww.REFLEX, 60 * 24)
 
     original_body = agent.command_body
 
@@ -1199,6 +1235,10 @@ def _install_agent_hooks():
     def body(cmd):
         if cmd.kind == KIND:
             return original_body(_proxy(cmd))
+        if cmd.kind == tww.ARM:
+            return tww.arm_body(cmd.params or {}, getattr(cmd.router, 'name', 'the standby'))
+        if cmd.kind == tww.REFLEX:
+            return tww.reflex_body(cmd.params or {})
         return original_body(cmd)
     agent.command_body = body
 
@@ -1211,7 +1251,14 @@ def _install_agent_hooks():
             from .models import AgentCommand
             cmd = AgentCommand.objects.filter(pk=cmd_id).only('pk', 'kind', 'params').first()
             tag = (cmd.params or {}) if cmd is not None else {}
-            if ok and cmd is not None and (tag.get('twin_id') or tag.get('migration_id')):
+            if ok and cmd is not None and cmd.kind in (tww.ARM, tww.REFLEX) and status not in ('ok', 'part'):
+                why = (result or 'the router reported an error')[:240]
+                if cmd.kind == tww.ARM and not (cmd.params or {}).get('on'):
+                    # the router does not ask the box for logins: its copies stay on, or nobody could log in
+                    RouterTwin.objects.filter(pk=tag.get('twin_id')).update(copies_on=True, last_error=f'Copies left on: {why}'[:300])
+                elif cmd.kind == tww.REFLEX:
+                    RouterTwin.objects.filter(pk=tag.get('twin_id')).update(reflex_version=0, last_error=f'Standby watch: {why}'[:300])
+            elif ok and cmd is not None and (tag.get('twin_id') or tag.get('migration_id')):
                 done = status in ('ok', 'part')
                 if tag.get('twin_id'):
                     RouterTwinItem.objects.filter(command_id=cmd.pk, status='queued').update(
@@ -1262,7 +1309,8 @@ def _install_direct_hooks():
 
     @functools.wraps(original)
     def collect(router, svc, active, now=None):
-        result = original(router, svc, active, now)
+        from .twin_watch import resting
+        result = None if resting(router) else original(router, svc, active, now)
         try:
             if twin_id_of(router.pk):
                 t = as_standby(router)

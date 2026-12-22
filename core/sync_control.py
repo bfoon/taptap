@@ -209,6 +209,9 @@ def decide(router, now=None, first=False, retry=False):
 
 def start_if_due(router, first=False, retry=False):
     """Queue an automatic full sync when the policy allows it now. True when one was queued."""
+    from .twin_watch import resting
+    if resting(router):                     # a standby for a box: not synced while the box answers
+        return False
     d = decide(router, first=first, retry=retry)
     if not d.ok:
         return False

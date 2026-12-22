@@ -1081,7 +1081,10 @@ def topology_refresh(request,pk):
         online,why=link_state(router)
         if not online:
             return JsonResponse({'success':False,'router_id':router.id,'name':router.name,'message':why})
-        job,created=enqueue_router_sync(router,request.user)
+        try:
+            job,created=enqueue_router_sync(router,request.user)
+        except ValueError as exc:      # a standby for a box (core/twin_watch.py) is not read while the box answers
+            return JsonResponse({'success':False,'router_id':router.id,'name':router.name,'message':str(exc)})
         return JsonResponse({'success':True,'router_id':router.id,'name':router.name,'via_link':True,
             'devices':router.devices.filter(is_online=True).count(),'neighbors':router.neighbors.filter(is_online=True).count(),
             'ports':router.interfaces.count(),'lb_method':'','seconds':0,

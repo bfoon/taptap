@@ -9,7 +9,13 @@ ACTIVE_SYNC_STATES = ("queued", "running")
 
 
 def enqueue_router_sync(router, requested_by=None):
-    """Queue one router if it does not already have a pending/running job."""
+    """Queue one router if it does not already have a pending/running job. A standby for an EasyHotSpot box is not
+    synced while the box answers (core/twin_watch.py): TapTap only hears it and copies the box's vouchers to it."""
+    from .twin_watch import led
+    t = led(router)
+    if t is not None and not t.failover_since:
+        raise ValueError(f'{router.name} is standing by for {t.primary.name}: TapTap does not sync it while '
+                         f'{t.primary.name} answers. It syncs again the moment it takes over.')
     existing = router.sync_jobs.filter(status__in=ACTIVE_SYNC_STATES).order_by("-created_at").first()
     if existing:
         return existing, False
@@ -462,3 +468,14 @@ def fleet_housekeeping():
     """EasyHotSpot fleet, every 5 minutes: places, update verdicts against the newest version, boxes gone quiet."""
     from .ehs_fleet import housekeeping
     return housekeeping()
+
+
+@shared_task
+def twin_failover_notice(twin_pk):
+    """A standby took over from its EasyHotSpot box (core/twin_watch.py): open the failover event, tell the owner."""
+    from .models_router_twin import RouterTwin
+    from .router_twin import on_down
+    t = RouterTwin.objects.select_related('primary').filter(pk=twin_pk).first()
+    if t is not None and t.failover_since:
+        on_down(t.primary)
+    return bool(t)

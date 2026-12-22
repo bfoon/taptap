@@ -91,7 +91,21 @@ def _card(r, now, counts):
         'sync': {'status': job.status, 'progress': job.progress, 'phase': job.phase, 'at': job.created_at,
                  'healed': _healed(job)} if job else None,
         'warnings': _warnings(r),
+        'standby': _standby(r),
     }
+
+
+def _standby(r):
+    """A standby for an EasyHotSpot box (core/twin_watch.py): {'of', 'carrying', 'label'} — the app shows it amber."""
+    try:
+        from .twin_watch import led
+        t = led(r)
+        if t is None:
+            return None
+        return {'of': t.primary.name, 'carrying': bool(t.failover_since),
+                'label': (f'Carrying {t.primary.name}' if t.failover_since else f'Standby of {t.primary.name}')}
+    except Exception:
+        return None
 
 
 def _online(b):
@@ -99,8 +113,11 @@ def _online(b):
     router reported at its last check-in, or the last live-sync pass of a Direct API router."""
     from django.core.cache import cache
     from .linklive import sessions
+    from .twin_watch import resting
     out = {}
     for r in b.routers.all():
+        if resting(r):                  # its customers are the box's: counted there, not twice
+            continue
         n = len(sessions(r)) if r.connection_mode == 'agent' else cache.get(f'tt:watch:active:{r.pk}')
         if n:
             out[r.pk] = n

@@ -106,6 +106,11 @@ def decide(router, agent):
             return b, 'fast', 'there was work a moment ago'
         if cache.get(f'tt:link:watch:{router.business_id}'):
             return b, 'fast', 'someone is watching the live pages'
+        from .twin_watch import led
+        t = led(router)
+        if t is not None:
+            return b, 'fast', (f'carrying {t.primary.name}\'s customers' if t.failover_since else
+                               f'standing by for {t.primary.name}: it takes over within seconds')
     except Exception:
         logger.debug('breath decide %s', router, exc_info=True)
         return b, 'fast', 'could not tell — staying fast'

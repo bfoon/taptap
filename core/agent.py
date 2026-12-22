@@ -1645,6 +1645,13 @@ def handle_poll(agent, data, ip, url):
             and not AgentCommand.objects.filter(router=router, kind='self_update', status__in=['queued', 'sent']).exists():
         cache.set(tries_key, (cache.get(tries_key) or 0) + 1, 7 * 86400)
         queue(router, 'self_update', {'to': SCRIPT_VERSION}, label=f'Update TapTap Link on the router to v{SCRIPT_VERSION}', minutes=30)
+    try:   # a twin with an EasyHotSpot box: take over / hand back right here, so the switch goes in this answer
+        from .twin_watch import on_checkin, resting
+        on_checkin(router, now)
+        if resting(router):
+            return _standing_by(router, agent, data, url, now)
+    except Exception as exc:
+        logger.info('twin watch %s: %s', router, exc)
     try:
         link_traffic_samples(router)
     except Exception as exc:
@@ -1709,6 +1716,29 @@ def handle_poll(agent, data, ip, url):
         logger.info('voucher push %s: %s', router, exc)
     script = build_response(router, url)
     try:   # breathing check-ins: fast while there is work, slower when there is none (core/link_breath.py)
+        from .link_breath import with_pace
+        script = with_pace(router, agent, script)
+    except Exception:
+        logger.debug('link breath %s', router, exc_info=True)
+    return script
+
+
+def _standing_by(router, agent, data, url, now):
+    """The check-in of a standby for an EasyHotSpot box that answers (core/twin_watch.py). Its heartbeat is noted
+    above; here only what keeps it ready: a voucher that logs in on it for the first time starts its clock, the box's
+    vouchers reach it, its commands go out. No traffic, no sessions kept, no sync — the box is the router TapTap counts."""
+    try:
+        from .router_twin import ingest as twin_ingest
+        twin_ingest(router, parse_sessions(data.get('act', '')), now)
+    except Exception as exc:
+        logger.info('standby first logins %s: %s', router, exc)
+    cache.delete(f'tt:linkactive:{router.pk}')   # its customers are the box's: no page counts them twice
+    try:
+        push_pending_vouchers(router)            # its own waiting vouchers, and the box's copies (router_twin hook)
+    except Exception as exc:
+        logger.info('standby voucher push %s: %s', router, exc)
+    script = build_response(router, url)
+    try:
         from .link_breath import with_pace
         script = with_pace(router, agent, script)
     except Exception:

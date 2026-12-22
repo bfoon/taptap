@@ -101,3 +101,10 @@ html[data-theme="dark"] .tw-route select{background:#1f242b;color:#e3e9f0}
 html[data-theme="dark"] .tw-ring .bg,html[data-theme="dark"] .tw-bar{stroke:#343c47;background:#343c47}
 @media(prefers-reduced-motion:reduce){.tw-scene .pulse,.tw-scene .led,.tw-arrow.go i,.tw-run i,.tw-chip.fo{animation:none}}
 @media(max-width:600px){.tw-kind{grid-template-columns:1fr auto}.tw-kind>div{grid-column:1/-1;grid-row:2}.tw-stat{grid-template-columns:1fr 1fr}.tw-twin{grid-template-columns:80px 1fr}.tw-twin>div:last-child{grid-column:1/-1}.tw-route{grid-template-columns:1fr}.tw-arrow{margin:auto;transform:rotate(90deg)}}
+/* a standby for an EasyHotSpot box (core/twin_watch.py): standing by → carrying → handing back */
+.tw-flow{display:flex;gap:.4rem;flex-wrap:wrap;margin:.2rem 0 .7rem}
+.tw-flow span{flex:1 1 150px;display:flex;flex-direction:column;gap:.1rem;padding:.45rem .65rem;border-radius:12px;
+  background:#ffffff14;color:#c9d7e6;font-size:.8rem;font-weight:700;border:1px solid #ffffff1f}
+.tw-flow span i{margin-right:.25rem}.tw-flow span em{font-style:normal;font-weight:500;font-size:.72rem;color:#9fb3c8}
+.tw-flow span.now{background:#f59e0b2e;border-color:#f6b94a;color:#ffe2a8}.tw-flow span.now em{color:#ffd58a}
+.tw-flow span.now.bad{background:#ef44442e;border-color:#f08a8a;color:#ffd0cc}.tw-flow span.now.bad em{color:#ffb4ae}

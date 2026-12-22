@@ -32,6 +32,8 @@ PASS_KINDS = frozenset({
     'hotspot_users_heal', 'hotspot_user_profile', 'voucher_unstick', 'hotspot_users_plan',
     # TapTap reading the router, and its own Link
     'ping', 'inventory_piece', 'self_update', 'backup', 'site_probe', 'nettest',
+    # a standby's switch for the box's vouchers (core/twin_watch.py): it is sent exactly when the box may be down
+    'twin_arm',
 })
 RESULT_STATES = {'done', 'failed', 'held', 'refused'}
 MAX_OUT = 20
@@ -72,12 +74,28 @@ def brain_for(router):
     return cache.get(MAP_KEY.format(router.pk)) if router is not None and router.pk else None
 
 
+def box_answers(link, router=None):
+    """The box that is the router's brain is there to take a change: its TapTap Link answers, and the router is not
+    standing in for it (core/twin_watch.py). A change for a router whose box is down goes to the router itself."""
+    try:
+        from .twin_watch import carrying
+        if router is not None and carrying(router):
+            return False
+        from .models_fleet import EhsBox
+        box = EhsBox.objects.filter(pk=link.get('box')).select_related('router').first()
+        if box is not None and box.router_id and str(box.router.status or '').lower() == 'offline':
+            return False
+    except Exception:
+        logger.debug('brain liveness', exc_info=True)
+    return True
+
+
 def maybe_hand(cmd):
     """Right after queue() made a command: hand it to the box when the box is the router's brain. → True if handed."""
     if cmd.kind in PASS_KINDS:
         return False
     link = brain_for(cmd.router)
-    if not link:
+    if not link or not box_answers(link, cmd.router):
         return False
     from .models import AgentCommand
     AgentCommand.objects.filter(pk=cmd.pk).update(status='handed', result="Handed to the EasyHotSpot box that manages "

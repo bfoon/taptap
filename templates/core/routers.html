@@ -35,6 +35,20 @@ html[data-theme="dark"] .sd-chip.warn,html[data-theme="dark"] .sd-chip.bad{backg
 .rc-menu{min-width:240px;border-radius:14px;padding:.4rem}
 .rc-menu .dropdown-item{border-radius:9px;font-size:.86rem;padding:.45rem .65rem;display:flex;gap:.55rem;align-items:center}
 .rc-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.45rem;margin-top:.8rem}
+/* a standby for an EasyHotSpot box (core/twin_watch.py): amber while it stands by, red while it carries */
+.rc.is-standby{border-color:#f4d58d;background:linear-gradient(180deg,#fffaf0,var(--panel,#fff) 70%)}
+.rc.is-standby .rc-ico{background:#fff1d6;color:#b26a00}.rc.is-standby .rc-ring{background:#f59e0b;animation:none}
+.rc.is-standby .rc-state.sb{background:#fff1d6;color:#9a5b00}.rc.is-carrying .rc-state.carry{background:#fdeaea;color:#b42318}
+.rc.is-carrying{border-color:#f3b4b4}.rc.is-carrying .rc-ico{background:#fdeaea;color:#b42318}
+.rc-standby{margin-top:.8rem;border:1px dashed #efc777;border-radius:14px;padding:.6rem .75rem;background:#fffbf2}
+.rc-standby .sb-head{font-size:.86rem;color:#7a4700}.rc-standby .sb-head i{color:#d98a00;margin-right:.25rem}
+.sb-facts{display:flex;flex-wrap:wrap;gap:.35rem .9rem;margin-top:.35rem;font-size:.76rem;color:#6b5a3a}
+.sb-facts i{color:#c98200;margin-right:.2rem}.rc-standby p{margin:.35rem 0 0;font-size:.74rem;color:#8a7650}
+.rc-carry{margin-top:.7rem;border-radius:12px;padding:.5rem .7rem;font-size:.8rem;background:#fdeceb;color:#8f1d16}
+.rc-carry i{margin-right:.3rem}.rc-chip.link.sb{border-color:#f1d08a;color:#9a5b00;background:#fff6e3}
+html[data-theme="dark"] .rc.is-standby{background:#2a2414;border-color:#5c4a1e}html[data-theme="dark"] .rc-standby{background:#2a2414;border-color:#6b5420}
+html[data-theme="dark"] .rc-standby .sb-head,html[data-theme="dark"] .sb-facts,html[data-theme="dark"] .rc-standby p{color:#f0d9a4}
+html[data-theme="dark"] .rc-carry{background:#3d1d1d;color:#ffc2bd}html[data-theme="dark"] .rc.is-standby .rc-state.sb{background:#4a3612;color:#ffd58a}html[data-theme="dark"] .rc.is-carrying .rc-state.carry{background:#3d1d1d;color:#ffc2bd}
 .rc-stat{background:#f6f9fc;border-radius:12px;padding:.45rem .6rem;min-width:0}
 .rc-stat b{display:block;font-size:1.05rem;font-weight:850;line-height:1.15;font-variant-numeric:tabular-nums}
 .rc-stat span{display:block;font-size:.68rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -109,14 +123,17 @@ html[data-theme="dark"] .rc-error{background:#3a2a17;color:#f2b46f}
       <div class="panel-head"><div><h3>Connected infrastructure</h3><p>Each router clearly shows whether it is managed through TapTap Link or Direct API.</p></div><div class="d-flex gap-2"><a href="{% url 'router_twins' %}" class="btn btn-sm btn-outline-primary" title="Move to a new router, or keep a standby that has everything"><i class="bi bi-copy"></i> Migrate &amp; twins</a><a href="{% url 'router_schedules' %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-calendar2-check"></i> Schedules</a><a href="{% url 'router_inventory' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-database-check"></i> Inventory</a><a href="{% url 'topology' %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-diagram-3"></i> Topology</a></div></div>
       <div class="router-list-scroll scroll-list">
       {% for r in routers %}
-      <article class="rc{% if r.status == 'Online' %} is-on{% endif %}" data-router-card="{{ r.id }}">
+      {% twin_role r as tr %}
+      <article class="rc{% if r.status == 'Online' %} is-on{% endif %}{% if tr.box_led and tr.role == 'standby' %}{% if tr.failover %} is-carrying{% else %} is-standby{% endif %}{% endif %}" data-router-card="{{ r.id }}">
         <div class="rc-top">
           <div class="rc-ico" aria-hidden="true"><i class="bi bi-router"></i><span class="rc-ring"></span></div>
           <div class="rc-id">
             <div class="rc-name-row">
               <h4 class="rc-name" title="{{ r.name }}">{{ r.name }}</h4>
-              <span class="rc-state"><i></i>{{ r.status }}</span>
-              <span class="router-sync-pill {% if r.latest_sync_job.is_active %}active{% elif r.latest_sync_job.status == 'success' %}success{% elif r.latest_sync_job.status == 'failed' %}failed{% endif %}" id="routerSyncPill{{ r.id }}">{% if r.latest_sync_job %}{{ r.latest_sync_job.get_status_display }} {{ r.latest_sync_job.progress }}%{% else %}Ready{% endif %}</span>
+              {% if tr.box_led and tr.role == 'standby' and not tr.failover %}<span class="rc-state sb" title="Standing by for {{ tr.other }}: it takes over by itself when {{ tr.other }} stops answering"><i></i>Standby{% if r.status != 'Online' %} · {{ r.status }}{% endif %}</span>
+              {% elif tr.box_led and tr.role == 'standby' %}<span class="rc-state carry"><i></i>Carrying {{ tr.other }}</span>
+              {% else %}<span class="rc-state"><i></i>{{ r.status }}</span>{% endif %}
+              {% if not tr.box_led or tr.role != 'standby' or tr.failover %}<span class="router-sync-pill {% if r.latest_sync_job.is_active %}active{% elif r.latest_sync_job.status == 'success' %}success{% elif r.latest_sync_job.status == 'failed' %}failed{% endif %}" id="routerSyncPill{{ r.id }}">{% if r.latest_sync_job %}{{ r.latest_sync_job.get_status_display }} {{ r.latest_sync_job.progress }}%{% else %}Ready{% endif %}</span>{% endif %}
             </div>
             <div class="rc-sub">
               {% if r.connection_mode == 'agent' %}<i class="bi bi-link-45deg"></i> TapTap Link{% if r.agent.board %}<span class="rc-dot">•</span>{{ r.agent.board }}{% endif %}{% if r.agent.ros_version %}<span class="rc-dot">•</span>RouterOS {{ r.agent.ros_version }}{% endif %}
@@ -124,7 +141,7 @@ html[data-theme="dark"] .rc-error{background:#3a2a17;color:#f2b46f}
             </div>
           </div>
           <div class="rc-act">
-            <form method="post" action="{% url 'router_sync' r.id %}">{% csrf_token %}<button class="btn btn-sm btn-primary router-sync-button" data-router-id="{{ r.id }}" {% if not sync_schema_ready or r.latest_sync_job.is_active %}disabled{% endif %}><i class="bi bi-arrow-repeat"></i> <span>{% if r.latest_sync_job.is_active %}Syncing…{% else %}Sync{% endif %}</span></button></form>
+            {% if not tr.box_led or tr.role != 'standby' or tr.failover %}<form method="post" action="{% url 'router_sync' r.id %}">{% csrf_token %}<button class="btn btn-sm btn-primary router-sync-button" data-router-id="{{ r.id }}" {% if not sync_schema_ready or r.latest_sync_job.is_active %}disabled{% endif %}><i class="bi bi-arrow-repeat"></i> <span>{% if r.latest_sync_job.is_active %}Syncing…{% else %}Sync{% endif %}</span></button></form>{% endif %}
             <a class="btn btn-sm btn-outline-primary" href="{% url 'router_test' r.id %}" title="Test the connection"><i class="bi bi-activity"></i><span class="rc-lbl"> Test</span></a>
             <div class="dropdown">
               <button class="btn btn-sm btn-light rc-more" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="More for {{ r.name }}"><i class="bi bi-three-dots"></i></button>
@@ -150,6 +167,19 @@ html[data-theme="dark"] .rc-error{background:#3a2a17;color:#f2b46f}
             </div>
           </div>
         </div>
+        {% if tr.box_led and tr.role == 'standby' and not tr.failover %}{% with w=tr.watch %}
+        <div class="rc-standby">
+          <div class="sb-head"><i class="bi bi-shield-check"></i> Ready to take over from <b>{{ tr.other }}</b></div>
+          <div class="sb-facts">
+            <span><i class="bi bi-heart-pulse"></i> {% if w.heard_ago is None %}not heard yet{% else %}heard {% if w.heard_ago < 90 %}{{ w.heard_ago }} s{% else %}{% widthratio w.heard_ago 60 1 %} min{% endif %} ago{% endif %}</span>
+            <span><i class="bi bi-ticket-perforated"></i> {{ tr.copies }} of {{ tr.other }}'s vouchers here, {% if w.copies_on %}<b class="text-danger">switched on</b>{% else %}switched off{% endif %}</span>
+            <span><i class="bi bi-stopwatch"></i> takes over about {{ w.after }} s after {{ tr.other }} goes quiet{% if w.reflex %} · also by itself{% endif %}</span>
+          </div>
+          <p>{{ tr.other }} answers every login. TapTap doesn't sync {{ r.name }}, list it for vouchers or count its data until it takes over.</p>
+        </div>
+        {% endwith %}{% else %}
+        {% if tr.box_led and tr.role == 'standby' and tr.failover %}<div class="rc-carry"><i class="bi bi-life-preserver"></i> <b>{{ r.name }} carries {{ tr.other }}'s customers</b>{% if tr.watch.since %} since {{ tr.watch.since|date:"H:i" }}{% endif %} — {{ tr.other }} is not answering. {% if tr.watch.kind == 'handing_back' %}{{ tr.watch.label }}.{% else %}It goes back by itself a minute after {{ tr.other }} answers again.{% endif %}</div>{% endif %}
+        {% if tr.box_led and tr.role == 'main' and tr.failover %}<div class="rc-carry"><i class="bi bi-life-preserver"></i> {{ r.name }} is not answering — <b>{{ tr.other }}</b> carries its customers{% if tr.watch.kind == 'handing_back' %} · {{ tr.watch.label|lower }}{% endif %}.</div>{% endif %}
         <div class="rc-stats">
           <div class="rc-stat{% if r.people_online %} hot{% endif %}"><b>{% if r.people_online is None %}—{% else %}{{ r.people_online }}{% endif %}</b><span><i class="bi bi-wifi"></i> online now</span></div>
           <div class="rc-stat"><b>{{ r.hotspot_user_count }}</b><span><i class="bi bi-ticket-perforated"></i> users</span></div>
@@ -157,7 +187,8 @@ html[data-theme="dark"] .rc-error{background:#3a2a17;color:#f2b46f}
           <div class="rc-stat"><b>{{ r.binding_count }}</b><span><i class="bi bi-shield-lock"></i> bindings</span></div>
           <div class="rc-stat"><b>{{ r.online_neighbor_count }}</b><span><i class="bi bi-broadcast-pin"></i> neighbors</span></div>
         </div>
-        {% with L=r.sync_load %}{% if L %}
+        {% endif %}
+        {% with L=r.sync_load %}{% if L and not tr.box_led or L and tr.role != 'standby' or L and tr.failover %}
         <div class="rc-load" title="TapTap keeps each voucher's time and ends it on time itself, so it corrects the router's time limit at 50 % and 75 % of a voucher — at once only when the router would cut a customer early. Light syncs leave the router free for voucher changes.">
           <i class="bi bi-feather"></i>
           <span>{% if not L.link %}Voucher table read {% if L.every %}every <b>{% if L.every >= 60 %}{% widthratio L.every 60 1 %} min{% else %}{{ L.every }} s{% endif %}</b>{% else %}at every live check{% endif %}{% if L.size %} · {{ L.size }} user{{ L.size|pluralize }}{% endif %}{% if L.took is not None %} · last read {{ L.took }} s{% endif %}{% if L.slow %} · <b class="text-warning">router slow to answer — TapTap reads less</b>{% endif %} · {% endif %}voucher time checked at 50 % &amp; 75 %{% if L.time.checkpoint or L.time.urgent %} · today <b>{{ L.time.checkpoint }}</b> checkpoint fix{{ L.time.checkpoint|pluralize:"es" }}{% if L.time.urgent %}, <b>{{ L.time.urgent }}</b> urgent{% endif %}{% endif %}{% if L.time.wait %} · <b>{{ L.time.wait }}</b> left alone till their checkpoint{% endif %}</span>
@@ -170,14 +201,14 @@ html[data-theme="dark"] .rc-error{background:#3a2a17;color:#f2b46f}
             <a class="rc-chip" href="{% url 'router_control' r.id %}"><i class="bi bi-sliders"></i> Control</a>
           {% endif %}
           <a class="rc-chip" href="{% url 'config_studio' r.id %}" title="Build this router's configuration from tiles, test it on a virtual router, then deploy"><i class="bi bi-grid-1x2"></i> Studio</a>
-          {% twin_role r as tr %}{% if tr %}<a class="rc-chip link" href="{% url 'router_twin_detail' tr.pk %}" title="Router twins"><i class="bi {% if tr.failover %}bi-life-preserver{% else %}bi-copy{% endif %}"></i> {% if tr.role == 'main' %}Standby: {{ tr.other }}{% else %}Standby of {{ tr.other }}{% endif %}</a>{% endif %}
+          {% if tr %}<a class="rc-chip link{% if tr.box_led and tr.role == 'standby' and not tr.failover %} sb{% endif %}" href="{% url 'router_twin_detail' tr.pk %}" title="Router twins"><i class="bi {% if tr.failover %}bi-life-preserver{% else %}bi-copy{% endif %}"></i> {% if tr.role == 'main' %}Standby: {{ tr.other }}{% else %}Standby of {{ tr.other }}{% endif %}</a>{% endif %}
           {% with s=r.next_schedule %}
           <a class="rc-chip sched{% if s %} set{% if s.action == 'shutdown' %} off{% endif %}{% endif %}" href="{% url 'router_schedules' %}?router={{ r.id }}" title="Restart or shut down on a timetable">
             {% if s %}<i class="bi {% if s.action == 'shutdown' %}bi-power{% else %}bi-bootstrap-reboot{% endif %}"></i> {{ s.get_action_display }} · {{ s.next_at|date:"D H:i" }}
             {% else %}<i class="bi bi-calendar-plus"></i> Add a schedule{% endif %}
           </a>
           {% endwith %}
-          {% with c=r.sync_ctl %}{% if c %}<a class="rc-chip syncc {{ c.mode }}" href="{% url 'sync_control' r.id %}" title="Sync control: when and how TapTap syncs {{ r.name }}{% if c.gentle %} (gentle pace){% endif %}"><i class="bi bi-sliders2-vertical"></i> Sync: {{ c.text }}{% if c.gentle %} · gentle{% endif %}{% if c.held %}<em>{{ c.held }} waiting</em>{% endif %}</a>{% endif %}{% endwith %}
+          {% with c=r.sync_ctl %}{% if c and not tr.box_led or c and tr.role != 'standby' or c and tr.failover %}<a class="rc-chip syncc {{ c.mode }}" href="{% url 'sync_control' r.id %}" title="Sync control: when and how TapTap syncs {{ r.name }}{% if c.gentle %} (gentle pace){% endif %}"><i class="bi bi-sliders2-vertical"></i> Sync: {{ c.text }}{% if c.gentle %} · gentle{% endif %}{% if c.held %}<em>{{ c.held }} waiting</em>{% endif %}</a>{% endif %}{% endwith %}
           <a class="rc-chip" href="{% url 'network_tools' %}?router={{ r.id }}"><i class="bi bi-speedometer2"></i> Tools</a>
         </div>
         {% if r.last_error %}<div class="rc-error"><i class="bi bi-exclamation-triangle"></i> {{ r.last_error|truncatechars:140 }}</div>{% endif %}

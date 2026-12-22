@@ -6,7 +6,7 @@
   <form method="post" action="{% url 'vouchers_to_router' %}" class="d-flex flex-wrap gap-2 align-items-center">
     <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ next }}">
     {% if batch %}<input type="hidden" name="batch" value="{{ batch }}">{% else %}<input type="hidden" name="codes" value="{{ codes }}">{% endif %}
-    <select name="router" class="form-select form-select-sm" style="width:auto" required aria-label="Router">{% if routers|length > 1 %}<option value="">Choose router…</option>{% endif %}{% for r in routers %}<option value="{{ r.pk }}">{{ r.name }}{% if r.connection_mode == 'agent' %} (TapTap Link){% endif %}{% twin_note r %}</option>{% endfor %}</select>
+    <select name="router" class="form-select form-select-sm" style="width:auto" required aria-label="Router">{% if routers|for_vouchers|length > 1 %}<option value="">Choose router…</option>{% endif %}{% for r in routers|for_vouchers %}<option value="{{ r.pk }}">{{ r.name }}{% if r.connection_mode == 'agent' %} (TapTap Link){% endif %}{% twin_note r %}</option>{% endfor %}</select>
     <button class="btn btn-sm btn-primary text-nowrap"><i class="bi bi-router"></i> Put on router</button>
     <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-fit-ask="{{ ask }}" title="Let Fit suggest a router and get it ready for you"><i class="bi bi-stars"></i> Ask Fit</button>
   </form>

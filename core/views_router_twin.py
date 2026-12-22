@@ -130,7 +130,16 @@ def twin_detail(request, pk):
         'to_clean': len((t.to_clean or {}).get('codes') or []),
         'own': t.standby.vouchers.filter(status__in=('active', 'disabled')).count(),
         'problems': t.items.exclude(status__in=('sent', 'queued')).order_by('kind', 'key')[:40],
-        'primary_link': tw.on_link(t.primary), 'standby_link': tw.on_link(t.standby)})
+        'primary_link': tw.on_link(t.primary), 'standby_link': tw.on_link(t.standby), 'watch': _watch(t)})
+
+
+def _watch(t):
+    """A standby for an EasyHotSpot box (core/twin_watch.py): its state for the page."""
+    from . import twin_watch as tww
+    try:
+        return tww.state(t)
+    except Exception:
+        return {'kind': ''}
 
 
 @login_required
@@ -142,6 +151,7 @@ def twin_state(request, pk):
                          'primary': {'name': t.primary.name, 'status': t.primary.status, 'online': tw.online(t.primary)},
                          'standby': {'name': t.standby.name, 'status': t.standby.status, 'online': tw.online(t.standby)},
                          'paused': t.paused, 'failover': bool(t.failover_since), 'cold': tw.cold(t),
+                         'watch': {k: v for k, v in _watch(t).items() if k in ('kind', 'label', 'copies_on', 'silent', 'after')},
                          'last_mirror_at': t.last_mirror_at.isoformat() if t.last_mirror_at else None, 'last_error': t.last_error,
                          'events': [{'kind': e.kind, 'label': e.get_kind_display(), 'detail': e.detail, 'at': e.started_at.isoformat(),
                                      'ended': e.ended_at.isoformat() if e.ended_at else None, 'activated': e.activated}

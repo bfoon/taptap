@@ -307,9 +307,24 @@ def lines(router, rows, setup=None):
         addrs.setdefault(_s(a.get('actual-interface') or a.get('interface')), []).append(_s(a.get('address')))
     link_iface, link_ok = link_line_of(rows)
     out, seen = [], set()
+    # the port the hotspot runs on is where the customers are, never an internet line — unless a default route
+    # really leaves through it. A line left in the design (or a port marked WAN by mistake) showed up as
+    # "customers (hotspot) · STATIC · out of use" next to the real lines (TapTap K, 22 Dec 2026).
+    hs_ifaces = {_s(h.get('interface')) for h in rows('/ip/hotspot') if not _yes(h.get('disabled'))}
+
+    def customers_port(iface):
+        if iface not in hs_ifaces:
+            return False
+        try:
+            _c, defaults, _p = doc.line_routes(rows, iface)
+            return not any(not _yes(r.get('disabled')) for r in defaults)
+        except Exception:
+            return True
 
     def add(iface, kind, client=None, gateway=''):
         if not iface or iface in seen:
+            return
+        if kind == 'static' and customers_port(iface):
             return
         seen.add(iface)
         client = client or {}

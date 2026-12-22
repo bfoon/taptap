@@ -4,6 +4,12 @@
 {% block content %}
 <div class="wan-now"><span class="pill" id="nowMethod">{{ current.method|default:'Checking…' }}</span><p id="nowDesc">{{ current.description|default:'Reading how this router reaches the internet right now.' }}</p>
   <a class="btn btn-sm btn-light" href="{% url 'router_control' router.id %}"><i class="bi bi-sliders"></i> Router control</a></div>
+{% if via_box %}<div class="alert {% if via_box.carrying %}alert-danger{% else %}alert-warning{% endif %} d-flex gap-2 align-items-start py-2 small" role="status">
+  <i class="bi {% if via_box.carrying %}bi-life-preserver{% else %}bi-diagram-2{% endif %} fs-5"></i>
+  <div>{% if via_box.carrying %}<b>{{ router.name }} carries {{ via_box.box }}'s customers.</b> {{ via_box.box }} is not answering, so the changes you make here go to {{ router.name }} directly.
+  {% elif via_box.direct %}<b>{{ router.name }} stands by for {{ via_box.box }}.</b> {{ via_box.box }} does not manage {{ router.name }} yet, so changes you make here go to {{ router.name }} itself. Add {{ router.name }} under MikroTik routers on {{ via_box.box }} and they are handed to {{ via_box.box }} from then on.
+  {% else %}<b>{% if via_box.standby %}{{ router.name }} stands by for {{ via_box.box }}.{% else %}{{ via_box.box }} manages {{ router.name }}.{% endif %}</b> Every change you make here is handed to {{ via_box.box }}, which applies it to {{ router.name }} and keeps a version before and after — it may ask its owner first.{% endif %}</div>
+</div>{% endif %}
 <div id="banner"></div>
 
 {# Speed & main line: each line's speed, TapTap ↔ router, which line is main — by hand or automatic (core/line_speed.py) #}

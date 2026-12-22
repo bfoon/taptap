@@ -1,7 +1,7 @@
 {% extends 'core/base.html' %}{% load static %}
 {% block title %}{{ twin.primary.name }} ⇄ {{ twin.standby.name }} — Router twins{% endblock %}
 {% block heading %}Router twins{% endblock %}
-{% block extra_head %}<link href="{% static 'router_twin/twin.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block extra_head %}<link href="{% static 'router_twin/twin.css' %}?v=2" rel="stylesheet">{% endblock %}
 {% block content %}
 <nav class="tw-tabs"><a href="{% url 'router_twins' %}?tab=twins"><i class="bi bi-arrow-left"></i> All twins</a><a href="{% url 'router_twins' %}?tab=migrate&source={{ twin.primary_id }}&target={{ twin.standby_id }}"><i class="bi bi-arrow-left-right"></i> Migrate</a></nav>
 
@@ -12,7 +12,20 @@
       <i class="bi bi-arrow-left-right"></i>
       <span class="tw-node{% if twin.standby.status == 'Online' %} on{% endif %}" id="nodeStandby"><i class="bi bi-router"></i> {{ twin.standby.name }} <em>standby · {% if standby_link %}TapTap Link{% else %}API{% endif %}</em></span>
     </div>
-    {% if cold %}
+    {% if watch.kind %}
+      <div class="tw-flow" role="list" aria-label="How {{ twin.standby.name }} stands by">
+        <span class="{% if watch.kind == 'standby' %}now{% endif %}" role="listitem"><i class="bi bi-shield-check"></i> Standing by<em>{{ twin.primary.name }} answers every login</em></span>
+        <span class="{% if watch.kind == 'carrying' %}now bad{% endif %}" role="listitem"><i class="bi bi-life-preserver"></i> Carrying<em>after about {{ watch.after }} s of silence</em></span>
+        <span class="{% if watch.kind == 'handing_back' %}now{% endif %}" role="listitem"><i class="bi bi-arrow-return-left"></i> Handing back<em>after {{ watch.handback }} s of answers</em></span>
+      </div>
+      {% if watch.kind == 'standby' %}
+      <h2 id="verdict"><i class="bi bi-shield-check"></i> {{ twin.standby.name }} is standing by for {{ twin.primary.name }}</h2>
+      <p>{{ twin.primary.name }} is the main router: it answers every login and holds the vouchers. {{ twin.standby.name }} keeps {{ ready.kinds.user.ready }} of {{ ready.kinds.user.total }} of them <b>{% if watch.copies_on %}switched on — they go off at its next check-in{% else %}switched off{% endif %}</b>, so nobody logs in there by mistake. TapTap only hears {{ twin.standby.name }}{% if watch.heard_ago is not None %} (last {{ watch.heard_ago }} s ago){% endif %} and copies to it — no sync, no data, not offered when you make vouchers. If {{ twin.primary.name }} goes quiet for about {{ watch.after }} s, {{ twin.standby.name }} switches them on and carries the customers{% if watch.reflex %}; it also does that by itself if it cannot reach {{ twin.primary.name }} for 30 s{% endif %}.</p>
+      {% else %}
+      <h2 id="verdict"><i class="bi bi-life-preserver"></i> {{ twin.standby.name }} carries {{ twin.primary.name }}'s customers</h2>
+      <p>{% if open_event %}{{ open_event.detail }} {{ open_event.activated }} voucher(s) started on {{ twin.standby.name }} so far. {% endif %}{% if watch.kind == 'handing_back' %}{{ twin.primary.name }} answers again — {{ watch.label|lower }}.{% else %}{{ twin.primary.name }} has not answered for {{ watch.silent }} s. It gets the customers back by itself after it has answered for a minute.{% endif %}</p>
+      {% endif %}
+    {% elif cold %}
       {% if open_event and open_event.kind == 'main_down' %}
       <h2><i class="bi bi-exclamation-triangle"></i> {{ twin.primary.name }} is down — {{ twin.standby.name }} waits for your switch</h2>
       {% else %}
@@ -91,7 +104,13 @@
     {% endif %}
     <div class="tw-card mt-3">
       <h3><i class="bi bi-signpost-2"></i> When {{ twin.primary.name }} stops</h3>
-      {% if cold %}
+      {% if watch.kind %}
+      <ol class="tw-steps mt-2">
+        <li><span>{{ twin.primary.name }} stops answering. Customers already online stay online.</span></li>
+        <li><span>After about {{ watch.after }} s TapTap switches {{ twin.primary.name }}'s vouchers on at {{ twin.standby.name }} — one command, straight to it{% if watch.reflex %} — and {{ twin.standby.name }} does the same by itself after 30 s without an answer{% endif %}. New logins work there; vouchers that start there are counted.</span></li>
+        <li><span>When {{ twin.primary.name }} has answered for {{ watch.handback }} s, the vouchers go off at {{ twin.standby.name }} again and every new login goes to {{ twin.primary.name }}. You are told at each step.</span></li>
+      </ol>
+      {% elif cold %}
       <ol class="tw-steps mt-2">
         <li><span>TapTap tells you {{ twin.primary.name }} is down. Nothing moves by itself.</span></li>
         <li><span>Press <b>Switch</b> below: {{ twin.primary.name }}'s vouchers and members move to {{ twin.standby.name }} with the time they have left.</span></li>

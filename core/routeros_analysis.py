@@ -337,10 +337,16 @@ def analyze_wan(routes=None, mangle=None, bonding=None, routing_tables=None, rou
     routes = [dict(r) for r in routes or []]
     # Lines whose default routes are switched off by the Internet Doctor or by the owner ("out of use").
     held = {}
+    # the ports the hotspot runs on: the customers' side. A line "held" or "declared" there is a leftover, not an
+    # internet line (it showed as "customers (hotspot) · out of use"); a default route that really leaves through it
+    # is still shown.
+    hs_ports = {str(g(h, 'interface')) for h in hotspot_servers or [] if not truthy(g(h, 'disabled', default='no'))} - {''}
     for r in routes:
         m = HELD_RE.search(str(g(r, 'comment')))
-        if m and truthy(g(r, 'disabled', default='no')) and str(g(r, 'dst-address')) in DEFAULT_DST:
+        if m and truthy(g(r, 'disabled', default='no')) and str(g(r, 'dst-address')) in DEFAULT_DST \
+                and m.group(2) not in hs_ports:
             held[m.group(2)] = m.group(1)
+    declared_wans = [x for x in (declared_wans or []) if _strip(x) not in hs_ports]
     mangle = [dict(r) for r in mangle or [] if not truthy(g(r, 'disabled', default='no'))]
     bonding = [dict(r) for r in bonding or [] if not truthy(g(r, 'disabled', default='no'))]
     routing_tables = [dict(r) for r in routing_tables or []]

@@ -642,6 +642,11 @@ def watch_all():
             check_offline_agents()
         except Exception as exc:
             logger.info('link heartbeat check: %s', exc)
+        try:   # standbys for EasyHotSpot boxes: take over / hand back (core/twin_watch.py)
+            from .twin_watch import tick as twin_tick
+            twin_tick()
+        except Exception as exc:
+            logger.info('twin watch: %s', exc)
         if cache.add('tt:link:settle-stalled', 1, 60):
             try:
                 from .agent_inventory import settle_stalled_jobs

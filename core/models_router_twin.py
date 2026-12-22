@@ -28,6 +28,14 @@ class RouterTwin(models.Model):
                                           'the old main router (offline then)')
     paused = models.BooleanField(default=False)
     failover_since = models.DateTimeField(null=True, blank=True)
+    # a standby for an EasyHotSpot box (core/twin_watch.py): its copies stay switched off while the box answers
+    copies_on = models.BooleanField(null=True, blank=True,
+                                    help_text="What TapTap last told the standby: its copies of the main router's "
+                                              "vouchers switched on (True) or off (False); None = never told")
+    back_since = models.DateTimeField(null=True, blank=True,
+                                      help_text='The box has answered again since then (it is handed back after a minute)')
+    reflex_version = models.PositiveSmallIntegerField(default=0,
+                                                      help_text="The standby's own watch script TapTap installed (0 = none)")
     last_mirror_at = models.DateTimeField(null=True, blank=True)
     last_error = models.CharField(max_length=300, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
