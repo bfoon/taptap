@@ -509,6 +509,13 @@ def _users(router, rows, now):
             summary['code_logins_repaired'] = fixed
     except Exception as exc:
         summary['errors'].append(f'Could not queue the login repair of changed voucher codes: {exc}')
+    try:   # an EasyHotSpot box: its time for TapTap's vouchers and members must be TapTap's (core/ehs_clock.py)
+        from .ehs_clock import correct_rows
+        fixed = correct_rows(router, [_clean(r) for r in rows])
+        if fixed:
+            summary['ehs_times_corrected'] = fixed
+    except Exception as exc:
+        summary['errors'].append(f'Could not queue the time correction for the EasyHotSpot box: {exc}')
     if binned_seen:
         try:
             heal(router, binned_seen)

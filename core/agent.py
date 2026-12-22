@@ -44,14 +44,14 @@ SAFE_KINDS = {
     'binding_remove', 'limit', 'unlimit', 'reboot', 'shutdown', 'backup', 'inventory_piece', 'self_update', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
     'binding_upsert', 'security_fix', 'bridge_port', 'wan_dhcp_nat', 'hotspot_user_extend', 'portal_install', 'portal_reset',
     'hotspot_users_limit', 'hotspot_users_time', 'speed_queues', 'admin_password', 'port_blink', 'protection', 'site_probe', 'nettest', 'cleanup', 'filecopy', 'restore', 'online_signin', 'clock', 'member_profiles', 'fit_router_op', 'voucher_unstick',
-    'ehs_designs', 'hotspot_users_plan',
+    'ehs_designs', 'hotspot_users_plan', 'member_passwords', 'ehs_times',
 }
 # Delivery order for queued commands: anything about vouchers first (a customer is waiting), then the rest,
 # and the pieces of a full inventory sync last — 61 of them must never hold up a voucher.
 VOUCHER_KINDS = ('hotspot_users', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename',
                  'hotspot_users_repass', 'hotspot_users_disable', 'hotspot_user_extend', 'hotspot_user_mac', 'hotspot_mac_unlock_all',
                  'hotspot_kick', 'disconnect', 'hotspot_users_limit', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
-                 'voucher_unstick', 'hotspot_profile_set', 'hotspot_users_plan')
+                 'voucher_unstick', 'hotspot_profile_set', 'hotspot_users_plan', 'member_passwords', 'ehs_times')
 
 
 def delivery_order(others_first=False):
@@ -784,6 +784,14 @@ def command_body(cmd):
             more = []
         if more:
             body = (body if body and body != ':nothing' else ':nothing') + '; ' + '; '.join(more)
+    try:   # an EasyHotSpot box keeps TapTap's clock: the exact end of each voucher and member (core/ehs_clock.py)
+        from .ehs_clock import CLOCK_KINDS, clock_lines
+        clock = clock_lines(cmd) if k in CLOCK_KINDS else []
+    except Exception:
+        logger.info('box clock lines for %s', getattr(cmd, 'router', None), exc_info=True)
+        clock = []
+    if clock:
+        body = (body if body and body != ':nothing' else ':nothing') + '; ' + '; '.join(clock)
     if k in PROFILE_KINDS:
         try:
             from .sticky import member_profile_lines
@@ -800,6 +808,12 @@ def _catalogue_body(cmd):
     if k == 'fit_router_op':
         from .fit_router import link_body as fit_body, link_task_body
         return link_task_body(p) or fit_body(p)
+    if k == 'ehs_times':             # TapTap's time for customers on an EasyHotSpot box (core/ehs_clock.py)
+        from .ehs_clock import body as ehs_times_body
+        return ehs_times_body(p, rs)
+    if k == 'member_passwords':      # an EasyHotSpot box asked for members' passwords (core/ehs_members.py)
+        from .ehs_members import body as member_passwords_body
+        return member_passwords_body(p, rs)
     if k == 'member_profiles':
         from .sticky import member_profile_lines
         return '; '.join(member_profile_lines(p.get('names', []), cmd.router.business)) or ':nothing'
@@ -1196,6 +1210,12 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
         from .fit_router import link_task_body, validate as fit_validate
         if not link_task_body(params or {}):
             fit_validate(params or {})            # raises RouterOpError (a ValueError) when not allowed
+    if kind == 'ehs_times':
+        from .ehs_clock import validate as ehs_times_ok
+        ehs_times_ok(params)
+    if kind == 'member_passwords':
+        from .ehs_members import validate as member_passwords_ok
+        member_passwords_ok(params)
     if kind == 'member_profiles':
         from .sticky import is_member_profile
         names = (params or {}).get('names') or []
@@ -1673,6 +1693,16 @@ def handle_poll(agent, data, ip, url):
         note_heartbeat(router, data)
     except Exception as exc:
         logger.info('easyhotspot sync signal %s: %s', router, exc)
+    try:   # an EasyHotSpot box: the time it keeps for TapTap's customers is TapTap's (core/ehs_clock.py)
+        from .ehs_clock import note_heartbeat as clock_heartbeat
+        clock_heartbeat(router, data)
+    except Exception as exc:
+        logger.info('easyhotspot clock %s: %s', router, exc)
+    try:   # an EasyHotSpot box: members it has only hashed get their passwords again (core/ehs_members.py)
+        from .ehs_members import note_heartbeat as members_heartbeat
+        members_heartbeat(router, data)
+    except Exception as exc:
+        logger.info('easyhotspot member passwords %s: %s', router, exc)
     try:   # an EasyHotSpot box: what its customers see, and Voucher Studio designs it is missing (core/ehs_designs.py)
         from .ehs_designs import note_heartbeat as designs_heartbeat
         designs_heartbeat(router, data)
