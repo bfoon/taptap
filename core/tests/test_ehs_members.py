@@ -74,3 +74,32 @@ class MemberPasswords(TestCase):
                               '198.51.100.7', 'https://taptap.test')
         noted.assert_called_once()
         self.assertEqual(noted.call_args[0][1]['mpw'], 'ANNA7')
+
+
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'ehsmfx'}})
+class MemberRefresh(MemberPasswords):
+    """``mfx``: the box wants members in full (brought in from a router, two passwords, refused a moment ago)."""
+
+    def test_taptap_sends_each_member_whole(self):
+        RouterAgent.objects.filter(router=self.box).update(board='EasyHotSpot')
+        Voucher.objects.filter(pk=self.anna.pk).update(status='active', customer_name='Anna Bah',
+                                                       expires_at=timezone.now() + timedelta(days=20))
+        n = ehs_members.note_heartbeat(self.box, {'mfx': 'anna7,V1,nobody'})
+        self.assertEqual(n, 1)
+        cmd, = AgentCommand.objects.filter(router=self.box, kind='hotspot_users')
+        u, = cmd.params['users']
+        self.assertEqual((u['n'], u['pw'], u['dis'], u['c']), ('anna7', 's3cr"et$', False, 'TapTap member ANNA7 · Anna Bah'))
+        self.assertTrue(u['prof'])
+        body = agent.command_body(AgentCommand.objects.select_related('router').get(pk=cmd.pk))
+        self.assertIn('password="s3cr\\"et\\$"', body)
+        self.assertIn('comment="TapTap member ANNA7', body)                # a member on the box, not a code
+        self.assertIn('ehs-ends=', body)                                   # its exact end (core/ehs_clock.py)
+        self.assertEqual(ehs_members.note_heartbeat(self.box, {'mfx': 'anna7'}), 0)      # two minutes between
+        cache.delete(ehs_members.FULL_KEY.format(self.box.pk))
+        self.assertEqual(ehs_members.note_heartbeat(self.box, {'mfx': 'anna7'}), 0)      # ten per member
+
+    def test_an_expired_member_goes_off(self):
+        Voucher.objects.filter(pk=self.bob.pk).update(status='expired')
+        ehs_members.note_heartbeat(self.box, {'mfx': 'BOB8'})
+        u, = AgentCommand.objects.get(router=self.box, kind='hotspot_users').params['users']
+        self.assertTrue(u['dis'])
