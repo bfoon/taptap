@@ -185,6 +185,45 @@ class TakingOver(BoxBase):
         self.assertFalse(RouterTwinEvent.objects.filter(twin=t, kind='failover', ended_at__isnull=True).exists())
         self.assertTrue(tww.resting(Router.objects.get(pk=self.spare.pk)))
 
+    def spare_heard(self, at):
+        RouterAgent.objects.filter(router=self.spare).update(last_seen_at=at)
+        cache.delete(f'tt:link:heard:{self.spare.pk}')
+        return self.reload()
+
+    def test_a_blink_of_the_sites_internet_is_not_the_box_going_away(self):
+        # TapTap K, 23 Dec 2026: TapTap heard neither router for a moment; TapTap K checked in first when the line came
+        # back, the box looked silent for 40 s and TapTap K's copies went on — "router" sessions for hours.
+        t0 = timezone.now()
+        down = t0 - timedelta(seconds=50)                                 # both last heard when the line went down
+        RouterAgent.objects.filter(router=self.main).update(last_seen_at=down)
+        cache.delete(f'tt:link:heard:{self.main.pk}')
+        self.spare_heard(down)
+        tww.evaluate(self.twin, down)                                     # copies off first, all is well
+        self.assertEqual(tww.evaluate(self.twin, t0), '')                # 50 s later: TapTap hears neither
+        self.assertEqual(tww.box_silence(self.twin, t0), 0)
+        self.spare_heard(t0)                                              # the line is back: TapTap K checks in first
+        self.assertEqual(tww.evaluate(self.twin, t0), '')
+        self.assertIsNone(self.reload().failover_since)
+        self.assertFalse(self.reload().copies_on)
+        # … but a box that stays silent while TapTap K is heard is gone: counted from TapTap K's return
+        after, done, t = tww.handover_after(self.twin), '', t0
+        while not done and (t - t0).total_seconds() < after + 30:
+            t += timedelta(seconds=10)
+            self.spare_heard(t)
+            done = tww.evaluate(self.twin, t)
+            if not done:
+                self.assertLess((t - t0).total_seconds(), after)
+        self.assertEqual(done, 'took over')
+        self.assertTrue(self.reload().copies_on)
+
+    def test_the_box_silent_while_the_standby_is_heard_still_hands_over(self):
+        t0 = timezone.now()
+        tww.evaluate(self.reload(), t0)
+        RouterAgent.objects.filter(router=self.main).update(last_seen_at=t0 - timedelta(seconds=45))
+        cache.delete(f'tt:link:heard:{self.main.pk}')
+        self.spare_heard(t0 - timedelta(seconds=3))
+        self.assertEqual(tww.evaluate(self.twin, t0), 'took over')
+
     def test_the_box_coming_back_is_not_handed_back_at_once(self):
         tww.evaluate(self.reload())
         self.box_silent(50)

@@ -112,6 +112,49 @@ def silent_for(router, now=None):
     return ((now or timezone.now()) - h).total_seconds() if h else 10 ** 9
 
 
+STANDBY_GAP = 30                 # TapTap K checks in every 10 s while it stands by: this long unheard is a gap
+SB_SEEN = 'tt:twin:sbseen:{}'    # when TapTap K was last heard, as the watch saw it last time
+SB_BACK = 'tt:twin:sbback:{}'    # when TapTap K was heard again after a gap of its own
+
+
+def standby_gap(twin):
+    try:
+        every = int(twin.standby.agent.poll_seconds or 0)
+    except Exception:
+        every = 0
+    return max(STANDBY_GAP, 2 * every + 5)
+
+
+def box_silence(twin, now=None):
+    """How long the box has been silent *while TapTap could hear its standby* — the silence that means the box is gone.
+
+    TapTap K, 23 Dec 2026: customers on "router" sessions for hours. The site's internet (or TapTap itself) was away
+    for a moment; TapTap heard neither router. When the line came back TapTap K checked in first (every 10 s, the box
+    every 20 s), so the box looked silent for 40 s and TapTap switched TapTap K's copies on for the minute of the
+    hand-back. Everyone who logged in in that minute got a session TapTap K made itself.
+
+    Now: while TapTap doesn't hear TapTap K either, the box's silence doesn't count (TapTap K's own watch script pings
+    the box on the LAN and takes over by itself if it is really gone). After such a gap the box's silence is counted
+    from when TapTap K was heard again."""
+    now = now or timezone.now()
+    box = silent_for(twin.primary, now)
+    sb = heard(twin.standby)
+    if sb is None:
+        return box
+    gap = standby_gap(twin)
+    seen = cache.get(SB_SEEN.format(twin.pk))
+    if seen is not None and (sb - seen).total_seconds() > gap:
+        cache.set(SB_BACK.format(twin.pk), sb, 3600)
+    if seen is None or sb > seen:
+        cache.set(SB_SEEN.format(twin.pk), sb, 3600)
+    if (now - sb).total_seconds() > gap:
+        return 0                                        # TapTap hears neither: the line or TapTap, not the box
+    back = cache.get(SB_BACK.format(twin.pk))
+    if back is not None:
+        box = min(box, max(0, (now - back).total_seconds()))
+    return box
+
+
 def state(twin, now=None):
     """For pages: {'kind': 'standby'|'carrying'|'handing_back'|'', 'label', 'since', 'silent', 'copies_on', 'heard'}."""
     if not box_led(twin):
@@ -148,6 +191,7 @@ def evaluate(twin, now=None):
             arm(twin, False, why='asking again: the copies were left on', quiet=True, confirm=True)
         if twin.reflex_version < REFLEX_VERSION:
             install_reflex(twin)
+        silent = box_silence(twin, now)
         if silent >= handover_after(twin):
             take_over(twin, silent)
             return 'took over'
