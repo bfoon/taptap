@@ -65,7 +65,8 @@ class SosBlockTests(SimpleTestCase):
     def test_pages_load_the_new_renderer(self):
         tpl = Path(settings.BASE_DIR) / 'templates' / 'core' / 'studio'
         for name in ('portal_editor.html', 'portal_public.html', 'portal_list.html'):
-            self.assertIn("portal-render.js' %}?v=14", (tpl / name).read_text(encoding='utf-8'), name)
+            found = re.search(r"portal-render\.js' %\}\?v=(\d+)", (tpl / name).read_text(encoding='utf-8'))
+            self.assertTrue(found and int(found.group(1)) >= 14, name)     # 15: member login heal (core/member_heal.py)
 
     def test_the_safe_community_template(self):
         g = {t['key']: t for t in portal_gallery()}

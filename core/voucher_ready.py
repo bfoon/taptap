@@ -336,15 +336,19 @@ def classify(error):
         return 'radius'
     if 'already authorizing' in t or 'retry later' in t:
         return 'busy'
-    if 'session' in t:
-        return 'sessions'
+    if 'session' in t or 'already online' in t or 'already in use' in t:
+        return 'sessions'          # RouterOS "no more sessions are allowed for user"; a box: "already online on 2 device(s)"
     if 'mac' in t:
         return 'mac'
     return 'user'          # invalid username or password / disabled / uptime or traffic limit / anything else
 
 
-def heal(v, error, mac=''):
-    """The router refused a login TapTap allowed. Fix the cause; tell the page whether to try again."""
+def heal(v, error, mac='', fp='', proof=None, free=False):
+    """The router refused a login TapTap allowed. Fix the cause; tell the page whether to try again.
+    Members have their own heal (core/member_heal.py): password proof, device places, honest answers."""
+    if getattr(v, 'is_member', False):
+        from .member_heal import heal as member_heal
+        return member_heal(v, error, mac, fp=fp, proof=proof, free=free)
     from .voucher_fastlane import can_be_online
     if not can_be_online(v):
         return {'retry': False, 'message': 'This voucher cannot go online right now. Ask staff for help.'}
@@ -454,7 +458,9 @@ def portal_heal(request, slug):
     if not v or _throttled(f'tt:heal:v:{v.pk}', 4, 300):
         return _cors(JsonResponse({'retry': False}))
     try:
-        out = heal(v, str(data.get('error') or '')[:200], str(data.get('mac') or '')[:32])
+        proof = data.get('k') if isinstance(data.get('k'), dict) else None
+        out = heal(v, str(data.get('error') or '')[:200], str(data.get('mac') or '')[:32],
+                   fp=str(data.get('fp') or '')[:128], proof=proof, free=bool(data.get('free')))
     except Exception:
         logger.exception('login heal for %s', v.code)
         out = {'retry': False}

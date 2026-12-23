@@ -44,14 +44,15 @@ SAFE_KINDS = {
     'binding_remove', 'limit', 'unlimit', 'reboot', 'shutdown', 'backup', 'inventory_piece', 'self_update', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
     'binding_upsert', 'security_fix', 'bridge_port', 'wan_dhcp_nat', 'hotspot_user_extend', 'portal_install', 'portal_reset',
     'hotspot_users_limit', 'hotspot_users_time', 'speed_queues', 'admin_password', 'port_blink', 'protection', 'site_probe', 'nettest', 'cleanup', 'filecopy', 'restore', 'online_signin', 'clock', 'member_profiles', 'fit_router_op', 'voucher_unstick',
-    'ehs_designs', 'hotspot_users_plan', 'member_passwords', 'ehs_times',
+    'ehs_designs', 'hotspot_users_plan', 'member_passwords', 'ehs_times', 'hotspot_member_free',
 }
 # Delivery order for queued commands: anything about vouchers first (a customer is waiting), then the rest,
 # and the pieces of a full inventory sync last — 61 of them must never hold up a voucher.
 VOUCHER_KINDS = ('hotspot_users', 'hotspot_user_set', 'hotspot_user_remove', 'hotspot_users_remove', 'hotspot_user_rename',
                  'hotspot_users_repass', 'hotspot_users_disable', 'hotspot_user_extend', 'hotspot_user_mac', 'hotspot_mac_unlock_all',
                  'hotspot_kick', 'disconnect', 'hotspot_users_limit', 'hotspot_users_profile', 'hotspot_users_heal', 'hotspot_profile_remove',
-                 'voucher_unstick', 'hotspot_profile_set', 'hotspot_users_plan', 'member_passwords', 'ehs_times')
+                 'voucher_unstick', 'hotspot_profile_set', 'hotspot_users_plan', 'member_passwords', 'ehs_times',
+                 'hotspot_member_free')
 
 
 def delivery_order(others_first=False):
@@ -754,6 +755,39 @@ def _ack(url, cmd, status, check, result=''):
             f'on-error={{ :delay 3s }} }} }}')
 
 
+UNLIMITED_DEVICES_RE = re.compile(r'^taptap-unlimited-(\d+)-devices?(?:-|$)', re.I)
+
+
+def _plan_profile_set(prof):
+    """RouterOS line that gives an EXISTING Member Plan profile at least the plan's devices ('' = nothing to do).
+
+    hotspot_users only ever created a missing profile: a profile the router already had kept its old shared-users
+    for good. A Member Plan made for 1 device and later given 3 still let each member in on ONE device on the
+    router — the second phone got "no more sessions are allowed for user", the login page came back and the member
+    was told to type the password again, again and again. Member Plan profiles (taptap-member-plan-N,
+    taptap-unlimited-member-plan-N) belong to one TapTap plan, and taptap-unlimited-N-device(s) carries its number
+    in its name. The router's number is only ever raised here, never lowered, so no member loses a device place
+    because of this line. Voucher plan profiles keep their own route (core/plan_edit.py)."""
+    from .sticky import is_member_profile
+    name = str(prof.get('name') or '')
+    if not name or 'shared' not in prof:
+        return ''
+    member = is_member_profile(name)
+    unlimited = None if member else UNLIMITED_DEVICES_RE.match(name)
+    if not member and not unlimited:
+        return ''
+    try:
+        shared = max(1, int(unlimited.group(1) if unlimited else (prof.get('shared') or 1)))
+    except (TypeError, ValueError):
+        return ''
+    if shared <= 1:
+        return ''                      # every profile allows at least one device
+    q = rs(name)
+    return (f':do {{ :local ttP [/ip hotspot user profile find name={q}]; :if ([:len $ttP] > 0) do={{ '
+            f':if ([:tonum [/ip hotspot user profile get $ttP shared-users]] < {shared}) do={{ '
+            f'/ip hotspot user profile set $ttP shared-users={shared} }} }} }} on-error={{}}')
+
+
 PROFILE_KINDS = ('hotspot_users', 'hotspot_users_limit', 'hotspot_users_time', 'hotspot_users_heal', 'hotspot_users_profile', 'hotspot_user_profile',
                  'hotspot_users_plan')
 
@@ -890,6 +924,9 @@ def _catalogue_body(cmd):
         for prof in p.get('profiles', []):
             lines.append(f':if ([:len [/ip hotspot user profile find name={rs(prof["name"])}]] = 0) do={{ /ip hotspot user profile add name={rs(prof["name"])} '
                          f'shared-users={int(prof.get("shared") or 1)}' + (f' rate-limit={rs(prof["rate"])}' if prof.get('rate') else '') + ' }')
+            devs = _plan_profile_set(prof)
+            if devs:             # a Member Plan's devices also reach a profile the router already had
+                lines.append(devs)
             if p.get('sticky'):   # sticky sessions (see core/sticky.py)
                 lines.append(f'/ip hotspot user profile set [find name={rs(prof["name"])}] ' + ' '.join(f'{k}={rs(str(v))}' for k, v in p['sticky'].items()))
             if str(prof['name']).startswith('taptap-unlimited-'):   # no time limit may come from the profile
@@ -985,6 +1022,14 @@ def _catalogue_body(cmd):
         return (f':do {{ /ip hotspot active remove [find mac-address={m}] }} on-error={{}}; '
                 f':do {{ /ip hotspot cookie remove [find mac-address={m}] }} on-error={{}}; '
                 f':do {{ /ip hotspot host remove [find mac-address={m}] }} on-error={{}}')
+    if k == 'hotspot_member_free':
+        # A member proved the password on the login page and asked to use THIS phone (core/member_heal.py): every
+        # other session and login cookie of the account goes, this phone's MAC (when known) stays.
+        u, keep = rs(p['user']), rs(p.get('mac') or '')
+        return (f':foreach a in=[/ip hotspot active find where user={u}] do={{ :if ([/ip hotspot active get $a mac-address] != {keep}) '
+                f'do={{ :do {{ /ip hotspot active remove $a }} on-error={{}} }} }}; '
+                f':foreach c in=[/ip hotspot cookie find where user={u}] do={{ :if ([/ip hotspot cookie get $c mac-address] != {keep}) '
+                f'do={{ :do {{ /ip hotspot cookie remove $c }} on-error={{}} }} }}')
     if k == 'hotspot_kick':
         # Remove one foreign device from a locked voucher, keeping the locked devices online.
         return (f':do {{ /ip hotspot active remove [find user={rs(p["user"])} mac-address={rs(p["mac"])}] }} on-error={{}}; '
@@ -1371,6 +1416,11 @@ def queue(router, kind, params=None, label='', user=None, minutes=None):
             raise ValueError('Invalid MAC address.')
         if kind == 'hotspot_kick' and not NAME_RE.match(str((params or {}).get('user', ''))):
             raise ValueError('Invalid voucher.')
+    if kind == 'hotspot_member_free':
+        if not NAME_RE.match(str((params or {}).get('user', ''))):
+            raise ValueError('Invalid member.')
+        if (params or {}).get('mac') and not re.match(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$', str(params['mac'])):
+            raise ValueError('Invalid MAC address.')
     if kind == 'hotspot_sticky' and str((params or {}).get('keepalive', '2h')) not in ('none', '30m', '2h', '12h'):
         raise ValueError('Invalid keepalive.')
     if kind == 'hotspot_user_rename' and not NAME_RE.match(str((params or {}).get('new_name', ''))):

@@ -37,6 +37,20 @@
     '.tp-clk-acts .ghost{background:rgba(0,0,0,.06);color:inherit}';
 
   /* ---------- tiny helpers ---------- */
+  // A router refusal in words a customer understands (same rules as core/member_heal.explain).
+  function plainError(e) {
+    var raw = String(e == null ? '' : e).replace(/^\s+|\s+$/g, ''), t = raw.toLowerCase();
+    if (!t) return 'The Wi-Fi did not accept the login.';
+    if (/^[A-Z]/.test(raw) && /[.!]$/.test(raw)) return raw;
+    if (t.indexOf('radius') >= 0) return "The Wi-Fi's login server did not answer. Try again in a minute.";
+    if (t.indexOf('no more sessions') >= 0 || t.indexOf('session limit') >= 0 || t.indexOf('already online') >= 0) return 'This account is already online on the most devices its plan allows.';
+    if (t.indexOf('uptime') >= 0 && t.indexOf('limit') >= 0) return 'The Wi-Fi says the time on this account is used up.';
+    if ((t.indexOf('traffic') >= 0 || t.indexOf('bytes') >= 0) && t.indexOf('limit') >= 0) return 'The Wi-Fi says the data on this account is used up.';
+    if (t.indexOf('disabled') >= 0) return 'This account is switched off on the Wi-Fi.';
+    if (t.indexOf('mac') >= 0) return 'The Wi-Fi has this account locked to another device.';
+    if (t.indexOf('invalid username or password') >= 0 || t.indexOf('invalid password') >= 0 || t.indexOf('invalid user') >= 0) return 'The Wi-Fi did not accept this username and password.';
+    return 'The Wi-Fi said: "' + raw.slice(0, 120) + '".';
+  }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function h(tag, attrs, html) { var e = document.createElement(tag); if (attrs) for (var k in attrs) { if (k === 'class') e.className = attrs[k]; else if (k === 'style') e.style.cssText = attrs[k]; else e.setAttribute(k, attrs[k]); } if (html != null) e.innerHTML = html; return e; }
   function hexA(hex, a) { if (!hex || hex.charAt(0) !== '#') return hex; var n = hex.slice(1); if (n.length === 3) n = n.replace(/./g, '$&$&'); var r = parseInt(n.slice(0, 2), 16), g = parseInt(n.slice(2, 4), 16), b = parseInt(n.slice(4, 6), 16); return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')'; }
@@ -822,8 +836,29 @@
       if (mUser && ctx.mt && ctx.mt.error && remembered === 'member') setMode('member', false);
       // ---- Login guarantee (core/voucher_ready.py): TapTap puts the voucher on the router first. The page logs in the
       // moment the router has it (it asks TapTap every 2 s) instead of failing on a router that has not got it yet.
-      function remember(c, st, isMember) {
-        try { sessionStorage.setItem('tp-last', JSON.stringify({ c: c, t: (st && st.ready_token) || '', m: isMember ? 1 : 0, at: Date.now(), h: 0 })); } catch (e) {}
+      // Members: the password stays on this phone only for the automatic retry after a refusal (this tab only, 3 minutes
+      // at most, erased the moment the page reads it). TapTap gets a salted proof of it (core/member_heal.py), never the
+      // password itself.
+      function keepPw(c, pw) { try { sessionStorage.setItem('tp-mpw', JSON.stringify({ c: c, p: pw, at: Date.now() })); } catch (e) {} }
+      function takePw(c) {
+        var s = null; try { s = JSON.parse(sessionStorage.getItem('tp-mpw') || 'null'); sessionStorage.removeItem('tp-mpw'); } catch (e) {}
+        return (s && s.p && String(s.c).toUpperCase() === String(c).toUpperCase() && Date.now() - (s.at || 0) < 180000) ? String(s.p) : '';
+      }
+      function salt() {
+        var a = '', i;
+        try { var b = new Uint8Array(8); crypto.getRandomValues(b); for (i = 0; i < 8; i++) a += ('0' + b[i].toString(16)).slice(-2); }
+        catch (e) { for (i = 0; i < 16; i++) a += Math.floor(Math.random() * 16).toString(16); }
+        return a;
+      }
+      function remember(c, st, isMember, pw) {
+        try {
+          var prev = null, now = Date.now(); try { prev = JSON.parse(sessionStorage.getItem('tp-last') || 'null'); } catch (e) {}
+          // A member's fixes count per account, not per tap: typing the password again must not start the loop again.
+          var same = isMember && prev && prev.m && String(prev.c).toUpperCase() === String(c).toUpperCase() && now - (prev.w || prev.at || 0) < 180000;
+          var rec = { c: c, t: (st && st.ready_token) || '', m: isMember ? 1 : 0, at: now, h: same ? (prev.h || 0) : 0, w: same ? (prev.w || prev.at) : now };
+          if (isMember && pw) { var s = salt(); rec.k = { s: s, r: md5(s + pw) }; keepPw(c, pw); }
+          sessionStorage.setItem('tp-last', JSON.stringify(rec));
+        } catch (e) {}
       }
       function whenReady(st, go) {
         var left = Math.min(Math.max(0, +st.wait || 0), 45), token = st.ready_token, done = false, tm = null, pl = null;
@@ -869,7 +904,7 @@
             if (st.blocked) { btn.disabled = false; out.innerHTML = ''; showBlock(ctx, st, login); return; }
             // The real username (letter case) in every case — also after waiting (it used to log in with what was typed).
             var real = st.code || code;
-            remember(real, st, member);
+            remember(real, st, member, member ? mpw : '');
             // wait: TapTap is putting the voucher on the router, or clearing this voucher's old session there
             whenReady(st, function () { login(real); });
           }, function () { sendDevice(ctx, code); login(code); }, 4000);
@@ -892,7 +927,7 @@
           if (!d.success && security(d)) return;
           if (!d.success) { btn.disabled = false; say('err', esc(d.message || (member ? 'Username or password is wrong.' : 'That code was not recognised. Check it and try again.'))); reportOffer(root, code, (d.title ? d.title + ': ' : '') + (d.message || '')); return; }
           var real = d.code || code;
-          remember(real, d, member);
+          remember(real, d, member, member ? mpw : '');
           if (ctx.mt && ctx.mt.linkLoginOnly) {
             var go = function () { postForm(ctx.mt.linkLoginOnly, { username: real, password: passFor(real), dst: dst, popup: 'true' }); };
             say('ok', (member ? 'Welcome back, ' + esc(real) : 'Valid ' + esc(d.plan) + ' voucher') + ' — connecting…');
@@ -910,26 +945,60 @@
       // ---- Self-healing login: the router refused a code TapTap had allowed (its error is on this page). TapTap
       // fixes the cause (sends the voucher again, clears an old session or device pin) and the page tries once more by
       // itself — once per code every 3 minutes, so a real refusal is never retried in a loop.
+      // Members (core/member_heal.py): TapTap checks a proof of the password first and says what really happened —
+      // wrong password, all devices in use (with "sign out my other device"), or what it fixed. After a fix the page
+      // logs in by itself with the password typed a moment ago; it never says "fixed" and asks to type it again.
       (function autoHeal() {
-        if (!ctx.healUrl || !ctx.mt || !ctx.mt.error || !ctx.mt.linkLoginOnly || (ctx.mode !== 'mikrotik' && ctx.mode !== 'hosted')) return;
         var last = null; try { last = JSON.parse(sessionStorage.getItem('tp-last') || 'null'); } catch (e) {}
-        if (!last || !last.t || !last.c || Date.now() - (last.at || 0) > 180000 || (last.h || 0) >= 1) return;
+        var pw = takePw(last && last.m ? last.c : '');        // read once and erased at once, on every login page
+        if (!ctx.healUrl || !ctx.mt || !ctx.mt.error || !ctx.mt.linkLoginOnly || (ctx.mode !== 'mikrotik' && ctx.mode !== 'hosted')) return;
+        if (!last || !last.t || !last.c || Date.now() - (last.at || 0) > 180000) return;
         var u = String(ctx.mt.username || '');
         if (u && u.toUpperCase() !== String(last.c).toUpperCase()) return;
+        var member = !!last.m;
+        var showMember = function (c) { if (mUser) { setMode('member', false); mUser.value = c; } };
+        var plainly = function () { btn.disabled = false; showMember(last.c); say('err', esc(plainError(ctx.mt.error))); if (mPass) mPass.focus(); };
+        if ((last.h || 0) >= (member ? 2 : 1)) { if (member) plainly(); return; }     // fixed already, refused again: no loop
         last.h = (last.h || 0) + 1; try { sessionStorage.setItem('tp-last', JSON.stringify(last)); } catch (e) {}
-        btn.disabled = true; say('ok', 'The Wi-Fi did not take the login yet — fixing it for you…');
-        postJSON(ctx.healUrl, { t: last.t, error: ctx.mt.error, mac: ctx.mt.mac || '' }, function (r) {
-          if (!r || !r.retry) { btn.disabled = false; if (r && r.message) say('err', esc(r.message)); else out.innerHTML = ''; return; }
-          var real = r.code || last.c;
-          if (last.m) {      // members: the password is never kept on the phone — ask them to tap again
-            btn.disabled = false; if (mUser) { setMode('member', false); mUser.value = real; if (mPass) mPass.focus(); }
-            say('ok', 'Fixed. Type your password and tap the button again.'); return;
+        btn.disabled = true; say('ok', member ? 'The Wi-Fi did not take your login — checking why…' : 'The Wi-Fi did not take the login yet — fixing it for you…');
+        var fp = '';
+        if (member && !(ctx.settings && ctx.settings.collect_device === false)) { try { fp = deviceSignature().fp || ''; } catch (e) {} }
+        var ask = function (extra) {
+          var body = { t: last.t, error: ctx.mt.error, mac: ctx.mt.mac || '' };
+          if (member) { body.fp = fp; if (last.k) body.k = last.k; }
+          if (extra && extra.free) body.free = 1;
+          postJSON(ctx.healUrl, body, answer, function () { if (member) plainly(); else { btn.disabled = false; out.innerHTML = ''; } }, 6000);
+        };
+        var answer = function (r) {
+          if (!r || !r.retry) {
+            btn.disabled = false;
+            if (!member) { if (r && r.message) say('err', esc(r.message)); else out.innerHTML = ''; return; }
+            showMember(last.c);
+            say('err', esc((r && r.message) || plainError(ctx.mt.error)));
+            if (r && r.full && r.can_free && pw) {
+              out.insertAdjacentHTML('beforeend', '<button type="button" class="tp-btn outline tp-free"><span>Sign out my other device and connect here</span></button>');
+              var fb = out.querySelector('.tp-free');
+              fb.addEventListener('click', function () { fb.disabled = true; btn.disabled = true; say('ok', 'Signing out your other device…'); ask({ free: 1 }); });
+            } else if (mPass) { mPass.value = ''; mPass.focus(); }
+            return;
           }
-          whenReady({ wait: r.wait || 1, ready: r.ready === false ? false : undefined, ready_token: last.t, message: r.message || 'Fixing your connection…' }, function () {
-            var pw = real; if (ctx.mt.chapId) pw = md5(ctx.mt.chapId + pw + ctx.mt.chapChallenge);
-            postForm(ctx.mt.linkLoginOnly, { username: real, password: pw, dst: dstOf(cfg, ctx), popup: 'true' });
+          var real = r.code || last.c, msg = r.message || 'Fixing your connection…';
+          var st = { wait: r.wait || 1, ready: r.ready === false ? false : undefined, ready_token: last.t, message: msg };
+          if (member && !pw) {      // the password is not on this phone any more (another tab, or older than 3 minutes)
+            whenReady(st, function () {
+              btn.disabled = false; showMember(real); if (mPass) mPass.focus();
+              say('ok', esc(msg.replace(/\s*—\s*connecting…$/, '')) + '. Type your password and tap the button.');
+            });
+            return;
+          }
+          whenReady(st, function () {
+            var secret = member ? pw : real;
+            if (member) keepPw(real, pw);        // one more automatic try if the router still refuses, then it is erased
+            if (ctx.mt.chapId) secret = md5(ctx.mt.chapId + secret + ctx.mt.chapChallenge);
+            postForm(ctx.mt.linkLoginOnly, { username: real, password: secret, dst: dstOf(cfg, ctx), popup: 'true' });
           });
-        }, function () { btn.disabled = false; out.innerHTML = ''; }, 6000);
+        };
+        ask();
       })();
     });
   }
@@ -1312,6 +1381,7 @@
     if (ctx.mt && ctx.mt.error && ctx.mode === 'mikrotik') reportOffer(root, ctx.mt.username || '', ctx.mt.error, true);
     if (ctx.autoLogin && ctx.autoLogin.code && ctx.mode === 'hosted') autoLogin(root, ctx.autoLogin);
     if (ctx.kind === 'login') sendDevice(ctx, '');
+    else { try { sessionStorage.removeItem('tp-mpw'); } catch (e) {} }    // logged in (or logged out): no kept password
     if (ctx.mode === 'preview') {
       root.addEventListener('click', function (e) {
         var el = e.target.closest('[data-bid]'); if (!el) return;
