@@ -330,8 +330,14 @@ def _api_unpin(v):
         svc.close()
 
 
+QUEUE_HELP = ('The Wi-Fi router could not start your session: a speed queue left over from an earlier session is '
+              'stuck on it (a MikroTik fault). Ask the shop to restart the router.')
+
+
 def classify(error):
     t = str(error or '').lower()
+    if 'failed to add queue' in t or 'already have such name' in t:
+        return 'queue'             # RouterOS kept a speed queue of an ended session (EasyHotSpot stuck_queues.py)
     if 'radius' in t:
         return 'radius'
     if 'already authorizing' in t or 'retry later' in t:
@@ -343,6 +349,23 @@ def classify(error):
     return 'user'          # invalid username or password / disabled / uptime or traffic limit / anything else
 
 
+def queue_heal(v, error):
+    """The router said yes and then could not add the session's speed queue ("failed to add queue: already have
+    such name"). Nothing about the voucher or member is wrong: sending it again or resetting its time does nothing.
+    An EasyHotSpot box answering for the router lets the next try in without a speed limit (its stuck_queues.py), so
+    the page tries once more; after that it says what clears it: a restart of the router."""
+    key = f'tt:heal:queue:{v.pk}'
+    n = int(cache.get(key) or 0) + 1
+    cache.set(key, n, 600)
+    _note(v, f'Router could not start the session ("{str(error)[:70]}") — a stuck speed queue on the router; '
+             + ('the page tries again' if n == 1 else 'the customer was told to ask for a router restart'),
+          _via(v.router) if v.router_id else '')
+    if n == 1:
+        return {'retry': True, 'auto': True, 'wait': 3, 'message': 'The router could not start your session — '
+                                                                     'trying again…'}
+    return {'retry': False, 'message': QUEUE_HELP}
+
+
 def heal(v, error, mac='', fp='', proof=None, free=False):
     """The router refused a login TapTap allowed. Fix the cause; tell the page whether to try again.
     Members have their own heal (core/member_heal.py): password proof, device places, honest answers."""
@@ -352,6 +375,8 @@ def heal(v, error, mac='', fp='', proof=None, free=False):
     from .voucher_fastlane import can_be_online
     if not can_be_online(v):
         return {'retry': False, 'message': 'This voucher cannot go online right now. Ask staff for help.'}
+    if classify(error) == 'queue':
+        return queue_heal(v, error)
     if not v.router_id or v.source != 'taptap':
         return {'retry': False, 'message': ''}
     kind = classify(error)

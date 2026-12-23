@@ -221,6 +221,35 @@ class LinkBodies(Base):
         agent.queue(self.router, 'hotspot_member_free', {'user': 'bfoon1'})
 
 
+QUEUE_ERROR = 'internal error: login failed: failed to add queue: already have such name (6)'
+
+
+class StuckSpeedQueue(MemberBase):
+    # TapTap K, 23 Dec 2026: the router kept speed queues of ended sessions and refused every later login of those
+    # names. The page said "The Wi-Fi had an old password for you" and TapTap reset the member's time — both wrong.
+    def test_a_member_is_not_told_about_an_old_password(self):
+        d = self.heal(QUEUE_ERROR, k=proof('Secret9'))
+        self.assertTrue(d['retry'])
+        self.assertIn('could not start your session', d['message'])
+        self.assertNotIn('password', d['message'])
+        self.assertEqual(self.queued_users(), [])                     # nothing to send: the member is fine
+        cache.delete(f'tt:heal:v:{self.member.pk}')
+        d = self.heal(QUEUE_ERROR, k=proof('Secret9'))
+        self.assertFalse(d['retry'])
+        self.assertIn('Ask the shop to restart the router', d['message'])
+
+    def test_a_voucher_gets_one_more_try_and_no_time_reset(self):
+        v = self.voucher('AHH6M')
+        d = self.post('heal', {'t': vr.token_for(v), 'error': QUEUE_ERROR})
+        self.assertTrue(d['retry'])
+        self.assertEqual(self.queued_users(), [])
+        self.assertFalse(AgentCommand.objects.filter(kind='voucher_unstick').exists())
+        cache.delete(f'tt:heal:v:{v.pk}')
+        d = self.post('heal', {'t': vr.token_for(v), 'error': QUEUE_ERROR})
+        self.assertFalse(d['retry'])
+        self.assertEqual(d['message'], vr.QUEUE_HELP)
+
+
 class Words(SimpleTestCase):
     def test_router_refusals_in_plain_words(self):
         self.assertIn('most devices', mh.explain('no more sessions are allowed for user bfoon1'))
@@ -228,6 +257,8 @@ class Words(SimpleTestCase):
         self.assertIn('username and password', mh.explain('invalid username or password'))
         self.assertEqual(mh.explain('This account is switched off. Ask the shop.'), 'This account is switched off. Ask the shop.')
         self.assertEqual(vr.classify('Your account is already online on 2 device(s).'), 'sessions')
+        self.assertEqual(vr.classify(QUEUE_ERROR), 'queue')
+        self.assertEqual(mh.explain(QUEUE_ERROR), vr.QUEUE_HELP)
 
     def test_password_proof(self):
         v = mock.Mock(login_password='Secret9')

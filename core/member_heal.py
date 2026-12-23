@@ -44,6 +44,9 @@ def explain(error):
     t = raw.lower()
     if not t:
         return 'The Wi-Fi did not accept the login.'
+    if 'failed to add queue' in t or 'already have such name' in t:
+        from .voucher_ready import QUEUE_HELP
+        return QUEUE_HELP
     if raw[:1].isupper() and raw.endswith(('.', '!')):
         return raw                    # already a sentence for people (an EasyHotSpot box writes its refusals so)
     if 'radius' in t:
@@ -236,6 +239,8 @@ def heal(v, error, mac='', fp='', proof=None, free=False):
     if not v.router_id or v.source != 'taptap':
         return {'retry': False, 'message': explain(error)}
     kind = 'sessions' if free else vr.classify(error)
+    if kind == 'queue':                # the router's own fault: nothing about the member is wrong (voucher_ready)
+        return vr.queue_heal(v, error)
     via = channel(v.router)
     if kind == 'radius':
         return {'retry': False, 'message': explain(error)}

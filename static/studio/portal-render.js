@@ -41,6 +41,7 @@
   function plainError(e) {
     var raw = String(e == null ? '' : e).replace(/^\s+|\s+$/g, ''), t = raw.toLowerCase();
     if (!t) return 'The Wi-Fi did not accept the login.';
+    if (t.indexOf('failed to add queue') >= 0 || t.indexOf('already have such name') >= 0) return 'The Wi-Fi router could not start your session: a speed queue left over from an earlier session is stuck on it (a MikroTik fault). Ask the shop to restart the router.';
     if (/^[A-Z]/.test(raw) && /[.!]$/.test(raw)) return raw;
     if (t.indexOf('radius') >= 0) return "The Wi-Fi's login server did not answer. Try again in a minute.";
     if (t.indexOf('no more sessions') >= 0 || t.indexOf('session limit') >= 0 || t.indexOf('already online') >= 0) return 'This account is already online on the most devices its plan allows.';
