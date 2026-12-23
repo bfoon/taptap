@@ -201,6 +201,7 @@ def _public_ctx(request, page, mode):
             'readyUrl': f'/p/{page.slug}/ready/', 'healUrl': f'/p/{page.slug}/heal/',
             'acceptUrl': f'/p/{page.slug}/accept/', 'reportUrl': f'/p/{page.slug}/report/',
             'callUrl': f'/p/{page.slug}/call/', 'callApi': f'/p/{page.slug}/call/api/',   # in-app calls (core/portal_call.py)
+            'happyUrl': f'/p/{page.slug}/happy/' if page.kind == 'login' else '',      # happy hour (core/happy_hour.py)
             'bonanza': bonanza_ctx(business),
             'qrLib': static('vendor/jsqr.js'),          # QR decoder, loaded only when a customer taps "Scan"
             'ads': {page.kind: ads_for(business, page.kind, base)},
@@ -329,6 +330,9 @@ def _export_html(page, base='', router=None):
            'readyUrl': f'{base}/p/{page.slug}/ready/' if base else '', 'healUrl': f'{base}/p/{page.slug}/heal/' if base else '',
            # phone clock check: TapTap's time when reachable, else "a phone dated before this page is wrong"
            'clock': _clock_ctx(url=f'{base}/p/clock.json' if base else '', built=True)}
+    # happy hour on the login page: one tap, free Wi-Fi (core/happy_hour.py) — the router it is on, signed
+    from .happy_hour import page_ctx as happy_url
+    ctx['happyUrl'] = happy_url(page, base, router)
     # Values that may contain quotes go through the DOM, not a JS string literal.
     hidden = ('<div id="tp-err" hidden>$(error)</div><div id="tp-orig" hidden>$(link-orig)</div>'
               '<div id="tp-user" hidden>$(username)</div>') if page.kind == 'login' else (

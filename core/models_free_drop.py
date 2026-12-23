@@ -29,6 +29,10 @@ class FreeDrop(models.Model):
     one_per_device = models.BooleanField(default=True)
     ask_phone = models.BooleanField(default=False)
     end_with_window = models.BooleanField(default=False, help_text='Free codes last at most until the happy hour ends')
+    # Happy hour on the login page (core/happy_hour.py): one tap on the router's own login page, no code to type
+    on_login_page = models.BooleanField(default=False, help_text='Show it on the router login pages: one tap and the phone is online')
+    down_kbps = models.PositiveIntegerField(default=0, help_text='Speed cap per device, download (kbps). 0 = full speed')
+    up_kbps = models.PositiveIntegerField(default=0, help_text='Speed cap per device, upload (kbps). 0 = full speed')
     status = models.CharField(max_length=10, choices=STATUS, default='draft', db_index=True)
     starts_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
@@ -47,6 +51,14 @@ class FreeDrop(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def down_mbps(self):
+        return f'{(self.down_kbps or 0) / 1024:g}'
+
+    @property
+    def up_mbps(self):
+        return f'{(self.up_kbps or 0) / 1024:g}'
 
 
 class FreeDropClaim(models.Model):

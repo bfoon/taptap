@@ -261,19 +261,35 @@ def code_minutes(drop, now=None):
     return max(1, min(MAX_MINUTES, m))
 
 
-def make_voucher(drop, minutes, note=''):
-    """A free TapTap voucher (price 0, never a sale) on the drop's router, sent to it at once."""
+def speed_limit(drop):
+    """The drop's speed cap as a RouterOS rate ("512k/2048k": upload/download), '' for full speed."""
+    down, up = int(getattr(drop, 'down_kbps', 0) or 0), int(getattr(drop, 'up_kbps', 0) or 0)
+    if not down and not up:
+        return ''
+    return f'{up or down}k/{down or up}k'
+
+
+def speed_text(drop):
+    down = int(getattr(drop, 'down_kbps', 0) or 0)
+    if not down:
+        return ''
+    return f'{down / 1024:g} Mbps' if down >= 1024 else f'{down} kbps'
+
+
+def make_voucher(drop, minutes, note='', router=None):
+    """A free TapTap voucher (price 0, never a sale) on the drop's router (or ``router``: the one answering the
+    login page it was claimed on, core/happy_hour.py), sent to it at once. A speed cap goes with it."""
     from .models import Voucher
     from .serials import allocate
     from .utils import generate_code
     from . import voucher_history as vh
-    router = _router(drop)
+    router = router or _router(drop)
     label = f'Free {minutes_text(minutes)}'[:120]
     v = Voucher.objects.create(
         business=drop.business, router=router, code=generate_code(business=drop.business),
         serial=allocate(drop.business, 1, plan=label)[0], created_by_label=f'Free Wi-Fi — {drop.name}'[:150],
         plan_name=label, price=0, duration_minutes=minutes, max_devices=max(1, int(drop.max_devices or 1)),
-        source='taptap', mikrotik_sync_status='Pending')
+        rate_limit=speed_limit(drop), source='taptap', mikrotik_sync_status='Pending')
     vh.record(v, 'note', source='system', text=(f'Free Wi-Fi from {drop.name}' + (f' — {note}' if note else ''))[:255])
     if router is not None:
         def push():
@@ -290,7 +306,7 @@ def _token():
     return secrets.token_urlsafe(18)
 
 
-def claim(drop, *, device='', ip='', mac='', phone='', code='', now=None):
+def claim(drop, *, device='', ip='', mac='', phone='', code='', now=None, router=None):
     """Ask for a free code. Returns the FreeDropClaim (won, or entered in the draw). Raises FreeDropError."""
     now = now or timezone.now()
     mac, phone = clean_mac(mac), clean_phone(phone)
@@ -326,7 +342,8 @@ def claim(drop, *, device='', ip='', mac='', phone='', code='', now=None):
             c.save()
             return c
         minutes = code_minutes(d, now)
-        c.voucher, c.minutes, c.status = make_voucher(d, minutes, note=f'claimed{" with " + proof.code if proof else ""}'), minutes, 'won'
+        c.voucher, c.minutes, c.status = make_voucher(d, minutes, note=f'claimed{" with " + proof.code if proof else ""}',
+                                                      router=router), minutes, 'won'
         c.save()
     return c
 

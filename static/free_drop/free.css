@@ -40,3 +40,7 @@
 html[data-theme="dark"] .fd-recipe,html[data-theme="dark"] .fd-card{background:#1f242b;border-color:#343c47}
 html[data-theme="dark"] .fd-seg input:checked+label{background:#1d3328}html[data-theme="dark"] .fd-stat div{background:#262c34}
 @media(prefers-reduced-motion:reduce){.fd-pill.open i{animation:none}.fd-recipe:hover{transform:none}}
+/* Happy hour now (core/happy_hour.py) */
+.fd-now{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;background:linear-gradient(135deg,#e9fbf1,#fff);border:1px solid #bfe8d1}
+.fd-now>div{flex:1 1 16rem}.fd-now b{display:block}.fd-now small{color:var(--muted)}.fd-now label{display:flex;align-items:center;gap:.35rem;font-size:.85rem;margin:0}
+html[data-theme="dark"] .fd-now{background:linear-gradient(135deg,#183026,#1f242b);border-color:#2f5a44}

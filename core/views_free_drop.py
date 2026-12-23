@@ -23,6 +23,10 @@ COOKIE = 'ttfd'
 
 # Ready-made ideas: one click fills the form.
 RECIPES = [
+    {'key': 'loginhappy', 'icon': 'bi-phone-vibrate', 'title': 'Happy hour on the login page', 'text': 'Every day 18:00–19:00: everyone on the Wi-Fi taps once on the login page and is online — 2 Mbps each, until the hour ends.',
+     'set': {'kind': 'claim', 'name': 'Happy hour on the login page', 'headline': 'Happy hour — free Wi-Fi for everyone', 'minutes': 60, 'pick': 'all',
+             'audience': 'everyone', 'daily_from': '18:00', 'daily_to': '19:00', 'end_with_window': True, 'on_login_page': True,
+             'down_kbps': 2048, 'up_kbps': 1024, 'down_mbps': 2, 'up_mbps': 1}},
     {'key': 'first50', 'icon': 'bi-lightning-charge', 'title': 'Free hour — first 50', 'text': 'The first 50 phones get 1 free hour. Print the QR at the shop.',
      'set': {'kind': 'claim', 'name': 'Free hour for the first 50', 'headline': 'Free Wi-Fi hour — first 50 only!', 'minutes': 60, 'pick': 'first', 'limit': 50, 'audience': 'everyone'}},
     {'key': 'happy', 'icon': 'bi-cup-hot', 'title': 'Happy hour for everyone', 'text': 'Every day 18:00–19:00 anyone can get free Wi-Fi until the hour ends.',
@@ -48,6 +52,14 @@ def _int(v, default=None, lo=0, hi=10 ** 9):
         return max(lo, min(hi, int(str(v).strip())))
     except (TypeError, ValueError):
         return default
+
+
+def _mbps(v):
+    """'2' / '1.5' Mbps → kbps (0 = full speed)."""
+    try:
+        return max(0, min(10_000_000, int(round(float(str(v).strip().replace(',', '.')) * 1024))))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _dt(v):
@@ -129,6 +141,10 @@ def drop_edit(request, pk=None):
         d.one_per_device = bool(P.get('one_per_device'))
         d.ask_phone = bool(P.get('ask_phone'))
         d.end_with_window = bool(P.get('end_with_window'))
+        # happy hour on the login page (core/happy_hour.py): one tap, and a speed cap per phone
+        d.on_login_page = bool(P.get('on_login_page')) and d.kind == 'claim' and d.pick != 'draw'
+        d.down_kbps = _mbps(P.get('down_mbps'))
+        d.up_kbps = _mbps(P.get('up_mbps')) or d.down_kbps
         d.starts_at, d.ends_at = _dt(P.get('starts_at')), _dt(P.get('ends_at'))
         d.draw_at = _dt(P.get('draw_at'))
         if P.get('when') == 'daily':
@@ -165,9 +181,18 @@ def drop_edit(request, pk=None):
         'sel_days': set(int(x) for x in (d.days if d else str(preset.get('days', ''))).split(',') if x.strip().isdigit()),
         'public_url': f'{_base(request)}/f/{d.slug}/' if d else '', 'state': fd.state(d) if d else None,
         'stats': fd.stats(d) if d else None, 'left': fd.left(d) if d else None,
+        'bought_after': _bought_after(d) if d and d.kind == 'claim' else None,
         'preview_count': len(fd.gift_targets(d)) if d and d.kind == 'gift' else None,
         'hours': (d.minutes if d else int(preset.get('minutes', 60))) // 60, 'mins': (d.minutes if d else int(preset.get('minutes', 60))) % 60,
     })
+
+
+def _bought_after(d):
+    try:
+        from .happy_hour import conversions
+        return conversions(d)
+    except Exception:
+        return None
 
 
 @login_required

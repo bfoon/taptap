@@ -1,6 +1,6 @@
 {% extends 'core/base.html' %}{% load static %}
 {% block title %}{% if d %}{{ d.name }}{% else %}New free Wi-Fi{% endif %} — TapTap{% endblock %}{% block heading %}Bonanza · Free Wi-Fi{% endblock %}
-{% block extra_head %}<link href="{% static 'free_drop/free.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block extra_head %}<link href="{% static 'free_drop/free.css' %}?v=2" rel="stylesheet">{% endblock %}
 {% block content %}
 {% with p=preset %}
 <p class="mb-3"><a href="{% url 'free_drops' %}" class="text-decoration-none"><i class="bi bi-arrow-left"></i> Free Wi-Fi</a></p>
@@ -44,6 +44,18 @@
         <div class="form-check mt-md-4"><input class="form-check-input" type="checkbox" name="one_per_device" id="one"{% if not d or d.one_per_device %} checked{% endif %}><label class="form-check-label" for="one">One code per phone{% if d.daily_from %} per happy hour{% endif %}</label></div>
         <div class="form-check"><input class="form-check-input" type="checkbox" name="ask_phone" id="askP"{% if d.ask_phone %} checked{% endif %}><label class="form-check-label" for="askP">Ask for their phone number (build your customer list)</label></div>
       </div>
+    </div>
+  </section>
+
+  <section class="panel mb-3 login-only">
+    <h3 class="h6 fw-bold"><i class="bi bi-phone-vibrate"></i> On the login page</h3>
+    <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" name="on_login_page" id="olp"{% if d.on_login_page or not d and p.on_login_page %} checked{% endif %}>
+      <label class="form-check-label" for="olp"><b>Show it on the router's login page — one tap and the phone is online</b></label></div>
+    <p class="fd-hint mb-3">While it is open, everyone connected to the Wi-Fi sees a happy-hour card with a countdown and the places left. One tap and TapTap gives that phone its free code and logs it in — nothing to type. Before it starts, the card says when. The same phone tapping again gets its own code back.</p>
+    <div class="row g-3">
+      <div class="col-6 col-md-4"><label class="form-label">Speed cap, download</label><div class="input-group"><input class="form-control" type="number" min="0" step="0.5" name="down_mbps" value="{% if d %}{% if d.down_kbps %}{{ d.down_mbps }}{% endif %}{% elif p.down_kbps %}{{ p.down_mbps }}{% endif %}" placeholder="Full speed"><span class="input-group-text">Mbps</span></div></div>
+      <div class="col-6 col-md-4"><label class="form-label">upload</label><div class="input-group"><input class="form-control" type="number" min="0" step="0.5" name="up_mbps" value="{% if d %}{% if d.up_kbps %}{{ d.up_mbps }}{% endif %}{% elif p.up_kbps %}{{ p.up_mbps }}{% endif %}" placeholder="Same"><span class="input-group-text">Mbps</span></div></div>
+      <div class="col-md-4 fd-hint align-self-end">Per phone, so paying customers stay fast. Empty = full speed. Time per phone is the hours and minutes above; the number of phones is “How many”.</div>
     </div>
   </section>
 
@@ -99,6 +111,7 @@
     <div class="fd-stat mb-2">
       {% if d.kind == 'claim' %}<div><b>{{ stats.won }}</b><span>codes given</span></div><div><b>{{ stats.used }}</b><span>used</span></div>
       {% if d.pick == 'draw' %}<div><b>{{ stats.entered }}</b><span>in the draw</span></div>{% else %}<div><b>{% if left is None %}∞{% else %}{{ left }}{% endif %}</b><span>left now</span></div>{% endif %}<div><b>{{ stats.phones }}</b><span>phone numbers</span></div>
+      {% if bought_after is not None %}<div title="Phones that took free time and bought a paid voucher within 7 days"><b>{{ bought_after }}</b><span>bought afterwards</span></div>{% endif %}
       {% else %}<div><b>{{ stats.gifted }}</b><span>gifts given</span></div><div><b>{{ stats.failed }}</b><span>could not be given</span></div>{% endif %}
     </div>
     <div class="d-flex flex-wrap gap-2">
@@ -140,7 +153,7 @@
   function sync(){
     var kind=val('kind'),pick=val('pick'),daily=val('when')==='daily';
     show('.claim-only',kind==='claim');show('.gift-only',kind==='gift');
-    show('.draw-only',kind==='claim'&&pick==='draw');show('.not-draw',pick!=='draw');
+    show('.draw-only',kind==='claim'&&pick==='draw');show('.not-draw',pick!=='draw');show('.login-only',kind==='claim'&&pick!=='draw');
     document.getElementById('daily').classList.toggle('on',daily);
     // only one "limit" field is sent: the one of the kind shown
     var cl=f.querySelector('.claim-only [name=limit]'),gl=f.querySelector('[data-gift-limit]');

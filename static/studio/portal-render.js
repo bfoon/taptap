@@ -150,6 +150,15 @@
     '.tp-ad-dots i{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.25;cursor:pointer}.tp-ad-dots i.on{opacity:.8}@keyframes tpFade{from{opacity:0}to{opacity:1}}' +
     '.tp-ad-over{position:fixed;inset:0;z-index:50;background:rgba(5,10,20,.78);display:grid;place-items:center;padding:1rem}.tp-ad-box{width:min(420px,100%);background:#fff;color:#102033;border-radius:18px;padding:.8rem;box-shadow:0 20px 60px rgba(0,0,0,.4)}' +
     '.tp-ad-skip{display:block;margin:.7rem auto 0;border:0;border-radius:999px;padding:.5rem 1.1rem;font-weight:800;background:#102033;color:#fff}.tp-ad-skip:disabled{opacity:.55}' +
+    '.tp-happy{--hh:#18a66a;position:relative;overflow:hidden;margin:0 0 1rem;padding:1rem 1rem .9rem;border-radius:18px;color:#fff;text-align:center;' +
+    'background:var(--hh);background:linear-gradient(135deg,var(--hh),color-mix(in srgb,var(--hh) 55%,#000));box-shadow:0 10px 26px -12px var(--hh)}' +
+    '.tp-happy.soon{background:linear-gradient(135deg,color-mix(in srgb,var(--hh) 70%,#fff),var(--hh))}' +
+    '.tp-happy:before{content:"";position:absolute;inset:-40%;background:radial-gradient(circle,rgba(255,255,255,.22) 2px,transparent 3px) 0 0/22px 22px;transform:rotate(12deg);pointer-events:none}' +
+    '.tp-hh-top{position:relative;display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.82rem;margin-bottom:.35rem}' +
+    '.tp-hh-badge{background:rgba(255,255,255,.22);padding:.15rem .6rem;border-radius:99px;font-weight:700}.tp-hh-clock b{font-variant-numeric:tabular-nums;font-size:1.05rem}' +
+    '.tp-hh-title{position:relative;display:block;font-size:1.15rem;line-height:1.25}.tp-hh-text,.tp-hh-note{position:relative;margin:.3rem 0 .2rem;opacity:.95;font-size:.9rem}' +
+    '.tp-hh-btn{position:relative;margin-top:.6rem;background:#fff!important;color:var(--hh)!important;animation:tpHh 1.6s ease-in-out infinite}' +
+    '@keyframes tpHh{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}.tp-hh-out .tp-hint{position:relative;color:#fff;opacity:.95;margin:.5rem 0 0}.tp-hh-err{font-weight:700}' +
     '.tp-trial{text-align:center}.tp-faq details{border-bottom:1px solid rgba(127,127,127,.2);padding:.55rem 0}.tp-faq summary{cursor:pointer;font-weight:700}.tp-faq p{margin:.4rem 0 0;opacity:.8;font-size:.9rem}' +
     '.tp-ticker{display:flex;align-items:center;gap:.5rem;border-radius:12px;padding:.45rem .7rem;background:rgba(127,127,127,.1);overflow:hidden}.tp-tk-w{overflow:hidden;flex:1}' +
     '.tp-tk-r{display:inline-flex;white-space:nowrap;animation:tpTick var(--tk,20s) linear infinite}.tp-tk-r span{padding-right:2.5rem}.tp-tk-r i{font-style:normal;opacity:.5;margin:0 .7rem}' +
@@ -1000,6 +1009,53 @@
           });
         };
         ask();
+      })();
+
+      // ---- Happy hour (core/happy_hour.py): while a free-Wi-Fi happy hour is on, a card above the form — a
+      // countdown, the places left, what each phone gets — and one tap: TapTap gives this phone its free code and the
+      // page logs in with it the usual way (it waits for the router to have it). Before one, it says when it starts.
+      (function happyHour() {
+        if (!ctx.happyUrl || ctx.kind !== 'login' || (ctx.mode !== 'mikrotik' && ctx.mode !== 'hosted') || !input) return;
+        var mt = ctx.mt || {}, dv = (ctx.settings && ctx.settings.collect_device === false) ? {} : deviceSignature();
+        var ask = { mac: mt.mac || '', ip: mt.ip || '', fp: dv.fp || '' }, card = null, tick = null;
+        var clock = function (n) { n = Math.max(0, n); var h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), x = n % 60;
+          return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (x < 10 ? '0' : '') + x; };
+        var show = function (st) {
+          if (tick) clearInterval(tick);
+          if (!st || (!st.live && !st.soon)) { if (card) card.parentNode.removeChild(card); card = null; return; }
+          if (!card) { card = document.createElement('div'); form.parentNode.insertBefore(card, form); }
+          card.className = 'tp-happy' + (st.live ? '' : ' soon');
+          if (/^#[0-9a-f]{3,8}$/i.test(st.color || '')) card.style.setProperty('--hh', st.color);
+          var secs = st.live ? st.ends_in : st.starts_in, t0 = Date.now();
+          card.innerHTML = '<div class="tp-hh-top"><span class="tp-hh-badge">' + (st.live ? '🎉 Happy hour' : '⏰ Coming up') + '</span>' +
+            (secs != null ? '<span class="tp-hh-clock">' + (st.live ? 'ends in ' : 'in ') + '<b>' + clock(secs) + '</b></span>' : '') + '</div>' +
+            '<b class="tp-hh-title">' + esc(st.title || 'Happy hour') + '</b>' +
+            '<p class="tp-hh-text">' + esc(st.live ? (st.facts || '') : (st.text || '')) + '</p>' +
+            (st.live && st.text ? '<p class="tp-hh-note">' + esc(st.text) + '</p>' : '') +
+            (st.live ? (st.full ? '<p class="tp-hh-note"><b>All the free places are taken.</b> Watch out for the next happy hour!</p>'
+              : '<button type="button" class="tp-btn tp-hh-btn">' + icon('wifi') + '<span>' + esc(st.button || 'Get free Wi-Fi now') + '</span></button>') : '') +
+            '<div class="tp-hh-out" aria-live="polite"></div>';
+          if (secs != null) tick = setInterval(function () {
+            var left = Math.round(secs - (Date.now() - t0) / 1000), b = card && card.querySelector('.tp-hh-clock b');
+            if (b) b.textContent = clock(left);
+            if (left <= 0) { clearInterval(tick); setTimeout(load, 1500); }
+          }, 1000);
+          var hb = card.querySelector('.tp-hh-btn');
+          if (hb) hb.addEventListener('click', function () {
+            var o = card.querySelector('.tp-hh-out');
+            hb.disabled = true; o.innerHTML = '<p class="tp-hint">Getting your free Wi-Fi…</p>';
+            postJSON(ctx.happyUrl, { a: 'claim', mac: ask.mac, ip: ask.ip, fp: ask.fp }, function (r) {
+              if (!r || !r.ok || !r.code) { hb.disabled = false; o.innerHTML = '<p class="tp-hint tp-hh-err">' + esc((r && r.message) || 'Something went wrong. Try again.') + '</p>'; return; }
+              o.innerHTML = '<p class="tp-hint">' + esc(r.message || 'Your free time — welcome!') + '</p>';
+              // the free code goes in like any voucher: TapTap's check, the wait for the router, the login, the self-heal
+              if (form.getAttribute('data-mode') === 'member') setMode('voucher', false);
+              input.value = r.code;
+              if (form.requestSubmit) form.requestSubmit(); else form.dispatchEvent(new Event('submit', { cancelable: true }));
+            }, function () { hb.disabled = false; o.innerHTML = '<p class="tp-hint tp-hh-err">No answer — check you are on the Wi-Fi and try again.</p>'; }, 12000);
+          });
+        };
+        function load() { postJSON(ctx.happyUrl, { a: 'status', mac: ask.mac, ip: ask.ip, fp: ask.fp }, show, null, 6000); }
+        load();
       })();
     });
   }

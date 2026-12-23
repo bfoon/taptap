@@ -1,6 +1,6 @@
 {% extends 'core/base.html' %}{% load static %}
 {% block title %}Free Wi-Fi — Bonanza — TapTap{% endblock %}{% block heading %}Bonanza{% endblock %}
-{% block extra_head %}<link href="{% static 'free_drop/free.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block extra_head %}<link href="{% static 'free_drop/free.css' %}?v=2" rel="stylesheet">{% endblock %}
 {% block content %}
 <nav class="fd-tabs"><a href="{% url 'bonanza_list' %}"><i class="bi bi-stars"></i> Spin the wheel</a><a href="{% url 'free_drops' %}" class="on"><i class="bi bi-wifi"></i> Free Wi-Fi &amp; happy hours</a></nav>
 
@@ -14,6 +14,13 @@
 
 {% if 'vouchers.manage' in tt_perms %}
 <h3 class="h6 fw-bold mb-2">Start from an idea</h3>
+<form method="post" action="{% url 'happy_hour_now' %}" class="fd-now panel mb-3">{% csrf_token %}
+  <div><b><i class="bi bi-phone-vibrate"></i> Happy hour now</b><small>Everyone on the Wi-Fi taps once on the login page and is online — starting right now.</small></div>
+  <label>for <select class="form-select form-select-sm" name="minutes"><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="180">3 hours</option></select></label>
+  <label>speed <select class="form-select form-select-sm" name="down_mbps"><option value="1">1 Mbps</option><option value="2" selected>2 Mbps</option><option value="5">5 Mbps</option><option value="0">Full speed</option></select></label>
+  <label>phones <input class="form-control form-control-sm" type="number" min="1" name="limit" placeholder="No limit" style="width:6.5rem"></label>
+  <button class="btn btn-success btn-sm"><i class="bi bi-play-fill"></i> Start</button>
+</form>
 <div class="fd-recipes">
   {% for r in recipes %}<a class="fd-recipe{% if r.set.kind == 'gift' %} gift{% endif %}" href="{% url 'free_drop_new' %}?recipe={{ r.key }}"><i class="bi {{ r.icon }}"></i><span><b>{{ r.title }}</b><small>{{ r.text }}</small></span></a>{% endfor %}
   <a class="fd-recipe" href="{% url 'free_drop_new' %}"><i class="bi bi-plus-lg"></i><span><b>Start blank</b><small>Your own time, your own rules.</small></span></a>

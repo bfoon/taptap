@@ -100,6 +100,7 @@ class CoreConfig(AppConfig):
         _install_optional("views_community")    # TapTap Community: owners, agents, resellers and TapTap talk, ask and help
         _install_optional("market_lease")       # Market › Hotspots for lease: a lessee earns a hotspot's online sales for a while
         _install_optional("free_drop")          # Bonanza › Free Wi-Fi: free hours, happy hours, lucky draws, gift time (no wheel)
+        _install_optional("happy_hour")         # happy hour on the login page: one tap, free Wi-Fi (core/happy_hour.py)
         _install_optional("router_twin")        # Router twins (a standby that has everything, failover) and router-to-router migration
         _install_optional("team_performance")   # Team › Performance: what each person made, sold and holds in cash; Fit tool
         _install_optional("fit_members")        # Fit can look after members and member plans (Take action)

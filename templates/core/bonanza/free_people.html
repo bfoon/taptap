@@ -1,6 +1,6 @@
 {% extends 'core/base.html' %}{% load static %}
 {% block title %}Who got it — {{ d.name }}{% endblock %}{% block heading %}Bonanza · Free Wi-Fi{% endblock %}
-{% block extra_head %}<link href="{% static 'free_drop/free.css' %}?v=1" rel="stylesheet">{% endblock %}
+{% block extra_head %}<link href="{% static 'free_drop/free.css' %}?v=2" rel="stylesheet">{% endblock %}
 {% block content %}
 <p class="mb-3"><a href="{% url 'free_drop_edit' d.pk %}" class="text-decoration-none"><i class="bi bi-arrow-left"></i> {{ d.name }}</a></p>
 <div class="fd-tabs">
