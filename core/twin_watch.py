@@ -238,7 +238,10 @@ def arm_body(p, standby_name='the standby'):
         lines = [f'/ip hotspot user enable {find}']
         off = [n for n in (p.get('off') or []) if NAME_RE.match(str(n))][:MAX_OFF]
         if off:
-            lines.append(':foreach n in={' + ';'.join(rs(n) for n in off) + '} do={ /ip hotspot user disable [find where name=$n] }')
+            # only the twin copies of those names (as over the API, arm_api): a user that is the standby's own
+            # (TapTap K's own member bfoon1, 23 Dec 2026) was switched off here and never switched on again
+            lines.append(':foreach n in={' + ';'.join(rs(n) for n in off) + '} do={ /ip hotspot user disable '
+                         f'[find where name=$n and comment~"{TWIN_RE}"] }}')
         lines.append(':log warning ' + rs(f'TapTap: {standby_name} carries the customers - the box\'s vouchers are on here'))
         return '; '.join(lines)
     # only where the router really asks a RADIUS server (the box) for logins: otherwise every customer would be

@@ -938,6 +938,11 @@ def _catalogue_body(cmd):
             # The password ("pw": a member's own, a TapTap voucher's code) is set on add AND on update, so a changed
             # password — or a member changed into a voucher — reaches the router. Rows without it keep theirs.
             pw_set = f' password={rs(u["pw"])}' if u.get('pw') else ''
+            # A standby copy ("… (twin)", core/router_twin.py) that lands on a user the router already had keeps the
+            # twin mark: the switch-over turns on only users marked (twin) (core/twin_watch.py). Without it the old
+            # user was switched off by the copy and never switched on again — TapTap K's bfoon1, 23 Dec 2026.
+            if str(u.get('c') or '').endswith('(twin)'):
+                pw_set += f' comment={rs(u["c"])}'
             # Each user on its own: one bad voucher (e.g. a profile the router does not have) must not stop the
             # rest of the batch. An existing user is updated in place ("set"), so its used time is kept.
             note_bad = f'; :set ttBad ($ttBad . "," . {rs(u["n"])})' if report else ''

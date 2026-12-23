@@ -332,27 +332,39 @@ def _seats(v, error, mac, fp, pw_ok, free):
                          f'to use {mac or "this phone"}')
         return {'retry': True, 'auto': True, 'wait': _wait(v), 'message': 'Your other device has been signed out — '
                                                                           'connecting this one…'}
-    did = []
-    on_router = router_devices(v, want['profile'])
-    if (on_router is not None and on_router < allowed) or (on_router is None and len(online) < allowed):
-        # The profile lets in fewer devices than the plan (or TapTap cannot see why the router is full): send the
-        # member again — the push also sets the plan's devices on the existing profile (core/agent.py).
-        if _tries(v, 'devices') <= MAX_FIXES:
-            from . import voucher_ready as vr
-            vr.unconfirm([v.pk])
-            r = vr.make_ready(v, force=True)
-            did.append(f'the Wi-Fi now lets your plan\'s {_label(allowed)} in' if on_router is not None
-                       else 'your plan\'s devices have been sent to the Wi-Fi again')
-            _note(v, 'devices', f'Router refused the member: "{str(error)[:60]}" — its profile {want["profile"]} '
-                                f'allowed {on_router if on_router is not None else "?"} of the plan\'s {allowed} device(s); corrected')
-            return {'retry': True, 'auto': True, 'ready': bool(r.get('ready')), 'wait': max(1, int(r.get('wait') or 0)),
-                    'message': did[0][:1].upper() + did[0][1:] + ' — connecting…'}
     ghosts = old_connections(v, mac, fp, online)
     if ghosts and _tries(v, 'ghost') <= MAX_FIXES and _remove(v, ghosts, mac):
         _note(v, 'ghost', f'Router refused the member: this phone\'s old connection {", ".join(ghosts)} still held a '
                           f'device place — removed so it can log in as {mac or "its new address"}')
         return {'retry': True, 'auto': True, 'wait': _wait(v),
                 'message': 'This phone\'s old connection was still holding your place. It has been cleared — connecting…'}
+    on_router = router_devices(v, want['profile'])
+    seen = cache.get(f'tt:tr:users:{v.router_id}') is not None          # TapTap has a live reading of this router
+    room = seen and len(online) < allowed                                 # TapTap sees free device places
+    if (on_router is not None and on_router < allowed) or room or (on_router is None and not seen):
+        # The router let in fewer devices than the plan: its profile allows fewer, or the router used another limit
+        # (a login the EasyHotSpot box answered sat on the router's default profile: one device). Send the member
+        # again — the push also raises the plan's devices on the existing profile (core/agent.py).
+        if _tries(v, 'devices') <= MAX_FIXES:
+            from . import voucher_ready as vr
+            vr.unconfirm([v.pk])
+            r = vr.make_ready(v, force=True)
+            if on_router is not None and on_router < allowed:
+                what = f'The Wi-Fi allowed {_label(on_router)} for your account instead of your plan\'s {allowed}. ' \
+                       'It has been corrected'
+            elif room:
+                what = (f'You are online on {len(online)} of your plan\'s {_label(allowed)}, but the Wi-Fi let fewer in. '
+                        'Your plan has been sent to it again')
+            else:
+                what = f'Your plan\'s {_label(allowed)} have been sent to the Wi-Fi again'
+            _note(v, 'devices', f'Router refused the member: "{str(error)[:60]}" — online on {len(online) if seen else "?"} '
+                                f'of {allowed} device(s), profile {want["profile"]} allows '
+                                f'{on_router if on_router is not None else "?"} on the router; the member was sent again')
+            return {'retry': True, 'auto': True, 'ready': bool(r.get('ready')), 'wait': max(1, int(r.get('wait') or 0)),
+                    'message': what + ' — connecting…'}
+        if room:
+            return _stop(v, 'devices', error, extra=f'You are online on {len(online)} of your {_label(allowed)}, so '
+                                                    'this device should get in. Ask the shop to check the Wi-Fi.')
     used = max(len(online), allowed) if online else allowed
     names = device_names(v, set(others))
     where = f' ({", ".join(names[:3])})' if names else ''

@@ -70,7 +70,7 @@ class StandingBy(BoxBase):
     def test_the_switch_bodies(self):
         on = tww.arm_body({'on': True, 'off': ['TWIN0009', 'bad name;']}, 'TapTap K')
         self.assertTrue(on.startswith('/ip hotspot user enable [find where comment~"\\\\(twin\\\\)\\$"]'))
-        self.assertIn(':foreach n in={"TWIN0009"} do={ /ip hotspot user disable [find where name=$n] }', on)
+        self.assertIn(':foreach n in={"TWIN0009"} do={ /ip hotspot user disable [find where name=$n and comment~"\\\\(twin\\\\)\\$"] }', on)
         self.assertNotIn('bad name', on)
         off = tww.arm_body({'on': False}, 'TapTap K')
         self.assertIn('[:len [/ip hotspot profile find where use-radius=yes]] > 0', off)   # never lock everyone out

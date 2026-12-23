@@ -100,9 +100,29 @@ class Devices(MemberBase):
         self.online({'mac': OTHER, 'quiet': None})
         d = self.heal('no more sessions are allowed for user bfoon1', k=proof('Secret9'))
         self.assertTrue(d['retry'])
-        self.assertIn('3 devices', d['message'])
+        self.assertIn("allowed 1 device for your account instead of your plan's 3", d['message'])
         cmd = self.cmds('hotspot_users')[0]
         self.assertIn('shared-users=3', agent.command_body(cmd))
+
+
+class FifteenDevices(MemberBase):
+    devices = 15
+
+    def test_free_places_are_never_called_full(self):
+        # TapTap K, 23 Dec 2026: bfoon1 online on the phone only, the router refused the Windows desktop.
+        self.profile_on_router(15)
+        self.online({'mac': 'A6:90:44:57:02:A1', 'quiet': None})
+        for _ in range(mh.MAX_FIXES):
+            cache.delete(f'tt:heal:v:{self.member.pk}')
+            d = self.heal('no more sessions are allowed for user bfoon1', k=proof('Secret9'))
+            self.assertTrue(d['retry'])
+            self.assertIn("online on 1 of your plan's 15 devices", d['message'])
+        cache.delete(f'tt:heal:v:{self.member.pk}')
+        d = self.heal('no more sessions are allowed for user bfoon1', k=proof('Secret9'))
+        self.assertFalse(d['retry'])
+        self.assertNotIn('full', d)
+        self.assertNotIn('already online on 15', d['message'])
+        self.assertIn('You are online on 1 of your 15 devices', d['message'])
 
 
 class OneDevice(MemberBase):
@@ -182,6 +202,16 @@ class LinkBodies(Base):
     def test_voucher_plan_profiles_and_one_device_plans_are_left_alone(self):
         self.assertNotIn('$ttP', self.body([{'name': 'Daily', 'shared': 4, 'rate': ''}]))
         self.assertNotIn('$ttP', self.body([{'name': 'taptap-member-plan-8', 'shared': 1, 'rate': ''}]))
+
+    def test_a_twin_copy_on_an_existing_user_keeps_its_twin_mark(self):
+        cmd = AgentCommand(router=self.router, kind='hotspot_users', params={
+            'users': [{'n': 'bfoon1', 'prof': 'p', 'pw': 'x', 'dis': True, 'c': 'TapTap member bfoon1 (twin)'},
+                      {'n': 'ABC123', 'prof': 'p', 'c': 'TapTap voucher'}], 'profiles': [{'name': 'p', 'shared': 1}]})
+        b = agent.command_body(cmd)
+        update_twin = b.split('find name="bfoon1"]] = 0)')[1].split('on-error')[0]
+        self.assertIn('comment="TapTap member bfoon1 (twin)"', update_twin.split('else=')[1])
+        update_voucher = b.split('find name="ABC123"]] = 0)')[1].split('on-error')[0]
+        self.assertNotIn('comment=', update_voucher.split('else=')[1])
 
     def test_member_free_checks_its_values(self):
         with self.assertRaises(ValueError):
