@@ -103,6 +103,7 @@ class CoreConfig(AppConfig):
         _install_optional("happy_hour")         # happy hour on the login page: one tap, free Wi-Fi (core/happy_hour.py)
         _install_optional("router_twin")        # Router twins (a standby that has everything, failover) and router-to-router migration
         _install_optional("team_performance")   # Team › Performance: what each person made, sold and holds in cash; Fit tool
+        _install_optional("team_tally")         # Team › Performance as PDF tally sheets (core/pdf_lite.py)
         _install_optional("fit_members")        # Fit can look after members and member plans (Take action)
         _install_optional("fit_monitors")   # last: wraps device_lock.claim() outside every other rule
         _install_optional("login_addresses")  # easy addresses customers type (taptap.wifi) → online sign-in

@@ -4,7 +4,10 @@
 {% with c=current_business.currency %}
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
   <p class="text-secondary m-0">{{ r.period.label }} · who made the vouchers, who sold them and how much cash each person should be holding.{% if not all %} You see your own figures.{% endif %}</p>
-  {% if 'team' in tt_features %}<a class="btn btn-sm btn-light" href="{% url 'team' %}"><i class="bi bi-arrow-left"></i> Team accounts</a>{% endif %}
+  <div class="d-flex gap-2 flex-wrap">
+    <a class="btn btn-sm btn-primary" href="{% url 'team_performance_pdf' %}?range={{ range }}&start={{ start }}&end={{ end }}{% if group %}&group={{ group }}{% endif %}" target="_blank" rel="noopener" title="{% if all %}A hand-over sheet for the whole team, then a tally sheet for each person{% else %}Your sales, cash to hand in and every sale to tick off{% endif %}"><i class="bi bi-file-earmark-pdf"></i> {% if all %}Tally sheets (PDF){% else %}My tally sheet (PDF){% endif %}</a>
+    {% if 'team' in tt_features %}<a class="btn btn-sm btn-light" href="{% url 'team' %}"><i class="bi bi-arrow-left"></i> Team accounts</a>{% endif %}
+  </div>
 </div>
 {% include 'core/_perf_period.html' %}
 
