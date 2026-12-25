@@ -165,3 +165,28 @@ class SocialRelayTx(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['chain', 'hash'], name='social_relay_tx_once')]
         indexes = [models.Index(fields=['chain', 'id'], name='social_relay_tx_feed')]
+
+
+class AppRelaySite(models.Model):
+    """A web app of an EasyHotSpot box that its owner made public (core/app_relay.py). The box holds the switch; TapTap
+    staff can block one here, and the relay then drops its visitors within seconds."""
+    router = models.ForeignKey('core.Router', on_delete=models.CASCADE, related_name='app_relay_sites')
+    app = models.CharField(max_length=40)
+    title = models.CharField(max_length=80, blank=True)
+    slug = models.CharField(max_length=60, unique=True, help_text='The first part of its address')
+    mode = models.CharField(max_length=6, default='site', help_text='site: the whole app; api: only /_ehs/')
+    port = models.PositiveIntegerField(null=True, blank=True, unique=True, help_text='Its own port, where there is no apps domain')
+    public = models.BooleanField(default=True)
+    blocked = models.BooleanField(default=False)
+    blocked_why = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_visit_at = models.DateTimeField(null=True, blank=True)
+    visits = models.BigIntegerField(default=0)
+    bytes_in = models.BigIntegerField(default=0)
+    bytes_out = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['router', 'app'], name='one_app_relay_site_per_app')]
+
+    def __str__(self):
+        return self.slug

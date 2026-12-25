@@ -9,10 +9,18 @@
 # Open UDP ${TAPTAP_RELAY_PORTS:-40000-40999} in any cloud firewall / security group.
 # The web container must see TAPTAP_RELAY_ENABLED and TAPTAP_RELAY_HOST too (it hands out the ports).
 
+# Public web apps (Dec 2026): the app-relay service gives a box's web app a public address. Boxes call out to it over one
+# encrypted line, so nothing is opened on them. Open TCP ${TAPTAP_APPS_TUNNEL_PORT:-42100} (the boxes) and, without an
+# apps domain, TCP ${TAPTAP_APPS_PORTS:-42000-42099} (one port per app). With TAPTAP_APPS_DOMAIN set, every app gets
+# https://<app>.<that domain> instead: see APPLY-app-relay.md for the DNS record and the nginx block.
+
 x-relay-env: &relay-env
   TAPTAP_RELAY_ENABLED: "${TAPTAP_RELAY_ENABLED:-1}"
   TAPTAP_RELAY_HOST: "${TAPTAP_RELAY_HOST:-}"
   TAPTAP_RELAY_PORTS: "${TAPTAP_RELAY_PORTS:-40000-40999}"
+  TAPTAP_APPS_DOMAIN: "${TAPTAP_APPS_DOMAIN:-}"
+  TAPTAP_APPS_PORTS: "${TAPTAP_APPS_PORTS:-42000-42099}"
+  TAPTAP_APPS_TUNNEL_PORT: "${TAPTAP_APPS_TUNNEL_PORT:-42100}"
 
 services:
   db:
@@ -44,3 +52,28 @@ services:
         until python manage.py migrate --check >/dev/null 2>&1;
         do echo 'relay: waiting for database migrations...'; sleep 5; done;
         exec python manage.py run_link_relay
+
+  app-relay:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: ${APP_RELAY_MEM_LIMIT:-320m}
+    env_file: .env
+    environment: *relay-env
+    ports:
+      - "${TAPTAP_APPS_TUNNEL_PORT:-42100}:${TAPTAP_APPS_TUNNEL_PORT:-42100}"
+      - "${TAPTAP_APPS_PORTS:-42000-42099}:${TAPTAP_APPS_PORTS:-42000-42099}"
+      - "127.0.0.1:${TAPTAP_APPS_HTTP_PORT:-8091}:8091"      # for this server's nginx only
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - >
+        until python manage.py migrate --check >/dev/null 2>&1;
+        do echo 'app relay: waiting for database migrations...'; sleep 5; done;
+        exec python manage.py run_app_relay

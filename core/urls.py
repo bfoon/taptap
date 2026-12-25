@@ -11,6 +11,8 @@ from . import views_help as vhelp
 from . import views_ads, views_ports, views_live, views_traffic, views_missing, views_link
 from . import appliance
 from . import link_relay
+from . import app_relay
+from . import views_app_relay as var
 from . import social_relay
 from . import views_link_relay as vlr
 from . import views_router_move as vmove
@@ -172,6 +174,9 @@ urlpatterns = [
     path('appliance/release/<str:token>/',appliance.release_page,name='appliance_release'),
     path('api/appliance/v1/link-relay/alloc',link_relay.api_alloc,name='link_relay_alloc'), path('api/appliance/v1/link-relay/release',link_relay.api_release,name='link_relay_release'),
     path('api/appliance/v1/link-relay/health',link_relay.api_health,name='link_relay_health'),
+    path('api/appliance/v1/app-relay/sites',app_relay.api_sites,name='app_relay_sites'), path('api/appliance/v1/app-relay/open',app_relay.api_open,name='app_relay_open'),
+    path('gw/<slug:slug>/',app_relay.door,name='app_relay_door_root'), path('gw/<slug:slug>/<path:rest>',app_relay.door,name='app_relay_door'),
+    path('platform/app-relay/',var.app_relay,name='platform_app_relay'),
     path('api/appliance/v1/social-relay/hello',social_relay.api_hello,name='social_relay_hello'), path('api/appliance/v1/social-relay/blocks',social_relay.api_blocks,name='social_relay_blocks'),
     path('api/appliance/v1/social-relay/networks',social_relay.api_networks,name='social_relay_networks'),
     path('api/agent/v1/poll',views_link.agent_poll,name='agent_poll'), path('api/agent/v1/ack',views_link.agent_ack,name='agent_ack'),

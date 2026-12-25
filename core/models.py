@@ -1536,7 +1536,7 @@ from .models_line_speed import LineChoice  # noqa: E402,F401
 from .models_wave_pay import HotspotLease, LeaseListing, PayoutNumber, PlatformWave, PoolTicket  # noqa: E402,F401
 from .models_community import (CommunityFollow, CommunityImage, CommunityMember, CommunityNotice, CommunityPost,  # noqa: E402,F401
                               CommunityReaction, CommunityReply, CommunityReport, CommunitySpace, CommunityVote)
-from .models_appliance import ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest, LinkRelayPair, LinkRelayStatus, SocialRelayBlock, SocialRelayNode, SocialRelayTx  # noqa: E402,F401
+from .models_appliance import AppRelaySite, ApplianceClaim, ApplianceEnrollment, ApplianceReleaseRequest, LinkRelayPair, LinkRelayStatus, SocialRelayBlock, SocialRelayNode, SocialRelayTx  # noqa: E402,F401
 from .models_wifi_lock import MemberWifiLock, MemberWifiPlace, MemberWifiSighting, PlanWifiLock  # noqa: E402,F401
 from .models_family_roam import MemberRoamSetting, MemberRoamUsage, PlanRoamRule  # noqa: E402,F401
 from .models_fleet import (EhsBox, EhsBoxHelp, EhsBoxHelpMessage, EhsBoxIncident, EhsModule, EhsModuleOrder,  # noqa: E402,F401
