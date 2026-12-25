@@ -205,6 +205,41 @@ services:
     tmpfs:
       - /tmp:size=16m
 
+  janitor:
+    # Disk helper (Platform › Server › Disk, tools/janitor/README.md): measures where the disk goes and clears space
+    # in a fixed list of ways — Docker build cache and untagged images, old container logs, the system journal,
+    # rotated logs, apt's package cache, crash dumps (and, when you press, unused images, stopped one-off containers,
+    # unnamed volumes). Never a named volume or anything in use. Auto-clean at 85 % down to 75 % (set on the page).
+    # It writes to the Docker socket (through an allow-list in janitor.py: list, prune, remove unnamed volumes — never
+    # create, start or exec) and only to the folders mounted below. Internal network only, MONITOR_TOKEN.
+    build: ./tools/janitor
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: ${JANITOR_MEM_LIMIT:-96m}
+    oom_score_adj: 0
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cap_add: ["DAC_OVERRIDE", "FOWNER"]     # remove root-owned files in the folders below; nothing else
+    environment:
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-}
+      DOCKER_ROOT: ${DOCKER_ROOT:-/var/lib/docker}
+      JANITOR_AUTO: ${JANITOR_AUTO:-1}
+      JANITOR_AUTO_AT: ${JANITOR_AUTO_AT:-85}
+      JANITOR_AUTO_TO: ${JANITOR_AUTO_TO:-75}
+      JANITOR_JOURNAL_MB: ${JANITOR_JOURNAL_MB:-500}
+      JANITOR_LOG_MAX_MB: ${JANITOR_LOG_MAX_MB:-100}
+    volumes:
+      - janitor_data:/data
+      - /:/host/root:ro,rslave
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/log:/host/var/log
+      - /var/cache/apt:/host/var/cache/apt
+      - /var/lib/systemd/coredump:/host/coredump
+      - ${DOCKER_ROOT:-/var/lib/docker}/containers:/host/docker-containers
+    tmpfs:
+      - /tmp:size=8m
+
   turn:
     # TURN relay for chat calls and screen sharing (coturn). Optional — start it with:
     #   docker compose --profile turn up -d turn
@@ -260,6 +295,7 @@ volumes:
   redis_data:
   static_volume:
   monitor_data:
+  janitor_data:
   backups:
   router_backups:
   cdn_files:

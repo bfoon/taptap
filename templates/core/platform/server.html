@@ -36,6 +36,7 @@ docker compose logs --tail 30 monitor</pre>
     <button role="tab" data-tab="overview" aria-selected="true"><i class="bi bi-speedometer2"></i> Overview</button>
     <button role="tab" data-tab="history" aria-selected="false"><i class="bi bi-graph-up"></i> History</button>
     <button role="tab" data-tab="docker" aria-selected="false"><i class="bi bi-box-seam"></i> Docker <span class="count" id="srvCountDocker">–</span></button>
+    <button role="tab" data-tab="disk" aria-selected="false"><i class="bi bi-hdd"></i> Disk <span class="count" id="srvCountDisk">–</span></button>
     <button role="tab" data-tab="incidents" aria-selected="false"><i class="bi bi-lightning-charge"></i> Incidents <span class="count" id="srvCountInc">–</span></button>
     <button role="tab" data-tab="security" aria-selected="false"><i class="bi bi-shield-lock"></i> Security</button>
     <button role="tab" data-tab="tasks" aria-selected="false"><i class="bi bi-cpu"></i> Background tasks</button>
@@ -139,6 +140,59 @@ docker compose logs --tail 30 monitor</pre>
       <div class="table-responsive"><table class="srv-table" id="srvRuns"><thead><tr><th>When</th><th>Task</th><th>Worker</th><th class="r">Took</th><th class="r">Grew</th><th class="r">Worker size</th></tr></thead><tbody></tbody></table></div></section>
   </div>
 
+  <!-- ───────── Disk (core/disk_care.py, tools/janitor, static/js/server-disk.js) ───────── -->
+  <div data-pane="disk" role="tabpanel" hidden id="dk" data-status="{% url 'platform_disk_status' %}" data-biggest="{% url 'platform_disk_biggest' %}"
+       data-clean="{% url 'platform_disk_clean' %}" data-auto="{% url 'platform_disk_auto' %}" data-trash="{% url 'platform_disk_trash' %}">
+    <section class="panel srv-down mb-3" id="dkDown" hidden>
+      <div class="srv-h"><div><h3><i class="bi bi-plug text-danger"></i> The disk helper is not answering</h3><p id="dkDownWhy">—</p></div></div>
+      <p class="small mb-1">Docker, the journal and the system logs are measured and cleared by a small container next to TapTap (<code>janitor</code> in docker-compose.yml). TapTap's own files below work without it. Start it on the server:</p>
+      <pre>cd /opt/taptap
+docker compose up -d --build janitor
+docker compose logs --tail 30 janitor</pre>
+    </section>
+    <div class="srv-grid g4 mb-3" id="dkTiles"></div>
+    <section class="panel mb-3">
+      <div class="srv-h"><div><h3>Where the space goes</h3><p id="dkStackSub">Measuring…</p></div>
+        <button class="srv-btn dark" id="dkFreeSafe" type="button" hidden><i class="bi bi-stars"></i> <span>Free up space safely</span></button></div>
+      <div class="srv-stack" id="dkStack" role="img"></div>
+      <div class="srv-legend" id="dkLegend"></div>
+      <div class="dk-vols" id="dkVols"></div>
+    </section>
+    <div class="dk-cols mb-3">
+      <section class="panel">
+        <div class="srv-h"><div><h3>Free up space</h3><p>Each one shows exactly what it would remove before anything goes. <b>Safe</b> ones can run by themselves when the disk is full.</p></div></div>
+        <h4 class="srv-sub">Safe</h4><div class="dk-recipes" id="dkSafe"></div>
+        <h4 class="srv-sub mt-3">Careful — look at the list first</h4><div class="dk-recipes" id="dkCareful"></div>
+      </section>
+      <div class="d-flex flex-column gap-3">
+        <section class="panel">
+          <div class="srv-h"><div><h3>Clean by itself</h3><p id="dkAutoSub">When the disk is this full, the safe clean-ups you tick run, until it is under the second number. At most once an hour.</p></div><span id="dkAutoBadge"></span></div>
+          <form id="dkAuto" class="dk-auto">
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="dkAutoOn"><label class="form-check-label fw-bold" for="dkAutoOn">Clean by itself</label></div>
+            <div class="dk-auto-row"><label>at <input type="number" min="50" max="99" id="dkAutoAt" class="form-control form-control-sm"> %</label><label>down to <input type="number" min="30" max="98" id="dkAutoTo" class="form-control form-control-sm"> %</label></div>
+            <div class="dk-auto-list" id="dkAutoList"></div>
+            <button class="srv-btn" type="submit"><i class="bi bi-check2"></i> Save</button>
+          </form>
+        </section>
+        <section class="panel">
+          <div class="srv-h"><div><h3>TapTap's own data</h3><p>The database, backups and files TapTap keeps.</p></div></div>
+          <div id="dkTapTap"></div>
+        </section>
+      </div>
+    </div>
+    <section class="panel mb-3">
+      <div class="srv-h"><div><h3>Biggest folders</h3><p id="dkBigSub">Anywhere on the server, one folder at a time. Only looks; nothing is changed here.</p></div><nav class="dk-crumbs" id="dkCrumbs" aria-label="Folder"></nav></div>
+      <div id="dkBig" class="dk-big"><div class="srv-empty">Open this tab to measure.</div></div>
+    </section>
+    <section class="panel mb-3" id="dkTrashBox" hidden>
+      <div class="srv-h"><div><h3>Trash</h3><p>Files the clean-ups moved aside. Each batch goes after 7 days; until then, put it back if something misses it.</p></div></div>
+      <div id="dkTrash"></div>
+    </section>
+    <section class="panel">
+      <div class="srv-h"><div><h3>What was cleared</h3><p>By hand and by itself. Every clean-up is also in the support log.</p></div></div>
+      <div class="table-responsive"><table class="srv-table" id="dkHistory"><thead><tr><th>When</th><th>What</th><th>By</th><th class="r">Freed</th><th class="r">Items</th><th>Disk</th></tr></thead><tbody></tbody></table></div>
+    </section>
+  </div>
   <!-- ───────── Backups ───────── -->
   <div data-pane="backups" role="tabpanel" hidden id="bk" data-status="{% url 'platform_backup_status' %}" data-create="{% url 'platform_backup_create' %}"
        data-job="{% url 'platform_backup_job' 'JOB' %}" data-file="{% url 'platform_backup_file' 'NAME.tar' 'ACTION' %}"
@@ -235,6 +289,16 @@ docker compose logs --tail 30 backup</pre>
   </div>
 </div>
 
+<div class="modal fade" id="dkModal" tabindex="-1" aria-labelledby="dkModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><div><h5 class="modal-title fw-bold" id="dkModalTitle">Preview</h5><small class="srv-muted" id="dkModalSub"></small></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body" id="dkModalBody"></div>
+      <div class="modal-footer" id="dkModalFoot"></div>
+    </div>
+  </div>
+</div>
 <div class="modal fade" id="bkModal" tabindex="-1" aria-labelledby="bkModalTitle" aria-hidden="true">
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
     <div class="modal-content bk-modal">
@@ -268,4 +332,4 @@ docker compose logs --tail 30 backup</pre>
   <div class="offcanvas-body" id="appReportBody"></div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv4" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script><script src="{% static 'js/server-app.js' %}?v=app1" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/server-monitor.js' %}?v=srv4" defer></script><script src="{% static 'js/server-backup.js' %}?v=bk1" defer></script><script src="{% static 'js/server-app.js' %}?v=app1" defer></script><script src="{% static 'js/server-disk.js' %}?v=dk1" defer></script>{% endblock %}

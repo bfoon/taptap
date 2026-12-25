@@ -297,6 +297,10 @@ CELERY_TASK_ROUTES['core.tasks.server_monitor_alerts'] = {'queue': 'live'}
 ARCHIVE_SWEEP_SECONDS = int(os.getenv('ARCHIVE_SWEEP_SECONDS', '300'))
 # Platform › Server › Backups (core/server_backup.py): the backup helper — the "backup" service in docker-compose.yml.
 BACKUP_URL = os.getenv('BACKUP_URL', 'http://backup:9200')
+# Platform › Server › Disk (core/disk_care.py): the disk helper — the "janitor" service in docker-compose.yml. Its
+# auto-clean settings live on the page; TapTap's own safe clean-ups run from Celery when the disk runs low.
+JANITOR_URL = os.getenv('JANITOR_URL', 'http://janitor:9300')
+CELERY_BEAT_SCHEDULE['taptap-disk-care'] = {'task': 'core.tasks.disk_care_tick', 'schedule': 600.0, 'options': {'expires': 550}}
 
 # EasyHotSpot fleet (core/ehs_fleet.py): every box on Platform › EasyHotSpot boxes. Places from core/ip_geo.py
 # (GEOIP_CITY_DB, IPINFO_TOKEN, IP_GEO_ONLINE); the newest version from EHS_FLEET_REPO / EHS_FLEET_BRANCH (GITHUB_TOKEN).

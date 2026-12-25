@@ -383,6 +383,14 @@ def router_twin_mirror_task(twin_id, user_id=None):
 
 
 @shared_task(ignore_result=True)
+def disk_care_tick():
+    """Every 10 minutes: TapTap's own safe disk clean-ups when the disk runs low (core/disk_care.py)."""
+    from .disk_care import auto_tick, trend
+    trend()                                         # keeps the "fills in N days" alert current
+    return auto_tick()
+
+
+@shared_task(ignore_result=True)
 def server_monitor_alerts():
     """Every minute: email platform staff about server alerts from the host monitor (core/server_monitor.py)."""
     from .server_monitor import check_alerts

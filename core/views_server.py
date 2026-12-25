@@ -67,6 +67,11 @@ def server_api(request, kind):
         from .server_backup import alerts as backup_alerts
         extra = backup_alerts()
         try:
+            from .disk_care import alerts as disk_alerts
+            extra = extra + disk_alerts()
+        except Exception:                          # the disk helper never breaks the server page
+            pass
+        try:
             from .views_mobile_reports import alerts as app_alerts
             extra = extra + app_alerts()
         except Exception:                          # the app's reports never break the server page
@@ -280,3 +285,77 @@ def backup_upload_finish(request, upload_id):
     if resp.status_code == 200:
         audit(request, None, 'Server: uploaded a backup', filename)
     return resp
+
+
+# ─────────────────────────── Disk (core/disk_care.py, tools/janitor) ───────────────────────────
+import urllib.parse
+
+from django.core.cache import cache
+
+from . import disk_care as dc
+
+
+@superuser_required
+@require_GET
+def disk_status(request):
+    return JsonResponse(dc.overview(fresh=bool(request.GET.get('fresh'))))
+
+
+@superuser_required
+@require_GET
+def disk_biggest(request):
+    path = (request.GET.get('path') or '/')[:300]
+    try:
+        q = {'path': path} | ({'fresh': '1'} if request.GET.get('fresh') else {})
+        code, data = dc.call('GET', '/v1/biggest?' + urllib.parse.urlencode(q), timeout=45)
+    except dc.JanitorUnavailable as exc:
+        return JsonResponse({'ok': False, 'unavailable': True, 'error': str(exc)}, status=503)
+    return JsonResponse(data, status=code)
+
+
+@superuser_required
+@require_POST
+def disk_clean(request):
+    b = _payload(request)
+    rid = str(b.get('recipe', ''))[:40]
+    dry = bool(b.get('dry_run', True))
+    who = request.user.get_full_name() or request.user.get_username()
+    try:
+        if rid in dc.RECIPES:
+            data = dc.preview(rid) if dry else dc.clean(rid, by=who)
+            code = 200
+        else:
+            code, data = dc.call('POST', '/v1/clean', {'recipe': rid, 'dry_run': dry, 'by': who}, timeout=900)
+    except dc.JanitorUnavailable as exc:
+        return JsonResponse({'ok': False, 'unavailable': True, 'error': str(exc)}, status=503)
+    except ValueError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    except RuntimeError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=409)
+    if not dry and code == 200:
+        cache.delete('tt:disk:facts')
+        audit(request, None, 'Server: disk clean-up', f"{data.get('title', rid)}: freed {dc.human(data.get('freed'))}, "
+                                                      f"{data.get('count', 0)} item(s)")
+    return JsonResponse(data, status=code)
+
+
+@superuser_required
+@require_POST
+def disk_auto(request):
+    b = _payload(request)
+    s = dc.save_auto(b)
+    audit(request, None, 'Server: disk auto-clean', f"{'on' if s.get('enabled') else 'off'} at {s.get('at')}% → {s.get('to')}%")
+    return JsonResponse({'ok': True, **s})
+
+
+@superuser_required
+@require_POST
+def disk_trash(request):
+    b = _payload(request)
+    try:
+        res = dc.put_back(str(b.get('kind', '')), str(b.get('stamp', ''))[:20])
+    except (FileNotFoundError, KeyError):
+        return JsonResponse({'ok': False, 'error': 'That trash batch is gone.'}, status=404)
+    cache.delete('tt:disk:facts')
+    audit(request, None, 'Server: disk trash put back', f"{b.get('kind')} {b.get('stamp')}: {res['back']} file(s)")
+    return JsonResponse({'ok': True, **res})

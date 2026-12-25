@@ -228,6 +228,11 @@ urlpatterns = [
     path('platform/server/api/tasks/reset/',vserver.server_tasks_reset,name='platform_server_tasks_reset'),
     path('platform/server/app/',vmobrep.platform_app_health,name='platform_app_health'),
     path('platform/server/app/<int:pk>/',vmobrep.platform_app_report,name='platform_app_report'),
+    path('platform/server/disk/',vserver.disk_status,name='platform_disk_status'),
+    path('platform/server/disk/biggest/',vserver.disk_biggest,name='platform_disk_biggest'),
+    path('platform/server/disk/clean/',vserver.disk_clean,name='platform_disk_clean'),
+    path('platform/server/disk/auto/',vserver.disk_auto,name='platform_disk_auto'),
+    path('platform/server/disk/trash/',vserver.disk_trash,name='platform_disk_trash'),
     path('platform/server/api/<slug:kind>/',vserver.server_api,name='platform_server_api'),
     # Platform › Server › Backups (core/server_backup.py, tools/backup)
     path('platform/server/backups/status/',vserver.backup_status,name='platform_backup_status'),
