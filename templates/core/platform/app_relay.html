@@ -1,0 +1,19 @@
+{% extends 'core/platform/base.html' %}
+{% block title %}Public web apps — Platform{% endblock %}{% block heading %}Public web apps{% endblock %}
+{% block content %}
+<div class="kpi-grid">
+  <div class="kpi"><small>App relay</small><strong>{% if not on %}Off{% elif running %}Running{% else %}Not running{% endif %}</strong><em>{% if not on %}TAPTAP_RELAY_ENABLED=1 switches it on{% elif running %}boxes connect on TCP {{ tunnel }}{% else %}start docker-compose.relay.yml (service app-relay){% endif %}</em></div>
+  <div class="kpi"><small>Boxes connected</small><strong>{{ boxes }}</strong><em>one encrypted line each</em></div>
+  <div class="kpi"><small>Apps open now</small><strong>{{ live }}</strong><em>of {{ rows|length }} known</em></div>
+  <div class="kpi"><small>Addresses</small><strong style="font-size:1rem">{% if domain %}*.{{ domain }}{% else %}{{ host|default:'no TAPTAP_RELAY_HOST' }}{% endif %}</strong><em>{% if domain %}https through this server's nginx{% else %}ports {{ ports.start }} and up, one per app{% endif %}</em></div>
+</div>
+{% if near %}<div class="alert alert-warning mt-3">The apps' domain is part of TapTap's own domain. A box's app could then set cookies for TapTap in a visitor's browser. Use a separate domain for apps (APPLY-app-relay.md).</div>{% endif %}
+<div class="panel mt-4"><div class="panel-head"><div><h3>Apps</h3><p>Owners open and close their apps on their box. Block one here if it is abused.</p></div></div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>State</th><th>App</th><th>Business · box</th><th>Address</th><th class="text-end">Visits</th><th class="text-end">Traffic</th><th>Last visit</th><th></th></tr></thead><tbody>
+  {% for s in rows %}<tr><td>{% if s.blocked %}<span class="badge text-bg-danger">blocked</span>{% elif not s.public %}<span class="badge text-bg-light">closed</span>{% elif s.online %}<span class="badge text-bg-success">open</span>{% else %}<span class="badge text-bg-warning">box offline</span>{% endif %}</td>
+    <td><b>{{ s.title|default:s.app }}</b>{% if s.mode == 'api' %} <small class="text-secondary">API only</small>{% endif %}{% if s.blocked_why %}<br><small class="text-danger">{{ s.blocked_why }}</small>{% endif %}</td>
+    <td>{{ s.router.business.business_name }} · {{ s.router.name }}</td><td class="small">{% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.url }}</a>{% else %}<span class="text-secondary">{{ s.api }}</span>{% endif %}</td>
+    <td class="text-end">{{ s.visits }}</td><td class="text-end text-nowrap">{{ s.bytes_out|filesizeformat }}</td><td class="text-nowrap">{% if s.last_visit_at %}{{ s.last_visit_at|timesince }} ago{% else %}—{% endif %}</td>
+    <td><form method="post" class="d-flex gap-1 justify-content-end">{% csrf_token %}<input type="hidden" name="site" value="{{ s.pk }}">{% if s.blocked %}<button class="btn btn-sm btn-outline-success" name="do" value="allow">Allow</button>{% else %}<input class="form-control form-control-sm" style="max-width:9rem" name="why" placeholder="reason" aria-label="Reason"><button class="btn btn-sm btn-outline-danger" name="do" value="block">Block</button>{% endif %}</form></td></tr>
+  {% empty %}<tr><td colspan="8" class="empty-table">No box has made an app public yet.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}
