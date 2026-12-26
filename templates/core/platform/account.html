@@ -1,0 +1,15 @@
+{% extends 'core/platform/base.html' %}{% block title %}My account{% endblock %}{% block heading %}My account{% endblock %}
+{% block content %}<div class="row g-4"><div class="col-lg-6">
+<div class="panel mb-4"><h3 class="h6 fw-bold">Who you are here</h3><p class="mb-2"><span class="badge text-bg-primary">{{ role }}</span> <span class="text-secondary">{{ user.email }}</span></p>
+  <p class="small text-secondary mb-3">You may open: {% for a in areas %}{{ a.0 }}{% if not forloop.last %}, {% endif %}{% empty %}nothing yet — ask a TapTap superuser{% endfor %}.</p>
+  <form method="post" class="d-flex gap-2">{% csrf_token %}<input type="hidden" name="action" value="name"><input class="form-control" name="name" value="{{ user.get_full_name }}" required maxlength="140" aria-label="Your name"><button class="btn btn-light">Save name</button></form></div>
+<div class="panel"><h3 class="h6 fw-bold">Change password</h3><form method="post">{% csrf_token %}<input type="hidden" name="action" value="password">
+  {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors|join:' ' }}</div>{% endif %}
+  {% for f in form %}<label class="form-label small mt-2 mb-1" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}{% for e in f.errors %}<small class="text-danger d-block">{{ e }}</small>{% endfor %}{% endfor %}
+  <button class="btn btn-primary mt-3">Save new password</button></form></div></div>
+<div class="col-lg-6"><div class="panel mb-4"><h3 class="h6 fw-bold">Browsers that sign in without a code</h3>
+  {% for d in devices %}<div class="d-flex align-items-center gap-3 py-2 border-bottom"><i class="bi bi-laptop fs-5 text-primary"></i><div class="flex-grow-1"><b>{{ d.label|default:'Browser' }}</b>{% if d.id == current_id %} <span class="badge text-bg-success">This one</span>{% endif %}<small class="d-block text-secondary">Used {{ d.last_used_at|timesince }} ago</small></div>
+    <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ d.id }}"><button class="btn btn-sm btn-light text-danger" name="action" value="device">Remove</button></form></div>{% empty %}<p class="text-secondary small mb-0">None. Each sign-in asks for an emailed code.</p>{% endfor %}</div>
+{% if phones or user.is_superuser %}<div class="panel"><h3 class="h6 fw-bold">Phones signed in to the TapTap app</h3>
+  {% for d in phones %}<div class="d-flex align-items-center gap-3 py-2 border-bottom"><i class="bi bi-phone fs-5 text-primary"></i><div class="flex-grow-1"><b>{{ d.name|default:'Phone' }}</b><small class="d-block text-secondary">{% if d.last_seen_at %}Used {{ d.last_seen_at|timesince }} ago{% endif %}</small></div>
+    <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ d.id }}"><button class="btn btn-sm btn-light text-danger" name="action" value="phone">Sign out</button></form></div>{% empty %}<p class="text-secondary small mb-0">None.</p>{% endfor %}</div>{% endif %}</div></div>{% endblock %}

@@ -11,6 +11,8 @@
   var root = document.getElementById('ttChat'); if (!root) return;
   var CSRF = root.dataset.csrf || '';
   var FULL = root.dataset.full === '1';
+  var PLAT = root.dataset.scope === 'platform';      // on the TapTap platform: the support inbox only, and no links into a business
+  function hd(h) { if (PLAT) h['X-TT-Scope'] = 'platform'; return h; }
   var SELF = (document.currentScript && document.currentScript.src) || '';   // where ring-watch.js lives too
   var S = { open: false, view: 'list', thread: null, threads: [], people: [], me: {}, prefs: {}, top: 0, msgs: [], seen: 0,
             attach: null, first: true, lastTyping: 0, timer: null, big: FULL, filter: '', typers: [], typingThreads: {},
@@ -76,8 +78,8 @@
     return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   }
   function api(url, body) {
-    var o = body === undefined ? { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }
-      : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, body: JSON.stringify(body) };
+    var o = body === undefined ? { credentials: 'same-origin', headers: hd({ 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }) }
+      : { method: 'POST', credentials: 'same-origin', headers: hd({ 'Content-Type': 'application/json', 'X-CSRFToken': CSRF, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }), body: JSON.stringify(body) };
     return fetch(url, o).then(function (r) { return r.json().catch(function () { return { ok: false, message: 'Chat is not available right now.' }; }); });
   }
   function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem('ttc:' + k)); localStorage.setItem('ttc:' + k, JSON.stringify(v)); } catch (e) { return null; } }
@@ -139,7 +141,7 @@
     if (S.view === 'settings') return renderSettings();
     if (S.view === 'thread') return renderThread();
     typing.classList.add('ttc-hidden'); foot.innerHTML = '';
-    head.innerHTML = headHTML('Chat', S.me.agent ? 'Team · Support inbox' : 'Your team and TapTap support', '',
+    head.innerHTML = headHTML('Chat', PLAT ? 'Support inbox' : S.me.agent ? 'Team · Support inbox' : 'Your team and TapTap support', '',
       '<button class="ttc-ib" data-a="settings" title="Chat settings">' + ICON.gear + '</button>' +
       (FULL ? '' : '<button class="ttc-ib" data-a="big" title="Bigger">' + ICON.expand + '</button><button class="ttc-ib" data-a="close" title="Close">' + ICON.x + '</button>'));
     var f = S.filter.toLowerCase(), h = '<div class="ttc-search"><input type="search" placeholder="Search chats or people" value="' + esc(S.filter) + '" aria-label="Search chats"></div>';
@@ -157,7 +159,7 @@
     }
     if (mine.length || !S.me.agent) h += '<div class="ttc-sec">Conversations</div>' + (mine.length ? mine.map(row).join('') : '<div class="ttc-empty">No conversations.</div>');
     if (S.me.agent) h += '<div class="ttc-sec">Support inbox · all businesses</div>' + (inbox.length ? inbox.map(row).join('') : '<div class="ttc-empty">No support conversations yet.</div>');
-    h += '<div class="ttc-sec">Help</div><a class="ttc-row" href="/support/"><span class="ttc-av" style="background:linear-gradient(135deg,#18a66a,#0ea5a4)">?</span><span class="ttc-mid"><b>How-to guides</b><small>Add a router, fix connections, fair usage, sharing…</small></span></a>';
+    if (!PLAT) h += '<div class="ttc-sec">Help</div><a class="ttc-row" href="/support/"><span class="ttc-av" style="background:linear-gradient(135deg,#18a66a,#0ea5a4)">?</span><span class="ttc-mid"><b>How-to guides</b><small>Add a router, fix connections, fair usage, sharing…</small></span></a>';
     body.innerHTML = h;
     var inp = $('.ttc-search input', body);
     inp.addEventListener('input', function () { S.filter = inp.value; var pos = inp.selectionStart; render(); var n = $('.ttc-search input', body); n.focus(); n.setSelectionRange(pos, pos); });
@@ -819,7 +821,7 @@
     var f = new FormData(); f.append('thread', r.thread); f.append('kind', 'voice'); f.append('secs', r.secs.toFixed(1));
     if (rep) f.append('reply_to', rep.id);
     f.append('file', r.blob, 'voice.' + (/mp4|aac|m4a/.test(r.blob.type) ? 'm4a' : /ogg/.test(r.blob.type) ? 'ogg' : 'webm'));
-    fetch('/chat/upload/', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': CSRF, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, body: f })
+    fetch('/chat/upload/', { method: 'POST', credentials: 'same-origin', headers: hd({ 'X-CSRFToken': CSRF, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }), body: f })
       .then(function (x) { return x.json(); }).catch(function () { return { ok: false, message: 'Could not send the voice message.' }; })
       .then(function (d) {
         S.msgs = S.msgs.filter(function (m) { return m !== tmp; });
@@ -878,7 +880,7 @@
     var f = new FormData(); f.append('thread', S.thread.id); f.append('body', txt); f.append('once', p.once ? '1' : '0');
     if (p.video) { f.append('kind', 'video'); f.append('w', p.w); f.append('h', p.h); f.append('file', p.blob, 'clip.' + ((p.blob.type.split('/')[1]) || 'mp4')); }
     else f.append('file', p.blob, 'photo.' + ((p.blob.type.split('/')[1]) || 'jpg'));
-    fetch('/chat/upload/', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': CSRF, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, body: f })
+    fetch('/chat/upload/', { method: 'POST', credentials: 'same-origin', headers: hd({ 'X-CSRFToken': CSRF, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }), body: f })
       .then(function (r) { return r.json(); }).catch(function () { return { ok: false, message: 'Could not send the photo.' }; })
       .then(function (d) {
         S.msgs = S.msgs.filter(function (m) { return m !== tmp; });
@@ -1393,7 +1395,8 @@
   function custHTML(c) {
     if (!c) return '';
     var v = c.voucher, out = '<span class="ttc-ring-cust" style="display:block;margin-top:4px;font-size:11.5px;line-height:1.45;opacity:.95">';
-    if (v) out += '🎟 <a href="/vouchers/' + (+v.id) + '/" target="_blank" rel="noopener" style="color:inherit;font-weight:800;text-decoration:underline">' + esc(v.code) + '</a> · ' + esc(v.plan || '') + ' · <b>' + esc(v.left || v.state || '') + '</b>' + (v.router ? ' · ' + esc(v.router) : '') + '<br>';
+    if (v && PLAT) out += '🎟 <b>' + esc(v.code) + '</b> · ' + esc(v.plan || '') + ' · <b>' + esc(v.left || v.state || '') + '</b>' + (v.router ? ' · ' + esc(v.router) : '') + '<br>';
+    else if (v) out += '🎟 <a href="/vouchers/' + (+v.id) + '/" target="_blank" rel="noopener" style="color:inherit;font-weight:800;text-decoration:underline">' + esc(v.code) + '</a> · ' + esc(v.plan || '') + ' · <b>' + esc(v.left || v.state || '') + '</b>' + (v.router ? ' · ' + esc(v.router) : '') + '<br>';
     if (c.mac) out += '📱 MAC <b style="font-family:ui-monospace,monospace">' + esc(c.mac) + '</b>' + (c.private_mac ? ' (private)' : '') + (c.ip ? ' · ' + esc(c.ip) : '') + (c.device ? ' · ' + esc(c.device) : '') + '<br>';
     if (c.why) out += '<span style="display:inline-block;margin-top:2px;padding:1px 7px;border-radius:8px;background:rgba(255,196,0,.25)">💡 ' + esc(c.why) + '</span>';
     else if (c.calls > 1) out += '↩ Called ' + (+c.calls) + ' times';

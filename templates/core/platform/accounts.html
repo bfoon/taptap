@@ -1,0 +1,33 @@
+{% extends 'core/platform/base.html' %}{% block title %}Platform accounts{% endblock %}{% block heading %}Platform accounts{% endblock %}
+{% block extra_head %}<style>.pa-areas{display:grid;gap:.4rem}.pa-area{display:flex;gap:.6rem;border:1px solid #e3e9f1;border-radius:12px;padding:.5rem .7rem;cursor:pointer}.pa-area:has(input:checked){border-color:#1769e0;background:#f1f6ff}.pa-area small{display:block;color:#6b7c8f;font-size:.76rem}.pa-area b{font-size:.86rem}
+.pa-row{border:1px solid #e3e9f1;border-radius:16px;padding:.9rem 1rem;margin-bottom:.7rem;background:#fff}.pa-chip{display:inline-flex;gap:.3rem;align-items:center;border-radius:999px;background:#eef4ff;color:#1558b8;font-size:.72rem;font-weight:700;padding:.12rem .55rem;margin:.15rem .15rem 0 0}
+.pa-row.off{opacity:.75}.pa-link{display:flex;gap:.5rem;align-items:center}.pa-link input{font-family:monospace;font-size:.8rem}.pa-row summary{cursor:pointer;color:#1769e0;font-weight:700;font-size:.84rem}</style>{% endblock %}
+{% block content %}
+{% if link %}<div class="alert alert-success"><b>Sign-in link for {{ link.email }}</b><p class="small mb-2">{% if link.sent %}It was emailed to them too. {% else %}The email could not be sent, so give it to them yourself. {% endif %}They choose their own password there. It works once, for {{ link.days }} day{{ link.days|pluralize }}, and is shown only now.</p>
+  <div class="pa-link"><input class="form-control" readonly value="{{ link.url }}" aria-label="Sign-in link" onfocus="this.select()"><button type="button" class="btn btn-success" data-copy>Copy</button></div></div>{% endif %}
+<div class="row g-4">
+<div class="col-xl-7">
+  <p class="text-secondary">These logins open the TapTap platform and nothing else. They have no business, and see only the areas you give them. Superusers are not listed: they may open everything.</p>
+  {% for x in rows %}<div class="pa-row{% if not x.r.active %} off{% endif %}">
+    <div class="d-flex gap-2 align-items-start flex-wrap"><div class="flex-grow-1"><b>{{ x.r.user.get_full_name|default:x.r.user.email }}</b> <span class="badge text-bg-light border">{{ x.role }}</span>
+      {% if not x.r.active %}<span class="badge text-bg-secondary">Paused</span>{% elif x.waiting %}<span class="badge text-bg-warning">Has not chosen a password yet</span>{% elif x.online %}<span class="small text-success">● Online</span>{% endif %}
+      <small class="d-block text-secondary">{{ x.r.user.email }} · {% if x.r.user.last_login %}signed in {{ x.r.user.last_login|timesince }} ago{% else %}never signed in{% endif %}{% if x.r.created_by %} · made by {{ x.r.created_by.email }}{% endif %}</small></div>
+      <form method="post" class="d-flex gap-1 flex-wrap">{% csrf_token %}<input type="hidden" name="id" value="{{ x.r.id }}">
+        {% if x.r.active %}<button class="btn btn-sm btn-light" name="action" value="link" onclick="return confirm('Make a new sign-in link? Their password stops working and they are signed out everywhere.')">New link</button><button class="btn btn-sm btn-light" name="action" value="pause">Pause</button>{% else %}<button class="btn btn-sm btn-outline-primary" name="action" value="resume">Resume</button>{% endif %}
+        <button class="btn btn-sm btn-light text-danger" name="action" value="remove" onclick="return confirm('Remove this account? They are signed out at once. What they did stays in the support log.')">Remove</button></form></div>
+    <div>{% for a in x.areas %}<span class="pa-chip"><i class="bi {{ a.2 }}"></i> {{ a.0 }}</span>{% endfor %}</div>
+    <details class="mt-2"><summary>Change</summary><form method="post" class="mt-2" data-staff>{% csrf_token %}<input type="hidden" name="action" value="save"><input type="hidden" name="id" value="{{ x.r.id }}">
+      {% include 'core/platform/_staff_fields.html' with sid=x.r.id srole=x.r.role shave=x.have stitle=x.r.title %}<button class="btn btn-sm btn-primary">Save</button></form></details></div>
+  {% empty %}<div class="panel text-center text-secondary py-4"><i class="bi bi-person-badge fs-1 d-block mb-2"></i>No platform accounts yet. Make the first one here.</div>{% endfor %}
+</div>
+<div class="col-xl-5"><div class="panel"><h3 class="h6 fw-bold">New platform account</h3>
+  <form method="post" data-staff>{% csrf_token %}<input type="hidden" name="action" value="add">
+    <label class="form-label small mb-1" for="paName">Name</label><input class="form-control mb-2" id="paName" name="name" required maxlength="140" autocomplete="off">
+    <label class="form-label small mb-1" for="paMail">Email they sign in with</label><input class="form-control mb-2" id="paMail" name="email" type="email" required autocomplete="off">
+    {% include 'core/platform/_staff_fields.html' with sid='new' srole='support' shave='' stitle='' %}
+    <button class="btn btn-primary w-100">Make the account</button></form>
+  <p class="small text-secondary mt-3 mb-0">They get a link to choose their own password. Only superusers can make accounts, change an owner’s password or email, set prices, and change the server.</p></div></div>
+</div>{% endblock %}
+{% block scripts %}<script>(function(){document.querySelectorAll('[data-staff]').forEach(function(f){var s=f.querySelector('[data-staff-role]'),h=f.querySelector('[data-staff-has]'),a=f.querySelector('[data-staff-areas]');
+function show(){var o=s.options[s.selectedIndex],c=s.value==='custom';a.hidden=!c;h.textContent=c?'Tick what they may open:':'Opens: '+o.getAttribute('data-has')+'.';}s.addEventListener('change',show);show();});
+var c=document.querySelector('[data-copy]');if(c)c.addEventListener('click',function(){var i=c.parentNode.querySelector('input');i.select();(navigator.clipboard?navigator.clipboard.writeText(i.value):Promise.reject()).catch(function(){document.execCommand('copy');}).then(function(){c.textContent='Copied';});});})();</script>{% endblock %}

@@ -553,6 +553,8 @@ def sales_daily(request):
 # ─────────────────────────── own password ───────────────────────────
 @login_required
 def account_password(request):
+    if getattr(request, 'tt_role', None) == 'platform':
+        return redirect('platform_account')              # their account page stays on the platform
     from django.contrib.auth import update_session_auth_hash
     from django.contrib.auth.forms import PasswordChangeForm
 

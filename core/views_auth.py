@@ -255,6 +255,8 @@ def start_email_change(request, new_email, next_url='/settings/'):
 # ─────────────────────────── trusted devices ───────────────────────────
 @login_required
 def trusted_devices(request):
+    if getattr(request, 'tt_role', None) == 'platform':
+        return redirect('platform_account')
     current = trusted_device(request, request.user)
     devices = TrustedDevice.objects.filter(user=request.user, revoked_at__isnull=True, expires_at__gt=timezone.now())
     return render(request, 'core/trusted_devices.html', {'devices': devices, 'current_id': current.pk if current else None, 'days': DEVICE_DAYS})

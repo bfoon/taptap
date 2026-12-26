@@ -25,6 +25,7 @@ from django.shortcuts import redirect, render
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 
+from . import platform_staff
 from .permissions import ALL_PERMISSIONS, ROLES, allowed, landing_for
 
 logger = logging.getLogger('taptap')
@@ -37,7 +38,7 @@ PLATFORM_OPEN = {
     'account_password', 'trusted_devices', 'trusted_device_remove',
     'trusted_devices_remove_all', 'chat_page', 'chat_state', 'chat_history',
     'chat_send', 'chat_read', 'chat_direct', 'chat_settings', 'chat_support_action',
-    'chat_upload', 'chat_image', 'chat_call_page', 'chat_call_poll', 'chat_call_act',
+    'staff_welcome', 'chat_upload', 'chat_image', 'chat_call_page', 'chat_call_poll', 'chat_call_act',
 }
 _BUSINESS_REL = User._meta.get_field('business')
 _actor = ContextVar('tt_actor', default='')
@@ -193,6 +194,13 @@ class TeamAccessMiddleware:
     def _identify(self, request):
         user = request.user
 
+        # A platform-only account has no business side at all (core/platform_staff.py). Owner-approved support access
+        # is handled in front of this (core/support_access.py).
+        if platform_staff.row(user):
+            request.session.pop(ACTIVE_BUSINESS_KEY, None) if ACTIVE_BUSINESS_KEY in request.session else None
+            request.tt_role = 'platform'
+            return None
+
         # Platform support "view as" continues to take priority.
         if user.is_superuser and request.session.get(VIEW_AS_KEY):
             from .models import Business
@@ -262,6 +270,10 @@ class TeamAccessMiddleware:
                                 'platform_box_help'})
 
     def _gate(self, request):
+        if request.tt_role == 'platform' and request.method in ('GET', 'HEAD') and platform_staff.row(request.user):
+            # pages every signed-in person may open: a platform account has nothing to do there
+            if request.path == '/' or request.path.startswith(('/community/', '/tiklab/')):
+                return redirect(platform_staff.landing(request.user))
         if any(request.path.startswith(prefix) for prefix in SKIP_PREFIXES):
             return None
 
@@ -271,6 +283,10 @@ class TeamAccessMiddleware:
             return None
 
         if name and name.startswith('platform_'):
+            if platform_staff.row(request.user):
+                if platform_staff.allowed(request.user, name, request.method, request.POST.get('action', '') if request.method == 'POST' else ''):
+                    return None
+                return self._not_your_area(request)
             if not request.user.is_superuser:
                 from .chat import is_agent       # support agents work the help requests of EasyHotSpot boxes too
                 if name in self.AGENT_PLATFORM and is_agent(request.user):
@@ -286,10 +302,18 @@ class TeamAccessMiddleware:
             return None
 
         if role == 'owner':
+            # support looks after a business with its owner's yes: that is no way to make itself a lasting login there
+            if request.tt_view_as and request.method != 'GET' and (name or '').startswith('team') and not request.user.is_superuser:
+                messages.error(request, 'Team logins can only be changed by the owner.')
+                return redirect('dashboard')
             return None
 
         if role == 'platform':
-            return None if name in PLATFORM_OPEN else redirect('platform_overview')
+            if name in PLATFORM_OPEN:
+                return None
+            if _wants_json(request) and platform_staff.row(request.user):
+                return JsonResponse({'ok': False, 'error': 'This login works on the TapTap platform only.'}, status=403)
+            return redirect(platform_staff.landing(request.user))
 
         if role is None:
             if name in PLATFORM_OPEN:
@@ -331,6 +355,15 @@ class TeamAccessMiddleware:
             )
 
         return self._deny(request, name)
+
+    def _not_your_area(self, request):
+        """A platform account on a platform page outside its areas."""
+        if _wants_json(request):
+            return JsonResponse({'ok': False, 'error': 'Your platform account does not allow this.'}, status=403)
+        if request.method != 'GET':
+            messages.error(request, 'Your platform account does not allow that. Ask a TapTap superuser if you need it.')
+            return redirect(platform_staff.landing(request.user))
+        return render(request, 'core/platform/no_area.html', {'landing': platform_staff.landing(request.user)}, status=403)
 
     def _deny(self, request, name):
         landing = landing_for(request.tt_perms, request.tt_role)

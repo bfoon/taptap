@@ -17,6 +17,7 @@ from . import social_relay
 from . import views_link_relay as vlr
 from . import views_router_move as vmove
 from . import views_server as vserver
+from . import views_platform_staff as vpstaff
 from . import views_team as vteam, views_platform as vp, views_detail as vdetail, views_bin as vbin, views_plan_lock as vplock, views_freeze as vfz
 from . import views_rollback as vrb
 from . import views_plan_swap as vps
@@ -197,7 +198,9 @@ urlpatterns = [
     path('my-pay/',vpay.my_pay,name='my_pay'), path('my-pay/<str:month>/',vpay.my_payslip,name='my_payslip'),
     path('sales/today/',vteam.sales_daily,name='sales_daily'), path('account/password/',vteam.account_password,name='account_password'),
     # Platform console (app owner / superusers)
-    path('platform/',vp.overview,name='platform_overview'), path('platform/businesses/',vp.businesses,name='platform_businesses'),
+    path('platform/',vp.overview,name='platform_overview'), path('platform/inbox/',vpstaff.inbox,name='platform_inbox'),
+    path('platform/account/',vpstaff.account,name='platform_account'), path('platform/accounts/',vpstaff.accounts,name='platform_accounts'),
+    path('welcome/<str:uid>/<str:token>/',vpstaff.welcome,name='staff_welcome'), path('platform/businesses/',vp.businesses,name='platform_businesses'),
     path('platform/businesses/<int:pk>/',vp.business_detail,name='platform_business'),
     path('platform/businesses/<int:pk>/action/',vp.business_action,name='platform_business_action'),
     path('platform/subscriptions/',vp.subscriptions,name='platform_subscriptions'),

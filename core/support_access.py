@@ -39,6 +39,7 @@ from django.utils import timezone
 
 from .models import Business
 from .models_team import PlatformAudit
+from .platform_staff import can_open_business
 from .team import VIEW_AS_KEY, _ip
 
 logger = logging.getLogger("taptap.support_access")
@@ -428,7 +429,7 @@ def start_view_as(request, business):
 
 def validate_session_grant(user, business_id, grant):
     """Middleware validation performed on every request while support is viewing."""
-    if not user or not user.is_authenticated or not user.is_superuser:
+    if not user or not can_open_business(user):
         return False
     if not isinstance(grant, dict):
         return False
@@ -470,7 +471,7 @@ def _platform_business_action(original):
         if request.method != "POST" or request.POST.get("action") != "view_as":
             return original(request, pk, *args, **kwargs)
 
-        if not request.user.is_authenticated or not request.user.is_superuser:
+        if not can_open_business(request.user):
             return HttpResponseForbidden("Platform staff only.")
 
         business = Business.objects.select_related("user").filter(pk=pk).first()
@@ -534,7 +535,7 @@ def _platform_view_as_stop(original):
     def wrapped(request, *args, **kwargs):
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
-        if not request.user.is_authenticated or not request.user.is_superuser:
+        if not can_open_business(request.user):
             return HttpResponseForbidden()
 
         business_id = request.session.get(VIEW_AS_KEY)
@@ -566,7 +567,7 @@ def _secure_identify(original):
     def wrapped(self, request):
         user = request.user
 
-        if user.is_authenticated and user.is_superuser:
+        if can_open_business(user):
             business_id = request.session.get(VIEW_AS_KEY)
             if business_id:
                 grant = request.session.get(GRANT_KEY)

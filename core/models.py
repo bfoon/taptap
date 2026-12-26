@@ -1397,7 +1397,7 @@ class PortalDeployment(models.Model):
 
 # Registered here so Django loads it with the rest of the app's models.
 from .models_missing import MissingVoucherReport  # noqa: E402,F401
-from .models_team import TeamMember, UsageDaily, PlatformAudit  # noqa: E402,F401
+from .models_team import PlatformStaff, TeamMember, UsageDaily, PlatformAudit  # noqa: E402,F401
 
 
 # ─────────────────────────────── Bonanza (spin the wheel) ───────────────────────────────

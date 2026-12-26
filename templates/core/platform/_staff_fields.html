@@ -1,0 +1,5 @@
+<label class="form-label small mb-1" for="role{{ sid }}">What they do</label>
+<select class="form-select mb-2" name="role" id="role{{ sid }}" data-staff-role>{% for k, l, a in roles %}<option value="{{ k }}"{% if k == srole %} selected{% endif %} data-has="{{ a|join:', ' }}">{{ l }}</option>{% endfor %}</select>
+<p class="small text-secondary mb-2" data-staff-has></p>
+<div class="pa-areas mb-2" data-staff-areas hidden>{% for k, a in areas %}<label class="pa-area"><input type="checkbox" name="areas" value="{{ k }}"{% if k in shave %} checked{% endif %}><span><b><i class="bi {{ a.2 }}"></i> {{ a.0 }}</b><small>{{ a.1 }}</small></span></label>{% endfor %}</div>
+<label class="form-label small mb-1" for="title{{ sid }}">Title customers see in chat</label><input class="form-control mb-3" id="title{{ sid }}" name="title" maxlength="60" value="{{ stitle|default:'TapTap Support' }}">

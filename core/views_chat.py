@@ -21,6 +21,10 @@ MSG_RELATED = ('sender', 'thread', 'thread__business', 'reply_to', 'reply_to__se
 
 
 def _biz(request):
+    """The business whose rooms this chat shows. The chat on platform pages (X-TT-Scope: platform) shows the support
+    inbox only, also to somebody who has a business of their own."""
+    if request.headers.get('X-TT-Scope') == 'platform' and chat.is_agent(request.user):
+        return None
     return getattr(request, 'tt_business', None)
 
 
@@ -255,6 +259,8 @@ def chat_support_action(request):
 @login_required
 def chat_page(request):
     """Full-screen chat (the support inbox for agents)."""
+    if getattr(request, 'tt_role', None) == 'platform':
+        return redirect('platform_inbox')
     # business people: the normal app; superusers: the platform console; other support agents: a plain chat screen
     base = 'core/base.html' if _biz(request) is not None else ('core/platform/base.html' if request.user.is_superuser else 'core/chat_standalone.html')
     return render(request, 'core/chat_page.html', {'is_agent': chat.is_agent(request.user), 'base_template': base})

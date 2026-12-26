@@ -150,6 +150,9 @@ def auth_login(request):
         cache.set(key, tries + 1, 900)
         return _err('Wrong email or password.', 400)
     cache.delete(key)
+    from . import platform_staff
+    if platform_staff.row(user):
+        return _err('This is a TapTap platform account. The app is for businesses: sign in on the website instead.', 403)
     from .views_auth import _otp_on
     if not _otp_on():
         return _issue(request, user, _device_fields(d))

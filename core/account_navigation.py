@@ -82,7 +82,10 @@ def _render_navigation(request, response):
         return response
     if 'text/html' not in response.get('Content-Type', '').lower():
         return response
-    # The platform console has no business. Keep its own menu unchanged.
+    # The platform console keeps its own menu, also for a superuser who has a business: this entry took them out of the
+    # platform into that business. Accounts of the platform are under Platform accounts.
+    if request.path.startswith('/platform/'):
+        return response
     business = getattr(request, 'tt_business', None)
     if not business or getattr(business, 'account_kind', 'wifi') != 'wifi':
         return response              # agents and resellers have their own portal menu (core/partners.py)

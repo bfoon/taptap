@@ -22,8 +22,11 @@ def agent_required(view):
     @login_required
     @wraps(view)
     def inner(request, *a, **kw):
+        from . import platform_staff
         from .chat import is_agent
-        if not is_agent(request.user):
+        # a platform account: by its areas; a support agent who also has a business: as before
+        ok = platform_staff.has(request.user, 'boxes') if platform_staff.row(request.user) else is_agent(request.user)
+        if not ok:
             return HttpResponseForbidden('TapTap support team only.')
         return view(request, *a, **kw)
     return inner

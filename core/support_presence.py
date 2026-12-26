@@ -46,6 +46,7 @@ from django.urls import NoReverseMatch, path, reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from . import support_access
+from .platform_staff import can_open_business
 from .models import Business
 
 logger = logging.getLogger("taptap.support_presence")
@@ -207,7 +208,7 @@ def _valid_support_request(request):
     grant = _grant_from_request(request)
     if not grant:
         return None
-    if not getattr(request.user, "is_authenticated", False) or not request.user.is_superuser:
+    if not can_open_business(request.user):
         return None
     if grant["support_user_id"] != request.user.pk:
         return None
@@ -675,7 +676,7 @@ def _inject_response(request, response):
 
     # Support side: keep current-page presence alive. Only a valid support-view
     # session receives the script.
-    if getattr(request, "tt_view_as", None) and request.user.is_superuser:
+    if getattr(request, "tt_view_as", None) and can_open_business(request.user):
         if "tt-support-presence-heartbeat" not in html:
             script = _support_heartbeat_script(request)
             if "</body>" in html:
@@ -709,7 +710,7 @@ def _middleware_call(original):
             # "Support Presence Heartbeat".
             if (
                 getattr(request, "tt_view_as", None)
-                and request.user.is_superuser
+                and can_open_business(request.user)
                 and request.method == "GET"
                 and response.status_code < 400
                 and "text/html" in response.get("Content-Type", "").lower()

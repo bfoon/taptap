@@ -27,6 +27,7 @@ from .models import Business, Router, Subscription, TrustedDevice, Voucher, Vouc
 from .models_plans import EnterpriseFeature
 from .models_team import PlatformAudit, TeamMember, UsageDaily
 from .subscriptions import PLAN_DAYS, activate_subscription, extend_business, record_paid_subscription
+from . import platform_staff
 from .team import VIEW_AS_KEY, _ip
 
 SECTION_LABELS = {'dashboard': 'Overview', 'vouchers': 'Vouchers', 'batches': 'Batches', 'plans': 'Plans', 'routers': 'Routers',
@@ -42,10 +43,13 @@ SORT_OPTIONS = [('-created_at', 'Newest first'), ('created_at', 'Oldest first'),
 
 
 def superuser_required(view):
+    """Superusers, and platform accounts for the pages their areas cover (core/platform_staff.py lists them; a page that
+    is not listed there is for superusers only)."""
     @login_required
     @wraps(view)
     def inner(request, *args, **kwargs):
-        if not request.user.is_superuser:
+        name = getattr(request.resolver_match, 'url_name', '') or ''
+        if not platform_staff.allowed(request.user, name, request.method, request.POST.get('action', '') if request.method == 'POST' else ''):
             return HttpResponseForbidden('Platform staff only.')
         return view(request, *args, **kwargs)
     return inner
@@ -435,7 +439,7 @@ def business_action(request, pk):
 @login_required
 @require_POST
 def view_as_stop(request):
-    if not request.user.is_superuser:
+    if not platform_staff.can_open_business(request.user):
         return HttpResponseForbidden()
     pk = request.session.pop(VIEW_AS_KEY, None)
     b = Business.objects.filter(pk=pk).first()

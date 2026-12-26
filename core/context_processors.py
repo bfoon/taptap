@@ -44,7 +44,10 @@ def business_context(request):
     from .features import ALL as _ALL_FEATURES, request_features
     features_on = request_features(request) if authenticated and business is not None else _ALL_FEATURES
 
+    from . import platform_staff
     return {
+        'pf': platform_staff.areas(request.user) if authenticated else frozenset(),
+        'pf_label': platform_staff.label(request.user) if authenticated else '',
         'current_business': business,
         'tt_features': features_on,
         'tt_perms': getattr(request, 'tt_perms', frozenset()),

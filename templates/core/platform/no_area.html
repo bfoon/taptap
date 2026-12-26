@@ -1,0 +1,3 @@
+{% extends 'core/platform/base.html' %}{% block title %}Not your area{% endblock %}{% block heading %}Not your area{% endblock %}
+{% block content %}<div class="panel" style="max-width:560px"><h3 class="h6 fw-bold"><i class="bi bi-shield-lock"></i> Your platform account does not open this page</h3>
+<p class="text-secondary mb-3">You signed in as {{ pf_label }}. A TapTap superuser can add this area under Platform accounts.</p><a class="btn btn-primary" href="{% url landing %}">Back to my work</a></div>{% endblock %}

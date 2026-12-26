@@ -68,3 +68,23 @@ class PlatformAudit(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class PlatformStaff(models.Model):
+    """A login that opens the TapTap platform and nothing else: support, billing, network people of TapTap.
+
+    It never has a business. What it may open is a list of areas (core/platform_staff.py), checked on every request.
+    Superusers need no row: they may do everything, and only they make these accounts."""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='platform_staff')
+    role = models.CharField(max_length=20, default='support')
+    areas = models.JSONField(default=list, blank=True, help_text='Used when the role is "custom"')
+    title = models.CharField(max_length=60, blank=True, default='TapTap Support', help_text='Shown to customers in chat')
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['user__first_name', 'user__email']
+
+    def __str__(self):
+        return f'{self.user.get_full_name() or self.user.email} ({self.role})'

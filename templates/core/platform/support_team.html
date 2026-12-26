@@ -3,8 +3,8 @@
 <div class="row g-3">
 <div class="col-lg-7"><div class="panel">
   <div class="d-flex justify-content-between align-items-center mb-2"><h3 class="h6 fw-bold m-0">Who answers TapTap Support chats</h3>
-    <a class="btn btn-sm btn-primary" href="{% url 'chat_page' %}"><i class="bi bi-chat-dots"></i> Open support inbox{% if open_threads %} <span class="badge text-bg-light">{{ open_threads }} open</span>{% endif %}</a></div>
-  <p class="small text-secondary">Superusers are always on the support team. Add other people by email: they see every business's Support conversation, get chimes and pop-ups for new ones, and missed-message emails. They don't get access to the platform pages.</p>
+    <a class="btn btn-sm btn-primary" href="{% url 'platform_inbox' %}"><i class="bi bi-chat-dots"></i> Open support inbox{% if open_threads %} <span class="badge text-bg-light">{{ open_threads }} open</span>{% endif %}</a></div>
+  <p class="small text-secondary">Superusers are always on the support team. Add other people by email: they see every business's Support conversation, get chimes and pop-ups for new ones, and missed-message emails. They don't get access to the platform pages. For somebody who works for TapTap only, make a <a href="{% url 'platform_accounts' %}">platform account</a> instead.</p>
   <div class="table-responsive"><table class="table align-middle">
     <thead><tr><th>Person</th><th>Title</th><th>Status</th><th></th></tr></thead><tbody>
     {% for u in supers %}<tr><td><b>{{ u.get_full_name|default:u.email }}</b><small class="d-block text-secondary">{{ u.email }}</small></td><td>Superuser</td>
